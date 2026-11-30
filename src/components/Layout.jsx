@@ -1542,6 +1542,36 @@ const Layout = () => {
     }
   }, [user, fetchCounts, syncAttendanceSession]); // Re-fetch or clear if user changes
 
+  // Auto-refresh check-in status right at scheduled Auto-WFH unlock time (IST) even without tab focus or socket push
+  useEffect(() => {
+    const dw = checkInAccess?.dailyWorkload;
+    if (user?.role !== 'student' || !dw?.autoWfhEnabled || dw?.autoWfhGranted || !dw?.autoWfhTime) {
+      return;
+    }
+
+    const parts = String(dw.autoWfhTime).trim().split(':');
+    if (parts.length < 2) return;
+    const hh = String(parseInt(parts[0], 10) || 19).padStart(2, '0');
+    const mm = String(parseInt(parts[1], 10) || 0).padStart(2, '0');
+    const todayIST = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+    const targetMs = Date.parse(`${todayIST}T${hh}:${mm}:00+05:30`);
+    if (Number.isNaN(targetMs)) return;
+
+    const rawDelay = targetMs - Date.now() + 1500;
+    const delayMs = rawDelay <= 0 ? 1500 : Math.min(rawDelay, 12 * 3600 * 1000);
+    const timer = setTimeout(() => {
+      syncAttendanceSession();
+    }, delayMs);
+
+    return () => clearTimeout(timer);
+  }, [
+    user?.role,
+    checkInAccess?.dailyWorkload?.autoWfhEnabled,
+    checkInAccess?.dailyWorkload?.autoWfhGranted,
+    checkInAccess?.dailyWorkload?.autoWfhTime,
+    syncAttendanceSession
+  ]);
+
   // Listen for real-time administrator force-checkout and access restriction events
   useEffect(() => {
     if (socket && user?.role === 'student') {
@@ -1823,6 +1853,9 @@ const Layout = () => {
       syncAttendanceSession();
     };
     socket.on('checkin-access-updated', handleCheckInAccessUpdated);
+    socket.on('checkin_access_updated', handleCheckInAccessUpdated);
+    socket.on('daily-workload-updated', handleCheckInAccessUpdated);
+    socket.on('attendance_policy_updated', handleCheckInAccessUpdated);
 
     return () => {
       socket.off('new-direct-message-notification', handleDirectMessageNotif);
@@ -1835,8 +1868,11 @@ const Layout = () => {
       socket.off('new-task-assigned', handleNewTaskAssigned);
       socket.off('task-graded', handleTaskGraded);
       socket.off('checkin-access-updated', handleCheckInAccessUpdated);
+      socket.off('checkin_access_updated', handleCheckInAccessUpdated);
+      socket.off('daily-workload-updated', handleCheckInAccessUpdated);
+      socket.off('attendance_policy_updated', handleCheckInAccessUpdated);
     };
-  }, [socket, user, location.pathname, navigate, fetchCounts]);
+  }, [socket, user, location.pathname, navigate, fetchCounts, syncAttendanceSession]);
 
 
 

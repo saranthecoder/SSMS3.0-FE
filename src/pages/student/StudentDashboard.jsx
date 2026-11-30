@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useOutletContext, Link } from 'react-router-dom';
 import axios from 'axios';
 import { useAuth } from '../../context/AuthContext';
@@ -103,7 +103,7 @@ const format12HourDateTime = (dateString) => {
 };
 
 const StudentDashboard = () => {
-  const { user, customPanelName, customPanelSubheading } = useAuth();
+  const { user, updateUser, socket, customPanelName, customPanelSubheading } = useAuth();
   const { 
     sessionActive, startSession, endSession, sessionSeconds, onsiteSeconds, wfhSeconds, currentAccessType, checkInAccess: contextCheckInAccess, attendanceLimits, syncAttendanceSession, formatTime, isCheckingIn, activeLeaveStatus, isSyncing, attendanceSynced,
     themeColor, activeTheme, userCoins, gamificationData, fetchCounts
@@ -168,76 +168,103 @@ const StudentDashboard = () => {
   const [loading, setLoading] = useState(() => !analytics);
   const [analyticsFailed, setAnalyticsFailed] = useState(false);
 
-  // Auto-refresh access on window focus
-  useEffect(() => {
-    const handleFocus = () => {
-      axios.get('/checkin-access/my-status')
-        .then(res => setLocalCheckInAccess(res.data))
-        .catch(() => {});
-      if (syncAttendanceSession) syncAttendanceSession();
-    };
-    window.addEventListener('focus', handleFocus);
-    return () => window.removeEventListener('focus', handleFocus);
-  }, [syncAttendanceSession]);
+  const isMountedRef = useRef(true);
+  const retryTimerRef = useRef(null);
 
-  useEffect(() => {
-    let retryTimer;
-    let isMounted = true;
-    const fetchAnalytics = async (attempt = 0) => {
-      try {
-        const [analyticsSettled, leetcodeSettled, accessSettled, mockSettled] = await Promise.allSettled([
-          axios.get(`/analytics/student/${user._id}`),
-          axios.get('/leetcode/active'),
-          axios.get('/checkin-access/my-status'),
-          axios.get(`/mock-drives/student/${user._id}`)
-        ]);
-        if (!isMounted) return;
+  const fetchAnalytics = useCallback(async (attempt = 0) => {
+    if (!user?._id) return;
+    try {
+      const [analyticsSettled, leetcodeSettled, accessSettled, mockSettled] = await Promise.allSettled([
+        axios.get(`/analytics/student/${user._id}`),
+        axios.get('/leetcode/active'),
+        axios.get('/checkin-access/my-status'),
+        axios.get(`/mock-drives/student/${user._id}`)
+      ]);
+      if (!isMountedRef.current) return;
 
-        if (analyticsSettled.status === 'fulfilled' && analyticsSettled.value?.data) {
-          const analyticsData = analyticsSettled.value.data;
-          setAnalytics(analyticsData);
-          setAnalyticsFailed(false);
-          if (analyticsData.attendanceStats) {
-            setAttendanceStats(analyticsData.attendanceStats);
-          }
-          try {
-            sessionStorage.setItem(`ssms_student_analytics_${user._id}`, JSON.stringify(analyticsData));
-          } catch {}
-          setLoading(false);
-        } else if (attempt < 2) {
-          retryTimer = setTimeout(() => fetchAnalytics(attempt + 1), 1500);
-        } else {
-          setAnalyticsFailed(true);
-          setLoading(false);
+      if (analyticsSettled.status === 'fulfilled' && analyticsSettled.value?.data) {
+        const analyticsData = analyticsSettled.value.data;
+        setAnalytics(analyticsData);
+        setAnalyticsFailed(false);
+        if (analyticsData.attendanceStats) {
+          setAttendanceStats(analyticsData.attendanceStats);
         }
-
-        if (leetcodeSettled.status === 'fulfilled' && Array.isArray(leetcodeSettled.value?.data)) {
-          setActiveLeetcode(leetcodeSettled.value.data);
-        }
-        if (accessSettled.status === 'fulfilled' && accessSettled.value?.data) {
-          setLocalCheckInAccess(accessSettled.value.data);
-        }
-        if (mockSettled.status === 'fulfilled' && Array.isArray(mockSettled.value?.data)) {
-          setMockScores(mockSettled.value.data);
-        }
-      } catch (error) {
-        console.error('Error fetching analytics:', error);
-        if (attempt < 2 && isMounted) {
-          retryTimer = setTimeout(() => fetchAnalytics(attempt + 1), 1500);
-        } else if (isMounted) {
-          setAnalyticsFailed(true);
-          setLoading(false);
-        }
+        try {
+          sessionStorage.setItem(`ssms_student_analytics_${user._id}`, JSON.stringify(analyticsData));
+        } catch {}
+        setLoading(false);
+      } else if (attempt < 2) {
+        retryTimerRef.current = setTimeout(() => fetchAnalytics(attempt + 1), 1500);
+      } else {
+        setAnalyticsFailed(true);
+        setLoading(false);
       }
-    };
+
+      if (leetcodeSettled.status === 'fulfilled' && Array.isArray(leetcodeSettled.value?.data)) {
+        setActiveLeetcode(leetcodeSettled.value.data);
+      }
+      if (accessSettled.status === 'fulfilled' && accessSettled.value?.data) {
+        setLocalCheckInAccess(accessSettled.value.data);
+      }
+      if (mockSettled.status === 'fulfilled' && Array.isArray(mockSettled.value?.data)) {
+        setMockScores(mockSettled.value.data);
+      }
+    } catch (error) {
+      console.error('Error fetching analytics:', error);
+      if (attempt < 2 && isMountedRef.current) {
+        retryTimerRef.current = setTimeout(() => fetchAnalytics(attempt + 1), 1500);
+      } else if (isMountedRef.current) {
+        setAnalyticsFailed(true);
+        setLoading(false);
+      }
+    }
+  }, [user?._id]);
+
+  // Initial load & refresh whenever sessionActive toggles (check-in / check-out)
+  useEffect(() => {
+    isMountedRef.current = true;
     if (user) {
       fetchAnalytics();
     }
     return () => {
-      isMounted = false;
-      if (retryTimer) clearTimeout(retryTimer);
+      isMountedRef.current = false;
+      if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
     };
-  }, [user]);
+  }, [user, sessionActive, fetchAnalytics]);
+
+  // Auto-refresh dashboard stats & access on window focus
+  useEffect(() => {
+    const handleFocus = () => {
+      fetchAnalytics();
+      if (syncAttendanceSession) syncAttendanceSession();
+      if (fetchCounts) fetchCounts();
+    };
+    window.addEventListener('focus', handleFocus);
+    return () => window.removeEventListener('focus', handleFocus);
+  }, [fetchAnalytics, syncAttendanceSession, fetchCounts]);
+
+  // Refresh dashboard in real time when grades, tasks, attendance, or workload policies update
+  useEffect(() => {
+    if (!socket) return;
+    const handleRealtimeRefresh = () => {
+      fetchAnalytics();
+      if (fetchCounts) fetchCounts();
+    };
+    const events = [
+      'task-graded',
+      'new-task-assigned',
+      'checkin-access-updated',
+      'checkin_access_updated',
+      'daily-workload-updated',
+      'attendance_policy_updated',
+      'attendance_updated',
+      'force-checkout'
+    ];
+    events.forEach(ev => socket.on(ev, handleRealtimeRefresh));
+    return () => {
+      events.forEach(ev => socket.off(ev, handleRealtimeRefresh));
+    };
+  }, [socket, fetchAnalytics, fetchCounts]);
 
   if (loading || (!analytics && !analyticsFailed) || (isSyncing && !attendanceSynced)) {
     return <SkeletonLoader type="student-dashboard" />;
@@ -268,9 +295,7 @@ const StudentDashboard = () => {
   const COLORS = ['#10b981', '#cbd5e1'];
   const DARK_COLORS = ['#34d399', '#334155'];
 
-  const processedChartData = analytics?.chartData?.length === 1 
-    ? [{ name: 'Start', score: 0 }, ...analytics.chartData] 
-    : analytics?.chartData;
+  const processedChartData = analytics?.chartData || [];
 
   const handleLeetcodeSubmit = async (problemId) => {
     const linkToSubmit = leetcodeLinks[problemId];
@@ -280,11 +305,20 @@ const StudentDashboard = () => {
     }
     setSubmittingLeetcode(true);
     try {
-      await axios.post(`/leetcode/${problemId}/submit`, { solutionLink: linkToSubmit });
+      const { data } = await axios.post(`/leetcode/${problemId}/submit`, { solutionLink: linkToSubmit });
       Swal.fire('Success', 'LeetCode solution submitted! Streak updated.', 'success');
-      // Update UI state
+      if (data?.user && updateUser) {
+        updateUser({
+          ...user,
+          leetcodeStreak: data.user.leetcodeStreak,
+          totalLeetcodeSubmissions: data.user.totalLeetcodeSubmissions
+        });
+      }
+      // Update UI state and refresh live coins/streak/rank
       setActiveLeetcode(prev => prev.map(p => p._id === problemId ? { ...p, isSubmitted: true } : p));
       setLeetcodeLinks(prev => ({ ...prev, [problemId]: '' }));
+      if (fetchCounts) fetchCounts();
+      fetchAnalytics();
     } catch (error) {
       Swal.fire('Error', error.response?.data?.message || 'Could not submit solution', 'error');
     } finally {
@@ -877,15 +911,23 @@ const StudentDashboard = () => {
               <div className="relative z-10 bg-black/20 backdrop-blur-md rounded-2xl p-3 mb-3 border border-white/15 text-white flex items-center justify-between gap-3 shadow-inner">
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-8 h-8 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center text-white/80 shrink-0">
-                    <Lock size={15} />
+                    {checkInAccess?.dailyWorkload?.autoWfhEnabled && !checkInAccess?.dailyWorkload?.autoWfhGranted ? <Clock size={15} className="text-sky-300" /> : <Lock size={15} />}
                   </div>
                   <div className="min-w-0">
-                    <p className="text-xs font-bold text-white leading-tight">Check-In Access Not Granted Today</p>
-                    <p className="text-[11px] text-white/70 truncate mt-0.5">Please contact your mentor to authorize attendance.</p>
+                    <p className="text-xs font-bold text-white leading-tight">
+                      {checkInAccess?.dailyWorkload?.autoWfhEnabled && !checkInAccess?.dailyWorkload?.autoWfhGranted
+                        ? `WFH Check-In Auto-Unlocks @ ${format12HourTime(checkInAccess.dailyWorkload.autoWfhTime || '19:00')} IST`
+                        : 'Check-In Access Not Granted Today'}
+                    </p>
+                    <p className="text-[11px] text-white/70 truncate mt-0.5">
+                      {checkInAccess?.dailyWorkload?.autoWfhEnabled && !checkInAccess?.dailyWorkload?.autoWfhGranted
+                        ? 'Your Work From Home check-in will open automatically at the scheduled time.'
+                        : 'Please contact your mentor to authorize attendance.'}
+                    </p>
                   </div>
                 </div>
                 <span className="text-[10px] font-black uppercase tracking-wider px-2.5 py-1 rounded-full bg-white/15 border border-white/20 text-white/80 shrink-0">
-                  No Access
+                  {checkInAccess?.dailyWorkload?.autoWfhEnabled && !checkInAccess?.dailyWorkload?.autoWfhGranted ? 'Scheduled' : 'No Access'}
                 </span>
               </div>
             )}
@@ -1009,57 +1051,66 @@ const StudentDashboard = () => {
         </Link>
 
         {/* Mock Drives Widget */}
-        <Link to="/student/grades?tab=mockDrives" className={`lg:col-span-4 p-6 rounded-3xl border-t border-white/40 border-b-[3px] border-black/20 flex flex-col justify-between hover:-translate-y-1 active:translate-y-1 active:border-b-0 transition-all cursor-pointer block relative overflow-hidden group text-white ${
-          themeColor === 'Emerald'
-            ? 'bg-gradient-to-br from-emerald-500 to-teal-600 shadow-lg shadow-teal-500/40'
-            : 'bg-gradient-to-br from-primary-400 to-theme-accent/95 shadow-lg shadow-theme-primary/40'
-        }`}>
-          <div className="absolute top-0 right-0 w-32 h-32 bg-white/20 rounded-full blur-2xl -mr-10 -mt-10 pointer-events-none"></div>
-          <div className="absolute bottom-0 left-0 w-24 h-24 bg-black/10 rounded-full blur-xl -ml-8 -mb-8 pointer-events-none"></div>
+        {(() => {
+          const validMockScores = mockScores.filter(s => s.mockDriveId);
+          const latestMock = validMockScores[0];
+          const latestMockPct = latestMock
+            ? Math.round(
+                (latestMock.percentage && Number(latestMock.percentage) > 0)
+                  ? Number(latestMock.percentage)
+                  : (latestMock.mockDriveId?.maxMarks ? ((Number(latestMock.totalMarks || 0) / Number(latestMock.mockDriveId.maxMarks)) * 100) : 0)
+              )
+            : 0;
+          return (
+            <Link to="/student/grades?tab=mockDrives" className={`lg:col-span-4 p-6 rounded-3xl border-t border-white/40 border-b-[3px] border-black/20 flex flex-col justify-between hover:-translate-y-1 active:translate-y-1 active:border-b-0 transition-all cursor-pointer block relative overflow-hidden group text-white ${
+              themeColor === 'Emerald'
+                ? 'bg-gradient-to-br from-emerald-500 to-teal-600 shadow-lg shadow-teal-500/40'
+                : 'bg-gradient-to-br from-primary-400 to-theme-accent/95 shadow-lg shadow-theme-primary/40'
+            }`}>
+              <div className="absolute top-0 right-0 w-32 h-32 bg-white/20 rounded-full blur-2xl -mr-10 -mt-10 pointer-events-none"></div>
+              <div className="absolute bottom-0 left-0 w-24 h-24 bg-black/10 rounded-full blur-xl -ml-8 -mb-8 pointer-events-none"></div>
 
-          <div className="relative z-10 flex flex-col h-full justify-between">
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 bg-white/20 rounded-xl flex items-center justify-center backdrop-blur-sm group-hover:scale-110 transition-transform shadow-inner">
-                  <Briefcase size={20} className={themeColor === 'Emerald' ? 'text-teal-100' : 'text-primary-100'} />
+              <div className="relative z-10 flex flex-col h-full justify-between">
+                <div className="flex items-center justify-between mb-4">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 bg-white/20 rounded-xl flex items-center justify-center backdrop-blur-sm group-hover:scale-110 transition-transform shadow-inner">
+                      <Briefcase size={20} className={themeColor === 'Emerald' ? 'text-teal-100' : 'text-primary-100'} />
+                    </div>
+                    <h3 className="text-sm font-extrabold text-white uppercase tracking-wider drop-shadow-sm">Mock Drives</h3>
+                  </div>
+                  <span className={`text-[10px] font-bold bg-white/10 px-2 py-1 rounded-full border border-white/20 ${themeColor === 'Emerald' ? 'text-teal-100' : 'text-primary-100'}`}>{validMockScores.length} Drives</span>
                 </div>
-                <h3 className="text-sm font-extrabold text-white uppercase tracking-wider drop-shadow-sm">Mock Drives</h3>
-              </div>
-              <span className={`text-[10px] font-bold bg-white/10 px-2 py-1 rounded-full border border-white/20 ${themeColor === 'Emerald' ? 'text-teal-100' : 'text-primary-100'}`}>{mockScores.length} Drives</span>
-            </div>
 
-            {mockScores.length > 0 ? (
-              <div className="flex-1 flex flex-col justify-center items-center gap-2">
-                <div className="bg-white/15 px-4 py-2 rounded-2xl border border-white/20 shadow-inner text-center w-full max-w-[200px]">
-                  <span className="text-[10px] font-extrabold uppercase tracking-widest text-teal-100 block">Latest Performance</span>
-                  <span className="text-3xl font-black text-white leading-none mt-1 inline-block drop-shadow-md">
-                    {Math.round(
-                      (mockScores[0]?.percentage && Number(mockScores[0]?.percentage) > 0)
-                        ? mockScores[0].percentage
-                        : (mockScores[0]?.mockDriveId?.maxMarks ? ((Number(mockScores[0]?.totalMarks || 0) / Number(mockScores[0].mockDriveId.maxMarks)) * 100) : 0)
-                    )}%
-                  </span>
-                </div>
-                <div className="w-full text-center mt-2">
-                  <p className="text-xs font-bold truncate px-2 max-w-[220px] mx-auto text-white">{mockScores[0]?.mockDriveId?.title}</p>
-                  <p className={`text-[10px] uppercase font-bold tracking-wider mt-1 ${themeColor === 'Emerald' ? 'text-teal-100' : 'text-primary-100'}`}>
-                    Grade: {mockScores[0]?.attended ? mockScores[0]?.grade : 'ABSENT'}
-                  </p>
-                </div>
-              </div>
-            ) : (
-              <div className="flex-1 flex flex-col items-center justify-center py-4">
-                <p className="text-sm font-bold text-white drop-shadow-sm">No Mock Drives yet</p>
-                <p className={`text-[10px] font-medium text-center mt-1 max-w-[180px] ${themeColor === 'Emerald' ? 'text-teal-100' : 'text-primary-100'}`}>Mock placement reports will show up here</p>
-              </div>
-            )}
+                {validMockScores.length > 0 ? (
+                  <div className="flex-1 flex flex-col justify-center items-center gap-2">
+                    <div className="bg-white/15 px-4 py-2 rounded-2xl border border-white/20 shadow-inner text-center w-full max-w-[200px]">
+                      <span className="text-[10px] font-extrabold uppercase tracking-widest text-teal-100 block">Latest Performance</span>
+                      <span className="text-3xl font-black text-white leading-none mt-1 inline-block drop-shadow-md">
+                        {latestMockPct}%
+                      </span>
+                    </div>
+                    <div className="w-full text-center mt-2">
+                      <p className="text-xs font-bold truncate px-2 max-w-[220px] mx-auto text-white">{latestMock?.mockDriveId?.title}</p>
+                      <p className={`text-[10px] uppercase font-bold tracking-wider mt-1 ${themeColor === 'Emerald' ? 'text-teal-100' : 'text-primary-100'}`}>
+                        Grade: {latestMock?.attended ? latestMock?.grade : 'ABSENT'}
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex-1 flex flex-col items-center justify-center py-4">
+                    <p className="text-sm font-bold text-white drop-shadow-sm">No Mock Drives yet</p>
+                    <p className={`text-[10px] font-medium text-center mt-1 max-w-[180px] ${themeColor === 'Emerald' ? 'text-teal-100' : 'text-primary-100'}`}>Mock placement reports will show up here</p>
+                  </div>
+                )}
 
-            <div className="mt-3 flex items-center justify-between bg-black/10 rounded-xl p-2.5 backdrop-blur-sm border border-white/10 group-hover:bg-black/20 transition-colors">
-              <span className={`text-[10px] font-bold ${themeColor === 'Emerald' ? 'text-teal-100' : 'text-primary-100'}`}>View Details</span>
-              <ChevronRight size={14} />
-            </div>
-          </div>
-        </Link>
+                <div className="mt-3 flex items-center justify-between bg-black/10 rounded-xl p-2.5 backdrop-blur-sm border border-white/10 group-hover:bg-black/20 transition-colors">
+                  <span className={`text-[10px] font-bold ${themeColor === 'Emerald' ? 'text-teal-100' : 'text-primary-100'}`}>View Details</span>
+                  <ChevronRight size={14} />
+                </div>
+              </div>
+            </Link>
+          );
+        })()}
 
         {/* Attendance Widget */}
         <Link to="/attendance-tracker" className={`lg:col-span-4 p-6 rounded-3xl border-t border-white/40 border-b-[3px] border-black/20 flex flex-col hover:-translate-y-1 active:translate-y-1 active:border-b-0 transition-all cursor-pointer block relative overflow-hidden group text-white ${
@@ -1134,7 +1185,7 @@ const StudentDashboard = () => {
               </div>
               <h3 className="text-sm font-extrabold text-white leading-none drop-shadow-sm">Batches</h3>
             </div>
-            <span className={`text-[10px] font-bold bg-white/90 px-2 py-1 rounded-full shadow-sm ${themeColor === 'Emerald' ? 'text-blue-100' : 'text-primary-100'}`}>{analytics?.myBatchesCount || 0} Joined</span>
+            <span className={`text-[10px] font-bold bg-white/90 px-2 py-1 rounded-full shadow-sm ${themeColor === 'Emerald' ? 'text-blue-700' : 'text-theme-primary'}`}>{analytics?.myBatchesCount || 0} Joined</span>
           </div>
           
           <div className="flex-1 overflow-y-auto custom-scrollbar flex flex-col justify-center relative z-10">
@@ -1215,7 +1266,13 @@ const StudentDashboard = () => {
             {analytics?.latestLeave ? (
               <div className="bg-white/10 p-5 rounded-2xl border border-white/20 shadow-inner text-center group-hover:scale-[1.02] transition-transform">
                 <p className={`text-[10px] font-bold uppercase tracking-widest mb-1.5 drop-shadow-sm ${themeColor === 'Emerald' ? 'text-teal-100' : 'text-primary-100'}`}>Latest Request</p>
-                <p className="text-lg font-black text-white mb-1 drop-shadow-sm">{analytics.latestLeave.date}</p>
+                <p className="text-lg font-black text-white mb-1 drop-shadow-sm">
+                  {analytics.latestLeave.leaveType === 'multiple_days' && analytics.latestLeave.endDate
+                    ? `${analytics.latestLeave.startDate} to ${analytics.latestLeave.endDate}`
+                    : analytics.latestLeave.leaveType === 'hours' && analytics.latestLeave.startDate
+                      ? `${analytics.latestLeave.startDate}${analytics.latestLeave.startTime && analytics.latestLeave.endTime ? ` (${analytics.latestLeave.startTime} - ${analytics.latestLeave.endTime})` : ''}`
+                      : (analytics.latestLeave.startDate || analytics.latestLeave.date)}
+                </p>
                 <p className="text-xs font-medium text-white/90 truncate px-4 mb-4">"{analytics.latestLeave.reason}"</p>
                 <div className="flex justify-center">
                   <span className={`text-[10px] font-extrabold uppercase tracking-widest px-4 py-1.5 rounded-full shadow-sm ${
@@ -1368,8 +1425,15 @@ const StudentDashboard = () => {
                   <Tooltip 
                     contentStyle={{ borderRadius: '12px', border: '1px solid rgba(255,255,255,0.2)', backgroundColor: 'rgba(255,255,255,0.9)', backdropFilter: 'blur(8px)', padding: '12px', color: '#0f172a' }}
                     itemStyle={{ color: '#0f172a', fontWeight: 'bold' }}
+                    formatter={(value, _name, item) => {
+                      const marks = item?.payload?.marksObtained;
+                      const max = item?.payload?.max;
+                      return max !== undefined && marks !== undefined
+                        ? [`${value}% (${marks}/${max})`, 'Score']
+                        : [`${value}%`, 'Score'];
+                    }}
                   />
-                  <Area type="monotone" dataKey="score" stroke="#ffffff" strokeWidth={3} fillOpacity={1} fill="url(#colorScore)" activeDot={{ r: 6, fill: '#ffffff', stroke: themeColor === 'Emerald' ? 'rgba(14,165,233,1)' : (activeTheme?.primary || '#10b981'), strokeWidth: 2 }} />
+                  <Area type="monotone" dataKey="score" stroke="#ffffff" strokeWidth={3} fillOpacity={1} fill="url(#colorScore)" dot={{ r: 4, fill: '#ffffff', strokeWidth: 0 }} activeDot={{ r: 6, fill: '#ffffff', stroke: themeColor === 'Emerald' ? 'rgba(14,165,233,1)' : (activeTheme?.primary || '#10b981'), strokeWidth: 2 }} />
                 </AreaChart>
               </ResponsiveContainer>
             </div>

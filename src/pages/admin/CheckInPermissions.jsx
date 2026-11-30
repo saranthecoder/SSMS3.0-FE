@@ -11,7 +11,7 @@ import Loader from '../../components/Loader';
 import { useAuth } from '../../context/AuthContext';
 
 const CheckInPermissions = () => {
-  const { user, selectedBatchId } = useAuth();
+  const { user, selectedBatchId, socket } = useAuth();
   const { themeColor, activeTheme } = useOutletContext();
   const [batches, setBatches] = useState([]);
   const [allStudents, setAllStudents] = useState([]);
@@ -144,6 +144,21 @@ const CheckInPermissions = () => {
       fetchBatchStudentsAndAccess(effectiveBatchId);
     }
   }, [effectiveBatchId]);
+
+  useEffect(() => {
+    if (!socket || !effectiveBatchId) return;
+    const handleLivePolicySync = () => {
+      refreshAccessGrants();
+    };
+    socket.on('checkin-access-updated', handleLivePolicySync);
+    socket.on('checkin_access_updated', handleLivePolicySync);
+    socket.on('daily-workload-updated', handleLivePolicySync);
+    return () => {
+      socket.off('checkin-access-updated', handleLivePolicySync);
+      socket.off('checkin_access_updated', handleLivePolicySync);
+      socket.off('daily-workload-updated', handleLivePolicySync);
+    };
+  }, [socket, effectiveBatchId]);
 
   const getStudentLeave = (studentId) => {
     return todayLeaves.find(l => {
