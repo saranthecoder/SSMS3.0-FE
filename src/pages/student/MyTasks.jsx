@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { useOutletContext, useSearchParams, useLocation, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import Swal from 'sweetalert2';
@@ -7,7 +7,7 @@ import 'react-quill-new/dist/quill.snow.css';
 import { Loader2, Upload, ExternalLink, Lock, Calendar, FileText as FileTextIcon, UploadCloud, Link as LinkIcon, AlignLeft, Download, CheckCircle, ChevronDown, ChevronUp, Clock, AlertTriangle, X, Award, Eye, Coins, Copy, Check } from 'lucide-react';
 import SkeletonLoader from '../../components/SkeletonLoader';
 import { soundManager } from '../../utils/soundManager';
-import { sanitizeTaskHtml, MAX_TEXT_SUBMISSION_LINES, countSubmissionTextLines, validateSubmissionUrl } from '../../utils/taskFormatter';
+import { sanitizeTaskHtml, MAX_TEXT_SUBMISSION_LINES, countSubmissionTextLines, validateSubmissionUrl, partitionStudentTasks } from '../../utils/taskFormatter';
 import GoldCoinIcon, { getGoldCoinHtml } from '../../components/GoldCoinIcon';
 
 const escapeHtml = (value) => {
@@ -140,6 +140,10 @@ const MyTasks = () => {
   const [uploading, setUploading] = useState(false);
   const [copiedInstructions, setCopiedInstructions] = useState(false);
   const [studentSubmittedLinks, setStudentSubmittedLinks] = useState([]);
+  const [taskStatusFilter, setTaskStatusFilter] = useState(() => {
+    const paramTab = searchParams.get('tab');
+    return ['incomplete', 'completed', 'all'].includes(paramTab) ? paramTab : 'incomplete';
+  });
   const handledDeepLinkRef = useRef(null);
   const { themeColor, activeTheme, fetchCounts } = useOutletContext() || {};
   
@@ -259,6 +263,24 @@ const MyTasks = () => {
       delete window.__ssmsOpenTaskSubmit;
     };
   }, [tasks, submissions]);
+
+  const lockedTasks = useMemo(() => tasks.filter(task => task.isLocked), [tasks]);
+  const activeTasks = useMemo(() => tasks.filter(task => !task.isLocked), [tasks]);
+  const { incompleteTasks, completedTasks, submissionByTaskId } = useMemo(
+    () => partitionStudentTasks(activeTasks, submissions),
+    [activeTasks, submissions]
+  );
+
+  const displayedTasks = useMemo(() => {
+    if (taskStatusFilter === 'completed') return completedTasks;
+    if (taskStatusFilter === 'all') return activeTasks;
+    return incompleteTasks;
+  }, [taskStatusFilter, incompleteTasks, completedTasks, activeTasks]);
+
+  const nextLockedTask = useMemo(
+    () => [...lockedTasks].sort((a, b) => new Date(a.scheduledAt) - new Date(b.scheduledAt))[0],
+    [lockedTasks]
+  );
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -1264,15 +1286,80 @@ const MyTasks = () => {
     );
   }
 
-  const lockedTasks = tasks.filter(task => task.isLocked);
-  const activeTasks = tasks.filter(task => !task.isLocked);
-
-  // Find next single locked task (unlocking earliest in the future)
-  const nextLockedTask = [...lockedTasks].sort((a, b) => new Date(a.scheduledAt) - new Date(b.scheduledAt))[0];
-
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
-      <h1 className="text-2xl font-bold text-slate-900 dark:text-white">My Tasks</h1>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900 dark:text-white">My Tasks</h1>
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mt-1">
+            {incompleteTasks.length > 0
+              ? `${incompleteTasks.length} incomplete task${incompleteTasks.length === 1 ? '' : 's'} remaining to submit`
+              : 'All unlocked tasks submitted'}
+          </p>
+        </div>
+
+        {/* Incomplete / Completed / All Filter Tabs */}
+        <div className="inline-flex items-center p-1.5 rounded-2xl bg-white/80 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 shadow-sm backdrop-blur-md self-start sm:self-auto gap-1 flex-wrap">
+          <button
+            type="button"
+            onClick={() => setTaskStatusFilter('incomplete')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-2 cursor-pointer ${
+              taskStatusFilter === 'incomplete'
+                ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-white shadow-md shadow-amber-500/25'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700/60'
+            }`}
+          >
+            <Clock size={14} />
+            <span>Incomplete</span>
+            <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+              taskStatusFilter === 'incomplete'
+                ? 'bg-white/25 text-white'
+                : 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
+            }`}>
+              {incompleteTasks.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setTaskStatusFilter('completed')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-2 cursor-pointer ${
+              taskStatusFilter === 'completed'
+                ? 'bg-gradient-to-r from-emerald-500 to-teal-600 text-white shadow-md shadow-emerald-500/25'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700/60'
+            }`}
+          >
+            <CheckCircle size={14} />
+            <span>Completed</span>
+            <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+              taskStatusFilter === 'completed'
+                ? 'bg-white/25 text-white'
+                : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+            }`}>
+              {completedTasks.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setTaskStatusFilter('all')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all flex items-center gap-2 cursor-pointer ${
+              taskStatusFilter === 'all'
+                ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-md'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700/60'
+            }`}
+          >
+            <span>All</span>
+            <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+              taskStatusFilter === 'all'
+                ? 'bg-white/20 dark:bg-slate-900/15 text-white dark:text-slate-900'
+                : 'bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300'
+            }`}>
+              {activeTasks.length}
+            </span>
+          </button>
+        </div>
+      </div>
 
       {/* Next Scheduled Task Section */}
       {nextLockedTask && (
@@ -1300,9 +1387,10 @@ const MyTasks = () => {
       )}
       
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
-        {activeTasks.map(task => {
-          const submission = submissions.find(s => s.taskId?._id === task._id || s.taskId === task._id);
-          const isSubmitted = submission && submission.status !== 'resubmit';
+        {displayedTasks.map(task => {
+          const submission = submissionByTaskId.get(String(task._id));
+          const isSubmitted = Boolean(submission && submission.status !== 'resubmit');
+          const isResubmit = submission?.status === 'resubmit';
           
           // Check if the task is new (created within the last 24 hours)
           const isNew = new Date(task.createdAt) > new Date(Date.now() - 24 * 60 * 60 * 1000);
@@ -1320,6 +1408,9 @@ const MyTasks = () => {
                     <h3 className="font-bold text-base text-slate-800 dark:text-white leading-tight">{task.title}</h3>
                     {isNew && (
                       <span className="bg-gradient-to-r from-rose-500 to-pink-500 text-white text-[10px] font-bold px-2.5 py-1 rounded-full uppercase tracking-widest animate-pulse shadow-md shadow-rose-500/30">New</span>
+                    )}
+                    {isResubmit && (
+                      <span className="bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300 text-[10px] font-bold px-2.5 py-1 rounded-full uppercase tracking-widest border border-amber-200 dark:border-amber-800/50">Resubmit</span>
                     )}
                     {isOverdue && (
                       <span className="bg-red-100 text-red-600 dark:bg-red-900/30 dark:text-red-400 text-[10px] font-bold px-2.5 py-1 rounded-full uppercase tracking-widest border border-red-200 dark:border-red-800/50">Overdue</span>
@@ -1427,9 +1518,43 @@ const MyTasks = () => {
             </div>
           );
         })}
-        {tasks.length === 0 && (
+        {activeTasks.length === 0 ? (
           <div className="col-span-full p-8 text-center text-slate-500 dark:text-slate-400">No active tasks found for your batches.</div>
-        )}
+        ) : displayedTasks.length === 0 && taskStatusFilter === 'incomplete' ? (
+          <div className="col-span-full glass-panel rounded-3xl p-10 text-center border border-emerald-200 dark:border-emerald-800/40 space-y-3">
+            <div className="w-14 h-14 mx-auto rounded-2xl bg-emerald-100 dark:bg-emerald-900/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+              <CheckCircle size={28} />
+            </div>
+            <h3 className="text-lg font-extrabold text-slate-800 dark:text-white">All tasks completed!</h3>
+            <p className="text-sm text-slate-500 dark:text-slate-400">You have submitted all {activeTasks.length} unlocked task(s).</p>
+            {completedTasks.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setTaskStatusFilter('completed')}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer transition-colors"
+              >
+                <CheckCircle size={14} /> View Completed ({completedTasks.length})
+              </button>
+            )}
+          </div>
+        ) : displayedTasks.length === 0 && taskStatusFilter === 'completed' ? (
+          <div className="col-span-full glass-panel rounded-3xl p-10 text-center border border-slate-200 dark:border-slate-700 space-y-3">
+            <div className="w-14 h-14 mx-auto rounded-2xl bg-amber-100 dark:bg-amber-900/40 text-amber-600 dark:text-amber-400 flex items-center justify-center">
+              <Clock size={28} />
+            </div>
+            <h3 className="text-lg font-extrabold text-slate-800 dark:text-white">No completed tasks yet</h3>
+            <p className="text-sm text-slate-500 dark:text-slate-400">Submit your pending tasks to track them here.</p>
+            {incompleteTasks.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setTaskStatusFilter('incomplete')}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold cursor-pointer transition-colors"
+              >
+                <Clock size={14} /> View Incomplete ({incompleteTasks.length})
+              </button>
+            )}
+          </div>
+        ) : null}
       </div>
 
       {activeTask && (

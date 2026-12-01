@@ -108,3 +108,39 @@ export const validateSubmissionUrl = (rawUrl, fieldLabel = 'Submission Link') =>
 
   return { valid: true, url: trimmed };
 };
+
+/**
+ * Partition unlocked student tasks into `incompleteTasks` (unsubmitted or resubmit-requested)
+ * and `completedTasks` (submitted or graded), along with an O(1) lookup Map by taskId.
+ */
+export const partitionStudentTasks = (tasks = [], submissions = []) => {
+  const submissionByTaskId = new Map();
+  for (const sub of submissions || []) {
+    const tId = sub?.taskId?._id || sub?.taskId;
+    if (!tId) continue;
+    const key = String(tId);
+    if (!submissionByTaskId.has(key)) {
+      submissionByTaskId.set(key, sub);
+    }
+  }
+
+  const incompleteTasks = [];
+  const completedTasks = [];
+
+  for (const task of tasks || []) {
+    if (!task || task.isLocked) continue;
+    const sub = submissionByTaskId.get(String(task._id));
+    const isCompleted = Boolean(sub && sub.status !== 'resubmit');
+    if (isCompleted) {
+      completedTasks.push(task);
+    } else {
+      incompleteTasks.push(task);
+    }
+  }
+
+  return {
+    incompleteTasks,
+    completedTasks,
+    submissionByTaskId
+  };
+};
