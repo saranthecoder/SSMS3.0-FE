@@ -154,7 +154,9 @@ const AttendanceTracker = () => {
     const wfhMax = record.wfhMaxHours || record.maxValidHours || 10;
     const isOvertime = (onsiteSecs / 3600) > onsiteMax || (wfhSecs / 3600) > wfhMax;
 
-    if (record.status === 'Leave' || (record.isLeave && (record.leaveHours || 0) === 0)) {
+    if (record.manualOverride && !record.isActive && record.status && record.status !== 'In Progress') {
+      status = record.status;
+    } else if (record.status === 'Leave' || (record.isLeave && (record.leaveHours || 0) === 0)) {
       status = 'Leave';
     } else if (record.status === 'Invalid' || isOvertime) {
       status = 'Invalid';

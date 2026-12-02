@@ -32,7 +32,8 @@ const PerformanceReports = () => {
   const [reportType, setReportType] = useState('weekly'); // weekly | monthly | cumulative
   const [month, setMonth] = useState(currentMonth);
   const [startDate, setStartDate] = useState('');
-  const [endDate, setEndDate] = useState(todayStr);
+  const [endDate, setEndDate] = useState('');
+  const [cumulativeEndDate, setCumulativeEndDate] = useState(todayStr);
 
   const [loading, setLoading] = useState(false);
   const [generating, setGenerating] = useState(false);
@@ -109,12 +110,21 @@ const PerformanceReports = () => {
     if (!activeBatchId) {
       return Swal.fire('Select Batch', 'Please select a batch first.', 'warning');
     }
+    if (reportType === 'weekly' && startDate && endDate && startDate > endDate) {
+      return Swal.fire('Invalid Dates', 'Week Start date cannot be after Week End date.', 'warning');
+    }
+
+    const periodLabel = reportType === 'monthly'
+      ? `Month ${month}`
+      : reportType === 'weekly'
+        ? (startDate || endDate ? `${startDate || 'Auto Mon'} to ${endDate || 'Auto +6d'}` : 'Current Week (Mon–Sun)')
+        : `Batch Start until ${cumulativeEndDate || todayStr}`;
 
     const confirmRes = await Swal.fire({
       title: regenerate ? 'Regenerate New Report Version?' : `Generate ${reportType.toUpperCase()} Reports?`,
       text: regenerate
-        ? 'This will create a new version snapshot for this period using the latest database records.'
-        : `This will compute ${reportType} performance snapshots for all students in the selected batch.`,
+        ? `This will create a new version snapshot (${periodLabel}) using the latest database records.`
+        : `This will compute ${reportType} performance snapshots (${periodLabel}) for all students in the selected batch.`,
       icon: 'question',
       showCancelButton: true,
       confirmButtonColor: '#4f46e5',
@@ -135,7 +145,7 @@ const PerformanceReports = () => {
         if (endDate) payload.endDate = endDate;
       }
       if (reportType === 'cumulative') {
-        if (endDate) payload.endDate = endDate;
+        payload.endDate = cumulativeEndDate || todayStr;
       }
 
       const { data } = await axios.post('/reports/generate', payload);
@@ -422,12 +432,12 @@ const PerformanceReports = () => {
                 </>
               ) : (
                 <div>
-                  <label className="block font-bold text-slate-600 dark:text-slate-300 mb-1">Cumulative End Date</label>
+                  <label className="block font-bold text-slate-600 dark:text-slate-300 mb-1">Cumulative End Date (Until Now)</label>
                   <input
                     type="date"
-                    value={endDate}
+                    value={cumulativeEndDate}
                     max={todayStr}
-                    onChange={(e) => setEndDate(e.target.value)}
+                    onChange={(e) => setCumulativeEndDate(e.target.value)}
                     className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-bold text-slate-800 dark:text-white"
                   />
                 </div>
