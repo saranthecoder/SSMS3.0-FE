@@ -6,7 +6,7 @@ import { Check, Clock, X, XCircle, Filter, ArrowUpDown, ArrowUp, ArrowDown, Refr
 import { useAuth } from '../../context/AuthContext';
 
 const AttendanceTracker = () => {
-  const { user, selectedBatchId, batchesList } = useAuth();
+  const { user, selectedBatchId, batchesList, socket } = useAuth();
   const [loading, setLoading] = useState(true);
   const [students, setStudents] = useState([]);
   const [attendanceData, setAttendanceData] = useState([]);
@@ -66,6 +66,17 @@ const AttendanceTracker = () => {
       setLoading(false);
     }
   }, [activeBatchId]);
+
+  useEffect(() => {
+    if (!socket || !activeBatchId) return;
+    const handleAttendanceUpdated = () => {
+      fetchAttendanceData();
+    };
+    socket.on('attendance_updated', handleAttendanceUpdated);
+    return () => {
+      socket.off('attendance_updated', handleAttendanceUpdated);
+    };
+  }, [socket, activeBatchId]);
 
   // Pre-calculate attendance lookup map for fast O(1) rendering
   const attendanceMap = useMemo(() => {
@@ -173,6 +184,7 @@ const AttendanceTracker = () => {
     return {
       hasRecord: true,
       status,
+      manualOverride: Boolean(record.manualOverride),
       onsiteAllocated: effOnsiteAlloc,
       wfhAllocated: effWfhAlloc,
       onsiteSeconds: onsiteSecs,
@@ -548,6 +560,11 @@ const AttendanceTracker = () => {
                           )}
                         </div>
                         <p className={`text-[10px] font-bold ${textColor} uppercase tracking-wider`}>{label}</p>
+                        {detail.manualOverride && status === 'Present' && (
+                          <span className="text-[9px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+                            Mentor Approved
+                          </span>
+                        )}
                         <div className="w-full space-y-1 pt-1 border-t border-slate-200/50 dark:border-slate-700/50 text-[10px] font-semibold">
                           {detail.onsiteAllocated && (
                             <div className={`flex items-center justify-between ${detail.onsiteMet ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>

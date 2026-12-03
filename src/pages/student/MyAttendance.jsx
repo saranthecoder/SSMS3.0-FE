@@ -3,10 +3,12 @@ import { useOutletContext } from 'react-router-dom';
 import axios from 'axios';
 import { Loader2, Calendar, Download, CheckCircle, AlertTriangle, XCircle } from 'lucide-react';
 import SkeletonLoader from '../../components/SkeletonLoader';
+import { useAuth } from '../../context/AuthContext';
 import * as XLSX from 'xlsx';
 
 const MyAttendance = () => {
   const { themeColor, activeTheme } = useOutletContext();
+  const { socket } = useAuth();
   const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [viewMode, setViewMode] = useState('Day'); // Day, Week, Month, Year
@@ -25,6 +27,17 @@ const MyAttendance = () => {
   useEffect(() => {
     fetchLogs();
   }, []);
+
+  useEffect(() => {
+    if (!socket) return;
+    const handleAttendanceUpdated = () => {
+      fetchLogs();
+    };
+    socket.on('attendance_updated', handleAttendanceUpdated);
+    return () => {
+      socket.off('attendance_updated', handleAttendanceUpdated);
+    };
+  }, [socket]);
 
   const formatDuration = (seconds) => {
     const h = Math.floor(seconds / 3600);
@@ -278,6 +291,11 @@ const MyAttendance = () => {
                       <td className="p-4">
                         <div className="flex items-center gap-2 flex-wrap">
                           {renderStatusBadge(log.status)}
+                          {log.manualOverride && log.status === 'Present' && (
+                            <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
+                              Mentor Approved
+                            </span>
+                          )}
                           {log.accessType && (
                             <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-white/10 text-slate-300">
                               {log.onsiteAllocated && log.wfhAllocated ? (

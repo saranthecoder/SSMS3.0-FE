@@ -1323,7 +1323,9 @@ const Layout = () => {
           wfhMinHours: primaryRecord.wfhMinHours,
           wfhMaxHours: primaryRecord.wfhMaxHours,
           onsiteAllocated: Boolean(primaryRecord.onsiteAllocated || baseOnsite > 0),
-          wfhAllocated: Boolean(primaryRecord.wfhAllocated || baseWfh > 0)
+          wfhAllocated: Boolean(primaryRecord.wfhAllocated || baseWfh > 0),
+          status: primaryRecord.status,
+          manualOverride: Boolean(primaryRecord.manualOverride)
         };
         setAttendanceLimits(nextLimits);
 
@@ -1856,6 +1858,7 @@ const Layout = () => {
     socket.on('checkin_access_updated', handleCheckInAccessUpdated);
     socket.on('daily-workload-updated', handleCheckInAccessUpdated);
     socket.on('attendance_policy_updated', handleCheckInAccessUpdated);
+    socket.on('attendance_updated', handleCheckInAccessUpdated);
 
     return () => {
       socket.off('new-direct-message-notification', handleDirectMessageNotif);
@@ -1871,6 +1874,7 @@ const Layout = () => {
       socket.off('checkin_access_updated', handleCheckInAccessUpdated);
       socket.off('daily-workload-updated', handleCheckInAccessUpdated);
       socket.off('attendance_policy_updated', handleCheckInAccessUpdated);
+      socket.off('attendance_updated', handleCheckInAccessUpdated);
     };
   }, [socket, user, location.pathname, navigate, fetchCounts, syncAttendanceSession]);
 

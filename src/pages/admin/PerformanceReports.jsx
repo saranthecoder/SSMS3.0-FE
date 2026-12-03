@@ -1,9 +1,10 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import axios from 'axios';
 import Swal from 'sweetalert2';
 import {
   FileBarChart2, Play, Send, Download, Eye, RefreshCw, Sliders,
-  Users, CheckCircle2, AlertTriangle, FileSpreadsheet, FileText, Ban, Award
+  Users, CheckCircle2, AlertTriangle, FileSpreadsheet, FileText, Ban, Award,
+  Loader2, XCircle
 } from 'lucide-react';
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend
@@ -19,7 +20,7 @@ import {
 } from '../../utils/reportExporter';
 
 const PerformanceReports = () => {
-  const { user } = useAuth();
+  const { user, socket } = useAuth();
   const { selectedBatchId, batchesList } = useGlobalBatch();
   const isAdmin = user?.role === 'admin';
 
@@ -37,6 +38,23 @@ const PerformanceReports = () => {
 
   const [loading, setLoading] = useState(false);
   const [generating, setGenerating] = useState(false);
+  const [releasing, setReleasing] = useState(false);
+  const [opProgress, setOpProgress] = useState({
+    active: false,
+    mode: 'generate', // 'generate' | 'release'
+    title: '',
+    subtitle: '',
+    total: 0,
+    completed: 0,
+    primaryStatLabel: 'Generated',
+    primaryStatCount: 0,
+    secondaryStatLabel: 'Existing',
+    secondaryStatCount: 0,
+    currentName: '',
+    currentRoll: '',
+    recentEntries: []
+  });
+  const activeJobIdRef = useRef(null);
   const [reports, setReports] = useState([]);
   const [batchAnalytics, setBatchAnalytics] = useState(null);
   const [selectedIds, setSelectedIds] = useState([]);
@@ -106,6 +124,33 @@ const PerformanceReports = () => {
     }
   }, [isAdmin, viewMode]);
 
+  useEffect(() => {
+    if (!socket) return;
+    const handleGenProgress = (evt) => {
+      if (!evt || !activeJobIdRef.current || evt.jobId !== activeJobIdRef.current) return;
+      setOpProgress(prev => ({
+        ...prev,
+        active: true,
+        mode: 'generate',
+        title: 'Generating Student Reports',
+        subtitle: prev.subtitle,
+        total: evt.totalStudents ?? prev.total,
+        completed: evt.processedStudents ?? prev.completed,
+        primaryStatLabel: 'Generated',
+        primaryStatCount: evt.createdCount ?? prev.primaryStatCount,
+        secondaryStatLabel: 'Existing',
+        secondaryStatCount: evt.reusedCount ?? prev.secondaryStatCount,
+        currentName: evt.currentStudentName ?? prev.currentName,
+        currentRoll: evt.currentStudentRoll ?? prev.currentRoll,
+        recentEntries: Array.isArray(evt.recentEntries) ? evt.recentEntries : prev.recentEntries
+      }));
+    };
+    socket.on('report-gen-progress', handleGenProgress);
+    return () => {
+      socket.off('report-gen-progress', handleGenProgress);
+    };
+  }, [socket]);
+
   const handleGenerateReports = async (regenerate = false) => {
     if (!activeBatchId) {
       return Swal.fire('Select Batch', 'Please select a batch first.', 'warning');
@@ -133,11 +178,28 @@ const PerformanceReports = () => {
     if (!confirmRes.isConfirmed) return;
 
     setGenerating(true);
+    setOpProgress({
+      active: true,
+      mode: 'generate',
+      title: regenerate ? 'Regenerating Student Reports' : 'Generating Student Reports',
+      subtitle: `${currentBatchName} • ${periodLabel}`,
+      total: 0,
+      completed: 0,
+      primaryStatLabel: 'Generated',
+      primaryStatCount: 0,
+      secondaryStatLabel: 'Existing',
+      secondaryStatCount: 0,
+      currentName: 'Computing batch metrics & rankings...',
+      currentRoll: '',
+      recentEntries: []
+    });
+
     try {
       const payload = {
         batchId: activeBatchId,
         reportType,
-        regenerate
+        regenerate,
+        asyncJob: true
       };
       if (reportType === 'monthly') payload.month = month;
       if (reportType === 'weekly') {
@@ -149,17 +211,76 @@ const PerformanceReports = () => {
       }
 
       const { data } = await axios.post('/reports/generate', payload);
-      Swal.fire({
-        icon: 'success',
-        title: 'Reports Generated',
-        text: `Generated ${data.count} student report(s) for ${data.period?.startDate} to ${data.period?.endDate}.`,
-        timer: 2000,
-        showConfirmButton: false
-      });
-      await fetchBatchReports();
+
+      if (data?.async && data?.jobId) {
+        activeJobIdRef.current = String(data.jobId);
+        setOpProgress(prev => ({
+          ...prev,
+          total: data.totalStudents || 0,
+          currentName: 'Starting student-by-student snapshot...'
+        }));
+
+        // Poll job status until completed or failed (works cleanly alongside socket updates)
+        let finalJob = null;
+        const deadline = Date.now() + 180000;
+        while (Date.now() < deadline) {
+          await new Promise(resolve => setTimeout(resolve, 350));
+          try {
+            const jobRes = await axios.get(`/reports/jobs/${data.jobId}`);
+            const job = jobRes.data;
+            if (job) {
+              setOpProgress(prev => ({
+                ...prev,
+                total: job.totalStudents ?? prev.total,
+                completed: Math.max(prev.completed, job.processedStudents ?? 0),
+                primaryStatCount: Math.max(prev.primaryStatCount, job.createdCount ?? 0),
+                secondaryStatCount: Math.max(prev.secondaryStatCount, job.reusedCount ?? 0),
+                currentName: job.currentStudentName || prev.currentName,
+                currentRoll: job.currentStudentRoll ?? prev.currentRoll,
+                recentEntries: (Array.isArray(job.recentEntries) && job.recentEntries.length > 0) ? job.recentEntries : prev.recentEntries
+              }));
+              if (job.status === 'completed' || job.status === 'failed') {
+                finalJob = job;
+                break;
+              }
+            }
+          } catch {
+            // Continue polling briefly on transient network hiccup
+          }
+        }
+        activeJobIdRef.current = null;
+
+        if (!finalJob || finalJob.status === 'failed') {
+          throw new Error(finalJob?.error || 'Report generation timed out or failed.');
+        }
+
+        const totalProcessed = finalJob.processedStudents ?? data.totalStudents ?? 0;
+        setOpProgress(prev => ({ ...prev, active: false }));
+        await fetchBatchReports();
+        Swal.fire({
+          icon: 'success',
+          title: 'Reports Generated',
+          text: `Processed ${totalProcessed} student(s) (${finalJob.createdCount || 0} newly generated, ${finalJob.reusedCount || 0} existing) for ${data.period?.startDate} to ${data.period?.endDate}.`,
+          timer: 2400,
+          showConfirmButton: false
+        });
+      } else {
+        setOpProgress(prev => ({ ...prev, active: false }));
+        await fetchBatchReports();
+        Swal.fire({
+          icon: 'success',
+          title: 'Reports Generated',
+          text: `Generated ${data.count} student report(s) for ${data.period?.startDate} to ${data.period?.endDate}.`,
+          timer: 2000,
+          showConfirmButton: false
+        });
+      }
     } catch (err) {
-      Swal.fire('Generation Failed', err.response?.data?.message || 'Could not generate reports', 'error');
+      activeJobIdRef.current = null;
+      setOpProgress(prev => ({ ...prev, active: false }));
+      Swal.fire('Generation Failed', err.response?.data?.message || err.message || 'Could not generate reports', 'error');
     } finally {
+      activeJobIdRef.current = null;
       setGenerating(false);
     }
   };
@@ -168,9 +289,19 @@ const PerformanceReports = () => {
     const ids = targetReportIds || selectedIds;
     if ((!ids || ids.length === 0) && !activeBatchId) return;
 
+    const targetReportObjects = (ids && ids.length > 0)
+      ? ids
+          .map(id => reports.find(r => r._id === id) || { _id: id, studentId: { name: 'Student' } })
+          .filter(r => r.status !== 'revoked')
+      : reports.filter(r => r.status !== 'released' && r.status !== 'revoked');
+
+    if (targetReportObjects.length === 0) {
+      return Swal.fire('Nothing to Release', 'All matched reports are already released.', 'info');
+    }
+
     const confirmRes = await Swal.fire({
-      title: ids && ids.length > 0 ? `Release ${ids.length} Selected Report(s)?` : 'Release All Generated Reports?',
-      text: 'Students will immediately receive a notification and gain access in My Performance Reports.',
+      title: `Release ${targetReportObjects.length} Report(s)?`,
+      text: 'Each student will be notified one-by-one and gain access in My Performance Reports.',
       icon: 'question',
       showCancelButton: true,
       confirmButtonColor: '#10b981',
@@ -178,15 +309,100 @@ const PerformanceReports = () => {
     });
     if (!confirmRes.isConfirmed) return;
 
+    setReleasing(true);
+    setOpProgress({
+      active: true,
+      mode: 'release',
+      title: 'Releasing Student Reports',
+      subtitle: `${currentBatchName} • ${reportType.toUpperCase()} Reports`,
+      total: targetReportObjects.length,
+      completed: 0,
+      primaryStatLabel: 'Released',
+      primaryStatCount: 0,
+      secondaryStatLabel: 'Failed',
+      secondaryStatCount: 0,
+      currentName: '',
+      currentRoll: '',
+      recentEntries: []
+    });
+
+    let releasedOk = 0;
+    let failedCount = 0;
+    let lastError = '';
+    const recentEntries = [];
+
     try {
-      const payload = ids && ids.length > 0
-        ? { reportIds: ids }
-        : { batchId: activeBatchId, reportType };
-      const { data } = await axios.post('/reports/release', payload);
-      Swal.fire({ icon: 'success', title: 'Released!', text: data.message, timer: 1800, showConfirmButton: false });
+      for (let i = 0; i < targetReportObjects.length; i++) {
+        const rep = targetReportObjects[i];
+        const studentName = rep.studentId?.name || rep.dataSnapshot?.student?.name || 'Student';
+        const studentRoll = rep.studentId?.rollNumber || rep.dataSnapshot?.student?.rollNumber || '';
+
+        setOpProgress(prev => ({
+          ...prev,
+          currentName: studentName,
+          currentRoll: studentRoll
+        }));
+
+        let ok = false;
+        let attempt = 0;
+        while (!ok && attempt <= 1) {
+          try {
+            await axios.post('/reports/release', { reportIds: [rep._id] });
+            ok = true;
+            releasedOk++;
+            setReports(prev => prev.map(r => r._id === rep._id ? { ...r, status: 'released' } : r));
+          } catch (err) {
+            const st = err.response?.status;
+            attempt++;
+            if ((!st || st === 429 || st >= 500) && attempt <= 1) {
+              await new Promise(resolve => setTimeout(resolve, 600));
+              continue;
+            }
+            failedCount++;
+            lastError = err.response?.data?.message || err.message || 'Release failed';
+            break;
+          }
+        }
+
+        recentEntries.unshift({
+          name: studentName,
+          rollNumber: studentRoll,
+          action: ok ? 'released' : 'failed'
+        });
+        if (recentEntries.length > 6) recentEntries.length = 6;
+
+        setOpProgress(prev => ({
+          ...prev,
+          completed: i + 1,
+          primaryStatCount: releasedOk,
+          secondaryStatCount: failedCount,
+          recentEntries: [...recentEntries]
+        }));
+
+        if (i + 1 < targetReportObjects.length) {
+          await new Promise(resolve => setTimeout(resolve, 40));
+        }
+      }
+
+      setOpProgress(prev => ({ ...prev, active: false }));
       await fetchBatchReports();
-    } catch (err) {
-      Swal.fire('Error', err.response?.data?.message || 'Failed to release reports', 'error');
+
+      if (failedCount > 0 && releasedOk === 0) {
+        Swal.fire('Release Failed', lastError || 'Failed to release reports', 'error');
+      } else if (failedCount > 0) {
+        Swal.fire('Partially Released', `Released ${releasedOk} of ${targetReportObjects.length} report(s). ${failedCount} failed: ${lastError}`, 'warning');
+      } else {
+        Swal.fire({
+          icon: 'success',
+          title: 'Released!',
+          text: `${releasedOk} report(s) released to students.`,
+          timer: 2000,
+          showConfirmButton: false
+        });
+      }
+    } finally {
+      setOpProgress(prev => ({ ...prev, active: false }));
+      setReleasing(false);
     }
   };
 
@@ -466,17 +682,19 @@ const PerformanceReports = () => {
                 {selectedIds.length > 0 && (
                   <button
                     onClick={() => handleReleaseReports(selectedIds)}
-                    className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    disabled={releasing || generating}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                   >
-                    <Send size={14} /> Release Selected ({selectedIds.length})
+                    <Send size={14} /> {releasing ? 'Releasing...' : `Release Selected (${selectedIds.length})`}
                   </button>
                 )}
                 {reports.some(r => r.status !== 'released' && r.status !== 'revoked') && (
                   <button
                     onClick={() => handleReleaseReports(null)}
-                    className="px-3.5 py-2 rounded-xl bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    disabled={releasing || generating}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                   >
-                    <CheckCircle2 size={14} /> Release All Pending
+                    <CheckCircle2 size={14} /> {releasing ? 'Releasing...' : 'Release All Pending'}
                   </button>
                 )}
                 {filteredReports.length > 0 && (
@@ -711,6 +929,111 @@ const PerformanceReports = () => {
             )}
           </div>
         </>
+      )}
+
+      {opProgress.active && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-sm">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-3xl max-w-lg w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-center gap-3">
+              <div className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
+                opProgress.mode === 'release'
+                  ? 'bg-emerald-500/15 text-emerald-500'
+                  : 'bg-indigo-500/15 text-indigo-500'
+              }`}>
+                <Loader2 size={24} className="animate-spin" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3 className="text-base font-black text-slate-900 dark:text-white truncate">{opProgress.title}</h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{opProgress.subtitle}</p>
+              </div>
+              <span className={`px-3 py-1 rounded-full text-xs font-black shrink-0 ${
+                opProgress.mode === 'release'
+                  ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
+                  : 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-300'
+              }`}>
+                {opProgress.total > 0
+                  ? `${opProgress.completed} / ${opProgress.total} (${Math.round((opProgress.completed / opProgress.total) * 100)}%)`
+                  : 'Preparing...'}
+              </span>
+            </div>
+
+            {/* Animated Progress Bar */}
+            <div className="w-full h-3 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden border border-slate-200 dark:border-slate-700">
+              <div
+                className={`h-full transition-all duration-200 rounded-full ${
+                  opProgress.mode === 'release'
+                    ? 'bg-gradient-to-r from-emerald-500 to-teal-500'
+                    : 'bg-gradient-to-r from-indigo-500 to-purple-500'
+                }`}
+                style={{
+                  width: opProgress.total > 0
+                    ? `${Math.min(100, Math.round((opProgress.completed / opProgress.total) * 100))}%`
+                    : '20%'
+                }}
+              />
+            </div>
+
+            {/* Active Student Indicator */}
+            <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/70 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  {opProgress.mode === 'release' ? 'Currently Releasing' : 'Currently Processing'}
+                </p>
+                <p className="text-sm font-black text-slate-900 dark:text-white truncate mt-0.5">
+                  {opProgress.currentName || 'Initializing...'}
+                </p>
+                {opProgress.currentRoll && (
+                  <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">{opProgress.currentRoll}</p>
+                )}
+              </div>
+              <div className="flex items-center gap-3 text-xs shrink-0">
+                <div className="text-right">
+                  <p className="text-[10px] font-bold text-slate-400 uppercase">{opProgress.primaryStatLabel}</p>
+                  <p className="font-black text-emerald-600 dark:text-emerald-400">{opProgress.primaryStatCount}</p>
+                </div>
+                <div className="text-right">
+                  <p className="text-[10px] font-bold text-slate-400 uppercase">{opProgress.secondaryStatLabel}</p>
+                  <p className={`font-black ${opProgress.mode === 'release' ? 'text-rose-500' : 'text-amber-500'}`}>
+                    {opProgress.secondaryStatCount}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Live Student Log */}
+            {opProgress.recentEntries.length > 0 && (
+              <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                {opProgress.recentEntries.map((entry, idx) => (
+                  <div
+                    key={`${entry.name}_${idx}`}
+                    className="flex items-center justify-between gap-2 text-xs px-3 py-1.5 rounded-xl bg-slate-50/70 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      {entry.action === 'failed' ? (
+                        <XCircle size={13} className="text-rose-500 shrink-0" />
+                      ) : (
+                        <CheckCircle2 size={13} className="text-emerald-500 shrink-0" />
+                      )}
+                      <span className="font-bold text-slate-800 dark:text-slate-200 truncate">{entry.name}</span>
+                      {entry.rollNumber && (
+                        <span className="text-[10px] font-mono text-slate-400 shrink-0">{entry.rollNumber}</span>
+                      )}
+                    </div>
+                    <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full shrink-0 ${
+                      entry.action === 'failed'
+                        ? 'bg-rose-500/15 text-rose-600'
+                        : entry.action === 'existing'
+                          ? 'bg-amber-500/15 text-amber-600'
+                          : 'bg-emerald-500/15 text-emerald-600'
+                    }`}>
+                      {entry.action}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
       )}
 
       {activeReport && (

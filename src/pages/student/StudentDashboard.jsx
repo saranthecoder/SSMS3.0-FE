@@ -171,11 +171,14 @@ const StudentDashboard = () => {
   const isMountedRef = useRef(true);
   const retryTimerRef = useRef(null);
 
-  const fetchAnalytics = useCallback(async (attempt = 0) => {
+  const fetchAnalytics = useCallback(async (attempt = 0, { bypassCache = false } = {}) => {
     if (!user?._id) return;
     try {
+      const analyticsUrl = bypassCache
+        ? `/analytics/student/${user._id}?refresh=1`
+        : `/analytics/student/${user._id}`;
       const [analyticsSettled, leetcodeSettled, accessSettled, mockSettled] = await Promise.allSettled([
-        axios.get(`/analytics/student/${user._id}`),
+        axios.get(analyticsUrl),
         axios.get('/leetcode/active'),
         axios.get('/checkin-access/my-status'),
         axios.get(`/mock-drives/student/${user._id}`)
@@ -194,7 +197,7 @@ const StudentDashboard = () => {
         } catch {}
         setLoading(false);
       } else if (attempt < 2) {
-        retryTimerRef.current = setTimeout(() => fetchAnalytics(attempt + 1), 1500);
+        retryTimerRef.current = setTimeout(() => fetchAnalytics(attempt + 1, { bypassCache }), 1500);
       } else {
         setAnalyticsFailed(true);
         setLoading(false);
@@ -212,7 +215,7 @@ const StudentDashboard = () => {
     } catch (error) {
       console.error('Error fetching analytics:', error);
       if (attempt < 2 && isMountedRef.current) {
-        retryTimerRef.current = setTimeout(() => fetchAnalytics(attempt + 1), 1500);
+        retryTimerRef.current = setTimeout(() => fetchAnalytics(attempt + 1, { bypassCache }), 1500);
       } else if (isMountedRef.current) {
         setAnalyticsFailed(true);
         setLoading(false);
@@ -235,7 +238,7 @@ const StudentDashboard = () => {
   // Auto-refresh dashboard stats & access on window focus
   useEffect(() => {
     const handleFocus = () => {
-      fetchAnalytics();
+      fetchAnalytics(0, { bypassCache: true });
       if (syncAttendanceSession) syncAttendanceSession();
       if (fetchCounts) fetchCounts();
     };
@@ -247,7 +250,8 @@ const StudentDashboard = () => {
   useEffect(() => {
     if (!socket) return;
     const handleRealtimeRefresh = () => {
-      fetchAnalytics();
+      fetchAnalytics(0, { bypassCache: true });
+      if (syncAttendanceSession) syncAttendanceSession();
       if (fetchCounts) fetchCounts();
     };
     const events = [
@@ -719,6 +723,7 @@ const StudentDashboard = () => {
               const wfhSecsReq = wfhMin * 3600;
               const onsiteSatisfied = onsiteSeconds >= onsiteSecsReq;
               const wfhSatisfied = wfhSeconds >= wfhSecsReq;
+              const isMentorPresentToday = Boolean(attendanceLimits?.manualOverride && attendanceLimits?.status === 'Present');
 
               return (
                 <div className="relative z-10 bg-black/25 backdrop-blur-md rounded-2xl p-3 mb-3 border border-white/15 text-white">
@@ -727,7 +732,13 @@ const StudentDashboard = () => {
                     <span className="font-extrabold uppercase tracking-wider text-[11px] flex items-center gap-1.5 text-white">
                       <Clock size={14} className="text-amber-300" /> Attendance Requirements (Present Criteria)
                     </span>
-                    <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-white/20 border border-white/20 text-white flex items-center gap-1">
+                    <div className="flex items-center gap-1.5">
+                      {isMentorPresentToday && (
+                        <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/35 border border-emerald-300/40 text-emerald-100 flex items-center gap-1">
+                          <CheckCircle2 size={10} /> Mentor Approved
+                        </span>
+                      )}
+                      <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-white/20 border border-white/20 text-white flex items-center gap-1">
                       {isDualMode ? (
                         <>
                           <Building2 size={10} />
@@ -745,7 +756,8 @@ const StudentDashboard = () => {
                           On-Site Mode
                         </>
                       )}
-                    </span>
+                      </span>
+                    </div>
                   </div>
 
                   {/* Two Criteria Boxes: Dual Mode vs Single Mode */}
@@ -835,6 +847,14 @@ const StudentDashboard = () => {
 
                   {/* Live Session Progress Feedback Banner */}
                   {(() => {
+                    if (isMentorPresentToday) {
+                      return (
+                        <div className="mt-2.5 p-2 rounded-xl bg-emerald-500/30 border border-emerald-300/40 text-xs font-bold text-emerald-100 flex items-center gap-2">
+                          <CheckCircle2 size={15} className="text-emerald-300 shrink-0" />
+                          <span>Marked Present by Mentor! Today&apos;s attendance is approved as Present.</span>
+                        </div>
+                      );
+                    }
                     if (isDualMode) {
                       if (onsiteSatisfied && wfhSatisfied) {
                         return (
@@ -907,7 +927,26 @@ const StudentDashboard = () => {
                   })()}
                 </div>
               );
-            })() : (
+            })() : attendanceLimits?.manualOverride && attendanceLimits?.status === 'Present' ? (
+              <div className="relative z-10 bg-emerald-500/25 backdrop-blur-md rounded-2xl p-3 mb-3 border border-emerald-300/40 text-white flex items-center justify-between gap-3 shadow-inner">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-8 h-8 rounded-xl bg-emerald-500/30 border border-emerald-300/40 flex items-center justify-center text-emerald-200 shrink-0">
+                    <CheckCircle2 size={15} />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-emerald-100 leading-tight">
+                      Attendance Marked Present by Mentor
+                    </p>
+                    <p className="text-[11px] text-emerald-100/80 truncate mt-0.5">
+                      Today&apos;s attendance status has been manually approved as Present.
+                    </p>
+                  </div>
+                </div>
+                <span className="text-[10px] font-black uppercase tracking-wider px-2.5 py-1 rounded-full bg-emerald-500/35 border border-emerald-300/40 text-emerald-100 shrink-0">
+                  Present
+                </span>
+              </div>
+            ) : (
               <div className="relative z-10 bg-black/20 backdrop-blur-md rounded-2xl p-3 mb-3 border border-white/15 text-white flex items-center justify-between gap-3 shadow-inner">
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-8 h-8 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center text-white/80 shrink-0">

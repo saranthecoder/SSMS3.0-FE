@@ -1,8 +1,14 @@
 import { useState, useEffect, useMemo } from 'react';
 import axios from 'axios';
-import { Lock, Loader2, Users, Activity, CheckCircle, Clock, ShieldCheck, ShieldAlert, Ban, Search, Code, GitBranch, Globe, Terminal, XCircle, Layout, ArrowRight, BookOpen, TrendingUp, Cpu, BarChart3, FileText, ClipboardList, Award, Eye, Timer, UserCheck, UserX, Hash, Calendar, ChevronDown, ChevronRight, RefreshCw, GraduationCap, Briefcase, Building2, Flame, LogOut, Sun, Moon, Home, AlertTriangle, Check, X } from 'lucide-react';
+import { Lock, Loader2, Users, Activity, CheckCircle, Clock, ShieldCheck, ShieldAlert, Ban, Search, Code, GitBranch, Globe, Terminal, XCircle, Layout, ArrowRight, BookOpen, TrendingUp, Cpu, BarChart3, FileText, FileBarChart2, FileSpreadsheet, Download, ClipboardList, Award, Eye, Timer, UserCheck, UserX, Hash, Calendar, ChevronDown, ChevronRight, RefreshCw, GraduationCap, Briefcase, Building2, Flame, LogOut, Sun, Moon, Home, AlertTriangle, Check, X } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import SkeletonLoader from '../components/SkeletonLoader';
+import PerformanceReportViewer from '../components/PerformanceReportViewer';
+import {
+  exportStudentReportPDF,
+  exportBatchSummaryPDF,
+  exportBatchReportsExcel
+} from '../utils/reportExporter';
 
 const PASSCODES = ['SA123', 'ETH123'];
 
@@ -272,6 +278,7 @@ const SIDEBAR_ITEMS = [
   { id: 'leetcode', label: 'LeetCode', icon: Code },
   { id: 'submissions', label: 'Submissions', icon: FileText },
   { id: 'grades', label: 'Grades', icon: Award },
+  { id: 'reports', label: 'Student Reports', icon: FileBarChart2 },
   { id: 'mockDrives', label: 'Mock Tests', icon: Briefcase },
   { id: 'leaves', label: 'Leave Requests', icon: Calendar },
   { id: 'disciplinary', label: 'Access & Suspension', icon: ShieldAlert },
@@ -349,6 +356,11 @@ const Verification = () => {
   const [syllabusBatchFilter, setSyllabusBatchFilter] = useState('');
   const [syllabusStatusFilter, setSyllabusStatusFilter] = useState('');
 
+  // Student Reports module state
+  const [reportTypeFilter, setReportTypeFilter] = useState('all'); // all | weekly | monthly | cumulative
+  const [reportStatusFilter, setReportStatusFilter] = useState('all'); // all | generated | in_review | released
+  const [activeMonitorReport, setActiveMonitorReport] = useState(null);
+
   // Attendance Monitoring detailed date/mode state
   const [attendanceDate, setAttendanceDate] = useState(
     () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().split('T')[0]
@@ -372,7 +384,8 @@ const Verification = () => {
     enrollments = [],
     leaves = [],
     accessLogs = [],
-    syllabusTracks = []
+    syllabusTracks = [],
+    reports = []
   } = data || {};
 
   // When only one batch is allocated for monitoring, lock active scope to that batch automatically
@@ -1007,6 +1020,209 @@ const Verification = () => {
                 </div>
               );
             })}
+        </div>
+      </div>
+    );
+  };
+
+  const renderReportsModule = () => {
+    const scopedReports = (reports || []).filter(r => {
+      const bId = (r.batchId?._id || r.batchId)?.toString();
+      if (effectiveBatchFilter && bId !== effectiveBatchFilter) return false;
+      if (reportTypeFilter !== 'all' && r.reportType !== reportTypeFilter) return false;
+      if (reportStatusFilter !== 'all' && r.status !== reportStatusFilter) return false;
+      if (searchTerm.trim()) {
+        const q = searchTerm.trim().toLowerCase();
+        const name = (r.studentId?.name || r.dataSnapshot?.student?.name || '').toLowerCase();
+        const roll = (r.studentId?.rollNumber || r.dataSnapshot?.student?.rollNumber || '').toLowerCase();
+        if (!name.includes(q) && !roll.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const totalCount = scopedReports.length;
+    const releasedCount = scopedReports.filter(r => r.status === 'released').length;
+    const generatedPendingCount = scopedReports.filter(r => r.status !== 'released').length;
+    const avgScore = totalCount > 0
+      ? Number((scopedReports.reduce((sum, r) => sum + (r.dataSnapshot?.consistency?.overallScore || 0), 0) / totalCount).toFixed(1))
+      : 0;
+    const avgAttendance = totalCount > 0
+      ? Number((scopedReports.reduce((sum, r) => sum + (r.dataSnapshot?.attendance?.attendancePercentage || 0), 0) / totalCount).toFixed(1))
+      : 0;
+
+    const currentScopeName = batches.find(b => (b._id?._id || b._id)?.toString() === effectiveBatchFilter)?.batchName || 'All Batches';
+
+    return (
+      <div className="space-y-6">
+        <div className="flex flex-col xl:flex-row gap-4 items-start xl:items-center justify-between">
+          <div>
+            <h2 className="text-xl font-bold text-white flex items-center gap-2">
+              <FileBarChart2 className="text-indigo-400" size={20} /> Student Performance Reports
+            </h2>
+            <p className="text-sm text-slate-400">Live view of generated and released student reports (Weekly, Monthly &amp; Cumulative).</p>
+          </div>
+          <div className="flex flex-wrap gap-2 w-full xl:w-auto">
+            <div className="relative flex-1 sm:flex-none sm:w-52">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" size={14} />
+              <input
+                type="text"
+                placeholder="Search name or roll..."
+                className="w-full bg-slate-800 border border-slate-700 text-sm text-white rounded-lg py-2 pl-9 pr-3 focus:outline-none focus:border-indigo-500"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+              />
+            </div>
+            <select
+              className="bg-slate-800 border border-slate-700 text-sm text-white rounded-lg py-2 px-3 focus:outline-none focus:border-indigo-500"
+              value={reportTypeFilter}
+              onChange={(e) => setReportTypeFilter(e.target.value)}
+            >
+              <option value="all">All Types</option>
+              <option value="weekly">Weekly</option>
+              <option value="monthly">Monthly</option>
+              <option value="cumulative">Overall Cumulative</option>
+            </select>
+            <select
+              className="bg-slate-800 border border-slate-700 text-sm text-white rounded-lg py-2 px-3 focus:outline-none focus:border-indigo-500"
+              value={reportStatusFilter}
+              onChange={(e) => setReportStatusFilter(e.target.value)}
+            >
+              <option value="all">All Statuses</option>
+              <option value="generated">Generated (Pending Release)</option>
+              <option value="in_review">In Review</option>
+              <option value="released">Released</option>
+            </select>
+            {scopedReports.length > 0 && (
+              <>
+                <button
+                  onClick={() => exportBatchSummaryPDF(currentScopeName, reportTypeFilter === 'all' ? 'performance' : reportTypeFilter, scopedReports, { totalReports: totalCount, releasedCount, avgAttendancePct: avgAttendance, avgConsistencyScore: avgScore })}
+                  className="px-3 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-200 rounded-lg flex items-center gap-1.5 cursor-pointer"
+                >
+                  <FileText size={14} /> Batch PDF
+                </button>
+                <button
+                  onClick={() => exportBatchReportsExcel(currentScopeName, reportTypeFilter === 'all' ? 'performance' : reportTypeFilter, scopedReports, 'xlsx')}
+                  className="px-3 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-200 rounded-lg flex items-center gap-1.5 cursor-pointer"
+                >
+                  <FileSpreadsheet size={14} /> Excel
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Summary KPI Cards */}
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+          {[
+            { label: 'Total Reports', val: totalCount, color: 'text-white' },
+            { label: 'Generated (Pending)', val: generatedPendingCount, color: 'text-amber-400' },
+            { label: 'Released', val: releasedCount, color: 'text-emerald-400' },
+            { label: 'Avg Attendance', val: `${avgAttendance}%`, color: 'text-cyan-400' },
+            { label: 'Avg Consistency', val: `${avgScore}%`, color: 'text-indigo-400' }
+          ].map((k, idx) => (
+            <div key={idx} className="bg-slate-800 border border-slate-700 rounded-2xl p-4">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">{k.label}</p>
+              <p className={`text-2xl font-black mt-1 ${k.color}`}>{k.val}</p>
+            </div>
+          ))}
+        </div>
+
+        {/* Reports Table */}
+        <div className="bg-slate-800 border border-slate-700 rounded-2xl overflow-hidden shadow-lg">
+          {scopedReports.length === 0 ? (
+            <div className="p-12 text-center text-slate-400 text-sm">
+              No student reports generated yet matching the active scope and filters.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left whitespace-nowrap text-xs">
+                <thead>
+                  <tr className="bg-slate-900 text-[10px] uppercase tracking-wider text-slate-500 font-bold border-b border-slate-700">
+                    <th className="py-3 px-4">Student</th>
+                    <th className="py-3 px-4">Batch / Type</th>
+                    <th className="py-3 px-4">Period</th>
+                    <th className="py-3 px-4 text-center">Attendance</th>
+                    <th className="py-3 px-4 text-center">Tasks</th>
+                    <th className="py-3 px-4 text-center">Grade</th>
+                    <th className="py-3 px-4 text-center">OS / WFH</th>
+                    <th className="py-3 px-4 text-center">LeetCode</th>
+                    <th className="py-3 px-4 text-center">Score</th>
+                    <th className="py-3 px-4 text-center">Status</th>
+                    <th className="py-3 px-4 text-right">View / Export</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-700/50">
+                  {scopedReports.map(r => {
+                    const s = r.dataSnapshot || {};
+                    const stName = r.studentId?.name || s.student?.name || 'Student';
+                    const stRoll = r.studentId?.rollNumber || s.student?.rollNumber || '';
+                    const bName = r.batchId?.batchName || s.batch?.batchName || 'Batch';
+                    return (
+                      <tr key={r._id} className="hover:bg-slate-700/20 transition-colors">
+                        <td className="py-3 px-4">
+                          <p className="font-bold text-white text-sm">{stName}</p>
+                          <p className="text-[10px] text-slate-400 font-mono">{stRoll}</p>
+                        </td>
+                        <td className="py-3 px-4">
+                          <p className="text-slate-300 font-medium">{bName}</p>
+                          <span className="inline-block mt-0.5 px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-400 text-[10px] font-bold uppercase">
+                            {r.reportType} • v{r.version || 1}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-slate-300">
+                          {r.startDate} → {r.endDate}
+                        </td>
+                        <td className="py-3 px-4 text-center font-bold text-white">
+                          {s.attendance?.attendancePercentage ?? 0}%
+                        </td>
+                        <td className="py-3 px-4 text-center text-slate-300">
+                          {s.tasks?.completed ?? 0}/{s.tasks?.assigned ?? 0}
+                        </td>
+                        <td className="py-3 px-4 text-center font-bold text-slate-200">
+                          {s.grades?.evaluatedAvailable ? `${s.grades.averagePercentage}%` : 'Not Eval'}
+                        </td>
+                        <td className="py-3 px-4 text-center text-slate-300">
+                          {s.workingHours?.onsite?.totalHours ?? 0}h / {s.workingHours?.wfh?.totalHours ?? 0}h
+                        </td>
+                        <td className="py-3 px-4 text-center text-slate-300">
+                          {s.leetcode?.totalSolved ?? 0}/{s.leetcode?.totalAssigned ?? 0}
+                        </td>
+                        <td className="py-3 px-4 text-center font-black text-indigo-400 text-sm">
+                          {s.consistency?.overallScore ?? 0}%
+                        </td>
+                        <td className="py-3 px-4 text-center">
+                          <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase border ${
+                            r.status === 'released'
+                              ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                              : 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+                          }`}>
+                            {r.status}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              onClick={() => setActiveMonitorReport(r)}
+                              className="px-2.5 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 font-bold border border-indigo-500/30 cursor-pointer inline-flex items-center gap-1"
+                            >
+                              <Eye size={12} /> View
+                            </button>
+                            <button
+                              onClick={() => exportStudentReportPDF(r)}
+                              className="p-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-200 cursor-pointer"
+                              title="Download PDF"
+                            >
+                              <Download size={12} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       </div>
     );
@@ -2691,6 +2907,8 @@ const Verification = () => {
 
       case 'mockDrives': return renderMockDrivesModule();
 
+      case 'reports': return renderReportsModule();
+
       case 'enrollments': return renderEnrollmentsModule();
 
       case 'leaves': return renderLeavesModule();
@@ -2909,6 +3127,15 @@ const Verification = () => {
             )}
           </div>
         </div>
+      )}
+
+      {/* ═══ STUDENT PERFORMANCE REPORT VIEWER MODAL ═════════ */}
+      {activeMonitorReport && (
+        <PerformanceReportViewer
+          report={activeMonitorReport}
+          onClose={() => setActiveMonitorReport(null)}
+          canEditFeedback={false}
+        />
       )}
     </div>
   );
