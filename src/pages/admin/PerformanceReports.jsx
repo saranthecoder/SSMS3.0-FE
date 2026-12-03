@@ -4,7 +4,7 @@ import Swal from 'sweetalert2';
 import {
   FileBarChart2, Play, Send, Download, Eye, RefreshCw, Sliders,
   Users, CheckCircle2, AlertTriangle, FileSpreadsheet, FileText, Ban, Award,
-  Loader2, XCircle
+  Loader2, XCircle, ArrowUpDown, ArrowUp, ArrowDown
 } from 'lucide-react';
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend
@@ -13,6 +13,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useGlobalBatch } from '../../context/GlobalBatchContext';
 import Loader from '../../components/Loader';
 import PerformanceReportViewer from '../../components/PerformanceReportViewer';
+import { sortStudentReports, getNextSortConfig } from '../../utils/reportSorting';
 import {
   exportStudentReportPDF,
   exportBatchSummaryPDF,
@@ -60,6 +61,7 @@ const PerformanceReports = () => {
   const [selectedIds, setSelectedIds] = useState([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [sortConfig, setSortConfig] = useState({ key: '', direction: 'asc' });
   const [activeReport, setActiveReport] = useState(null);
 
   // Admin-only states
@@ -81,21 +83,72 @@ const PerformanceReports = () => {
     }
   }, [selectedBatchId, batchesList]);
 
-  const fetchBatchReports = async () => {
+  const fetchBatchReports = async ({ refresh = false } = {}) => {
     if (!activeBatchId) return;
-    setLoading(true);
+    const cacheKey = `ssms_batch_reports_${activeBatchId}_${reportType || 'all'}`;
+    let hasCached = false;
+    if (!refresh) {
+      try {
+        const cachedRaw = sessionStorage.getItem(cacheKey);
+        if (cachedRaw) {
+          const parsed = JSON.parse(cachedRaw);
+          if (parsed && Array.isArray(parsed.reports)) {
+            setReports(parsed.reports);
+            setBatchAnalytics(parsed.batchAnalytics || null);
+            hasCached = true;
+          }
+        }
+      } catch {}
+    }
+
+    if (!hasCached) {
+      setReports([]);
+      setBatchAnalytics(null);
+      setLoading(true);
+    }
+
     try {
       const params = new URLSearchParams();
       if (reportType) params.set('reportType', reportType);
+      if (refresh) params.set('refresh', '1');
       const { data } = await axios.get(`/reports/batch/${activeBatchId}?${params.toString()}`);
-      setReports(Array.isArray(data?.reports) ? data.reports : []);
-      setBatchAnalytics(data?.batchAnalytics || null);
+      const nextReports = Array.isArray(data?.reports) ? data.reports : [];
+      const nextAnalytics = data?.batchAnalytics || null;
+      setReports(nextReports);
+      setBatchAnalytics(nextAnalytics);
       setSelectedIds([]);
+      try {
+        sessionStorage.setItem(cacheKey, JSON.stringify({ reports: nextReports, batchAnalytics: nextAnalytics }));
+      } catch {}
     } catch (err) {
       console.error('Failed to fetch batch reports:', err);
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleOpenReportViewer = async (rep) => {
+    setActiveReport(rep);
+    if (rep?._id && !Array.isArray(rep?.dataSnapshot?.tasks?.details)) {
+      try {
+        const { data } = await axios.get(`/reports/${rep._id}`);
+        if (data?._id) {
+          setActiveReport(curr => (curr?._id === data._id ? data : curr));
+        }
+      } catch {}
+    }
+  };
+
+  const handleExportSinglePDF = async (rep) => {
+    if (rep?._id && !Array.isArray(rep?.dataSnapshot?.tasks?.details)) {
+      try {
+        const { data } = await axios.get(`/reports/${rep._id}`);
+        if (data?._id) {
+          return exportStudentReportPDF(data);
+        }
+      } catch {}
+    }
+    return exportStudentReportPDF(rep);
   };
 
   const fetchAdminExtras = async () => {
@@ -256,7 +309,7 @@ const PerformanceReports = () => {
 
         const totalProcessed = finalJob.processedStudents ?? data.totalStudents ?? 0;
         setOpProgress(prev => ({ ...prev, active: false }));
-        await fetchBatchReports();
+        await fetchBatchReports({ refresh: true });
         Swal.fire({
           icon: 'success',
           title: 'Reports Generated',
@@ -266,7 +319,7 @@ const PerformanceReports = () => {
         });
       } else {
         setOpProgress(prev => ({ ...prev, active: false }));
-        await fetchBatchReports();
+        await fetchBatchReports({ refresh: true });
         Swal.fire({
           icon: 'success',
           title: 'Reports Generated',
@@ -385,7 +438,7 @@ const PerformanceReports = () => {
       }
 
       setOpProgress(prev => ({ ...prev, active: false }));
-      await fetchBatchReports();
+      await fetchBatchReports({ refresh: true });
 
       if (failedCount > 0 && releasedOk === 0) {
         Swal.fire('Release Failed', lastError || 'Failed to release reports', 'error');
@@ -419,7 +472,7 @@ const PerformanceReports = () => {
     try {
       await axios.post(`/reports/${reportId}/revoke`, { reason });
       Swal.fire({ icon: 'success', title: 'Report Revoked', timer: 1500, showConfirmButton: false });
-      fetchBatchReports();
+      fetchBatchReports({ refresh: true });
     } catch (err) {
       Swal.fire('Error', err.response?.data?.message || 'Failed to revoke report', 'error');
     }
@@ -440,7 +493,7 @@ const PerformanceReports = () => {
   };
 
   const filteredReports = useMemo(() => {
-    return reports.filter(r => {
+    const filtered = reports.filter(r => {
       const q = searchTerm.trim().toLowerCase();
       const name = (r.studentId?.name || r.dataSnapshot?.student?.name || '').toLowerCase();
       const roll = (r.studentId?.rollNumber || r.dataSnapshot?.student?.rollNumber || '').toLowerCase();
@@ -448,7 +501,8 @@ const PerformanceReports = () => {
       if (statusFilter !== 'all' && r.status !== statusFilter) return false;
       return true;
     });
-  }, [reports, searchTerm, statusFilter]);
+    return sortStudentReports(filtered, sortConfig);
+  }, [reports, searchTerm, statusFilter, sortConfig]);
 
   const currentBatchName = batchesList.find(b => b._id === activeBatchId)?.batchName || 'Selected Batch';
 
@@ -798,17 +852,27 @@ const PerformanceReports = () => {
                 onChange={(e) => setSearchTerm(e.target.value)}
                 className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs w-64"
               />
-              <select
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
-                className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold"
-              >
-                <option value="all">All Statuses</option>
-                <option value="generated">Generated</option>
-                <option value="in_review">In Review</option>
-                <option value="released">Released</option>
-                <option value="revoked">Revoked</option>
-              </select>
+              <div className="flex flex-wrap items-center gap-2">
+                {sortConfig.key && (
+                  <button
+                    onClick={() => setSortConfig({ key: '', direction: 'asc' })}
+                    className="px-2.5 py-1.5 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-300 text-[11px] font-bold cursor-pointer"
+                  >
+                    Clear Sort ({sortConfig.key} {sortConfig.direction === 'asc' ? '↑' : '↓'})
+                  </button>
+                )}
+                <select
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value)}
+                  className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold"
+                >
+                  <option value="all">All Statuses</option>
+                  <option value="generated">Generated</option>
+                  <option value="in_review">In Review</option>
+                  <option value="released">Released</option>
+                  <option value="revoked">Revoked</option>
+                </select>
+              </div>
             </div>
 
             {loading ? (
@@ -829,20 +893,44 @@ const PerformanceReports = () => {
                           onChange={(e) => setSelectedIds(e.target.checked ? filteredReports.map(r => r._id) : [])}
                         />
                       </th>
-                      <th className="py-3 px-3">Student</th>
-                      <th className="py-3 px-3">Period</th>
-                      <th className="py-3 px-3 text-center">Attendance</th>
-                      <th className="py-3 px-3 text-center">Tasks</th>
-                      <th className="py-3 px-3 text-center">Grade</th>
-                      <th className="py-3 px-3 text-center">OS / WFH</th>
-                      <th className="py-3 px-3 text-center">LeetCode</th>
-                      <th className="py-3 px-3 text-center">Score</th>
-                      <th className="py-3 px-3 text-center">Status</th>
+                      <th className="py-3 px-2 text-center w-12">S.No.</th>
+                      {[
+                        { key: 'student', label: 'Student', align: 'text-left' },
+                        { key: 'period', label: 'Period', align: 'text-left' },
+                        { key: 'attendance', label: 'Attendance', align: 'text-center' },
+                        { key: 'tasks', label: 'Tasks', align: 'text-center' },
+                        { key: 'grade', label: 'Grade', align: 'text-center' },
+                        { key: 'hours', label: 'OS / WFH', align: 'text-center' },
+                        { key: 'leetcode', label: 'LeetCode', align: 'text-center' },
+                        { key: 'score', label: 'Score', align: 'text-center' },
+                        { key: 'status', label: 'Status', align: 'text-center' }
+                      ].map(col => {
+                        const isActive = sortConfig.key === col.key;
+                        return (
+                          <th
+                            key={col.key}
+                            onClick={() => setSortConfig(prev => getNextSortConfig(prev, col.key))}
+                            className={`py-3 px-3 cursor-pointer select-none hover:text-indigo-600 dark:hover:text-indigo-300 transition-colors ${col.align}`}
+                            title={`Sort by ${col.label}`}
+                          >
+                            <span className={`inline-flex items-center gap-1 ${col.align === 'text-center' ? 'justify-center' : ''}`}>
+                              {col.label}
+                              {isActive ? (
+                                sortConfig.direction === 'asc'
+                                  ? <ArrowUp size={11} className="text-indigo-500 shrink-0" />
+                                  : <ArrowDown size={11} className="text-indigo-500 shrink-0" />
+                              ) : (
+                                <ArrowUpDown size={11} className="opacity-45 shrink-0" />
+                              )}
+                            </span>
+                          </th>
+                        );
+                      })}
                       <th className="py-3 px-3 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {filteredReports.map(r => {
+                    {filteredReports.map((r, idx) => {
                       const s = r.dataSnapshot || {};
                       return (
                         <tr key={r._id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
@@ -852,6 +940,9 @@ const PerformanceReports = () => {
                               checked={selectedIds.includes(r._id)}
                               onChange={(e) => setSelectedIds(prev => e.target.checked ? [...prev, r._id] : prev.filter(id => id !== r._id))}
                             />
+                          </td>
+                          <td className="py-2.5 px-2 text-center font-mono font-bold text-slate-400">
+                            {idx + 1}
                           </td>
                           <td className="py-2.5 px-3">
                             <p className="font-bold text-slate-900 dark:text-white">{r.studentId?.name || s.student?.name}</p>
@@ -889,7 +980,7 @@ const PerformanceReports = () => {
                           <td className="py-2.5 px-3 text-right">
                             <div className="inline-flex items-center gap-1.5">
                               <button
-                                onClick={() => setActiveReport(r)}
+                                onClick={() => handleOpenReportViewer(r)}
                                 className="px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-300 font-bold hover:bg-indigo-100 cursor-pointer flex items-center gap-1"
                               >
                                 <Eye size={12} /> Review
@@ -912,7 +1003,7 @@ const PerformanceReports = () => {
                                 </button>
                               )}
                               <button
-                                onClick={() => exportStudentReportPDF(r)}
+                                onClick={() => handleExportSinglePDF(r)}
                                 className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 cursor-pointer"
                                 title="Export PDF"
                               >
@@ -1043,7 +1134,7 @@ const PerformanceReports = () => {
           canEditFeedback={true}
           onFeedbackSaved={(updated) => {
             setActiveReport(updated);
-            fetchBatchReports();
+            fetchBatchReports({ refresh: true });
           }}
           onReleaseReport={(id) => {
             setActiveReport(null);

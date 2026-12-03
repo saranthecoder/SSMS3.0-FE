@@ -8,7 +8,7 @@
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test": "node --test src/utils/trafficRouter.test.js src/utils/trafficMetrics.test.js src/utils/taskFormatter.test.js"
+    "test": "node --test src/utils/trafficRouter.test.js src/utils/trafficMetrics.test.js src/utils/taskFormatter.test.js src/utils/reportSorting.test.js"
   },
   "dependencies": {
     "@radix-ui/react-slot": "^1.3.0",

@@ -147,10 +147,11 @@ export const exportBatchSummaryPDF = (batchName, periodLabel, reports, batchAnal
 
   autoTable(doc, {
     startY: 88,
-    head: [['Roll No', 'Student Name', 'Attendance %', 'Task Comp %', 'Avg Grade', 'OS Hours', 'WFH Hours', 'LeetCode', 'Score %', 'Status']],
-    body: reports.map(r => {
+    head: [['S.No.', 'Roll No', 'Student Name', 'Attendance %', 'Task Comp %', 'Avg Grade', 'OS Hours', 'WFH Hours', 'LeetCode', 'Score %', 'Status']],
+    body: reports.map((r, idx) => {
       const s = r.dataSnapshot || {};
       return [
+        idx + 1,
         r.studentId?.rollNumber || s.student?.rollNumber || '—',
         r.studentId?.name || s.student?.name || '—',
         `${s.attendance?.attendancePercentage ?? 0}%`,
@@ -173,9 +174,10 @@ export const exportBatchSummaryPDF = (batchName, periodLabel, reports, batchAnal
 };
 
 export const exportBatchReportsExcel = (batchName, periodLabel, reports, format = 'xlsx') => {
-  const rows = reports.map(r => {
+  const rows = reports.map((r, idx) => {
     const s = r.dataSnapshot || {};
     return {
+      'S.No.': idx + 1,
       'Roll Number': r.studentId?.rollNumber || s.student?.rollNumber || '',
       'Student Name': r.studentId?.name || s.student?.name || '',
       'Report Type': r.reportType,

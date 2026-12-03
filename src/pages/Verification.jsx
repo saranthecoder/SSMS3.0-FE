@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import axios from 'axios';
-import { Lock, Loader2, Users, Activity, CheckCircle, Clock, ShieldCheck, ShieldAlert, Ban, Search, Code, GitBranch, Globe, Terminal, XCircle, Layout, ArrowRight, BookOpen, TrendingUp, Cpu, BarChart3, FileText, FileBarChart2, FileSpreadsheet, Download, ClipboardList, Award, Eye, Timer, UserCheck, UserX, Hash, Calendar, ChevronDown, ChevronRight, RefreshCw, GraduationCap, Briefcase, Building2, Flame, LogOut, Sun, Moon, Home, AlertTriangle, Check, X } from 'lucide-react';
+import { Lock, Loader2, Users, Activity, CheckCircle, Clock, ShieldCheck, ShieldAlert, Ban, Search, Code, GitBranch, Globe, Terminal, XCircle, Layout, ArrowRight, BookOpen, TrendingUp, Cpu, BarChart3, FileText, FileBarChart2, FileSpreadsheet, Download, ClipboardList, Award, Eye, Timer, UserCheck, UserX, Hash, Calendar, ChevronDown, ChevronRight, RefreshCw, GraduationCap, Briefcase, Building2, Flame, LogOut, Sun, Moon, Home, AlertTriangle, Check, X, ArrowUpDown, ArrowUp, ArrowDown } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import SkeletonLoader from '../components/SkeletonLoader';
 import PerformanceReportViewer from '../components/PerformanceReportViewer';
@@ -9,6 +9,7 @@ import {
   exportBatchSummaryPDF,
   exportBatchReportsExcel
 } from '../utils/reportExporter';
+import { sortStudentReports, getNextSortConfig } from '../utils/reportSorting';
 
 const PASSCODES = ['SA123', 'ETH123'];
 
@@ -359,6 +360,7 @@ const Verification = () => {
   // Student Reports module state
   const [reportTypeFilter, setReportTypeFilter] = useState('all'); // all | weekly | monthly | cumulative
   const [reportStatusFilter, setReportStatusFilter] = useState('all'); // all | generated | in_review | released
+  const [reportSortConfig, setReportSortConfig] = useState({ key: '', direction: 'asc' });
   const [activeMonitorReport, setActiveMonitorReport] = useState(null);
 
   // Attendance Monitoring detailed date/mode state
@@ -1025,8 +1027,33 @@ const Verification = () => {
     );
   };
 
+  const fetchMonitorFullReport = async (rep) => {
+    if (!rep?._id || Array.isArray(rep?.dataSnapshot?.tasks?.details)) return rep;
+    try {
+      const activePin = (passcode || '').trim() || localStorage.getItem('ssms_monitor_passcode') || '';
+      const q = activePin ? `?pin=${encodeURIComponent(activePin.toUpperCase())}` : '';
+      const { data: fullRep } = await axios.get(`/public/reports/${rep._id}${q}`);
+      return fullRep?._id ? fullRep : rep;
+    } catch {
+      return rep;
+    }
+  };
+
+  const handleOpenMonitorReport = async (rep) => {
+    setActiveMonitorReport(rep);
+    const fullRep = await fetchMonitorFullReport(rep);
+    if (fullRep?._id) {
+      setActiveMonitorReport(curr => (curr?._id === fullRep._id ? fullRep : curr));
+    }
+  };
+
+  const handleExportMonitorSinglePDF = async (rep) => {
+    const fullRep = await fetchMonitorFullReport(rep);
+    exportStudentReportPDF(fullRep);
+  };
+
   const renderReportsModule = () => {
-    const scopedReports = (reports || []).filter(r => {
+    const filteredReports = (reports || []).filter(r => {
       const bId = (r.batchId?._id || r.batchId)?.toString();
       if (effectiveBatchFilter && bId !== effectiveBatchFilter) return false;
       if (reportTypeFilter !== 'all' && r.reportType !== reportTypeFilter) return false;
@@ -1039,6 +1066,8 @@ const Verification = () => {
       }
       return true;
     });
+
+    const scopedReports = sortStudentReports(filteredReports, reportSortConfig);
 
     const totalCount = scopedReports.length;
     const releasedCount = scopedReports.filter(r => r.status === 'released').length;
@@ -1092,6 +1121,14 @@ const Verification = () => {
               <option value="in_review">In Review</option>
               <option value="released">Released</option>
             </select>
+            {reportSortConfig.key && (
+              <button
+                onClick={() => setReportSortConfig({ key: '', direction: 'asc' })}
+                className="px-3 py-2 bg-indigo-500/20 border border-indigo-500/30 text-xs font-bold text-indigo-300 rounded-lg cursor-pointer"
+              >
+                Reset Sort ({reportSortConfig.key} {reportSortConfig.direction === 'asc' ? '↑' : '↓'})
+              </button>
+            )}
             {scopedReports.length > 0 && (
               <>
                 <button
@@ -1138,27 +1175,54 @@ const Verification = () => {
               <table className="w-full text-left whitespace-nowrap text-xs">
                 <thead>
                   <tr className="bg-slate-900 text-[10px] uppercase tracking-wider text-slate-500 font-bold border-b border-slate-700">
-                    <th className="py-3 px-4">Student</th>
-                    <th className="py-3 px-4">Batch / Type</th>
-                    <th className="py-3 px-4">Period</th>
-                    <th className="py-3 px-4 text-center">Attendance</th>
-                    <th className="py-3 px-4 text-center">Tasks</th>
-                    <th className="py-3 px-4 text-center">Grade</th>
-                    <th className="py-3 px-4 text-center">OS / WFH</th>
-                    <th className="py-3 px-4 text-center">LeetCode</th>
-                    <th className="py-3 px-4 text-center">Score</th>
-                    <th className="py-3 px-4 text-center">Status</th>
+                    <th className="py-3 px-3 text-center w-12">S.No.</th>
+                    {[
+                      { key: 'student', label: 'Student', align: 'text-left' },
+                      { key: 'batchType', label: 'Batch / Type', align: 'text-left' },
+                      { key: 'period', label: 'Period', align: 'text-left' },
+                      { key: 'attendance', label: 'Attendance', align: 'text-center' },
+                      { key: 'tasks', label: 'Tasks', align: 'text-center' },
+                      { key: 'grade', label: 'Grade', align: 'text-center' },
+                      { key: 'hours', label: 'OS / WFH', align: 'text-center' },
+                      { key: 'leetcode', label: 'LeetCode', align: 'text-center' },
+                      { key: 'score', label: 'Score', align: 'text-center' },
+                      { key: 'status', label: 'Status', align: 'text-center' }
+                    ].map(col => {
+                      const isActive = reportSortConfig.key === col.key;
+                      return (
+                        <th
+                          key={col.key}
+                          onClick={() => setReportSortConfig(prev => getNextSortConfig(prev, col.key))}
+                          className={`py-3 px-4 cursor-pointer select-none hover:text-indigo-400 transition-colors ${col.align}`}
+                          title={`Sort by ${col.label}`}
+                        >
+                          <span className={`inline-flex items-center gap-1 ${col.align === 'text-center' ? 'justify-center' : ''}`}>
+                            {col.label}
+                            {isActive ? (
+                              reportSortConfig.direction === 'asc'
+                                ? <ArrowUp size={11} className="text-indigo-400 shrink-0" />
+                                : <ArrowDown size={11} className="text-indigo-400 shrink-0" />
+                            ) : (
+                              <ArrowUpDown size={11} className="opacity-45 shrink-0" />
+                            )}
+                          </span>
+                        </th>
+                      );
+                    })}
                     <th className="py-3 px-4 text-right">View / Export</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-700/50">
-                  {scopedReports.map(r => {
+                  {scopedReports.map((r, idx) => {
                     const s = r.dataSnapshot || {};
                     const stName = r.studentId?.name || s.student?.name || 'Student';
                     const stRoll = r.studentId?.rollNumber || s.student?.rollNumber || '';
                     const bName = r.batchId?.batchName || s.batch?.batchName || 'Batch';
                     return (
                       <tr key={r._id} className="hover:bg-slate-700/20 transition-colors">
+                        <td className="py-3 px-3 text-center font-mono font-bold text-slate-400">
+                          {idx + 1}
+                        </td>
                         <td className="py-3 px-4">
                           <p className="font-bold text-white text-sm">{stName}</p>
                           <p className="text-[10px] text-slate-400 font-mono">{stRoll}</p>
@@ -1202,13 +1266,13 @@ const Verification = () => {
                         <td className="py-3 px-4 text-right">
                           <div className="inline-flex items-center gap-1.5">
                             <button
-                              onClick={() => setActiveMonitorReport(r)}
+                              onClick={() => handleOpenMonitorReport(r)}
                               className="px-2.5 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 font-bold border border-indigo-500/30 cursor-pointer inline-flex items-center gap-1"
                             >
                               <Eye size={12} /> View
                             </button>
                             <button
-                              onClick={() => exportStudentReportPDF(r)}
+                              onClick={() => handleExportMonitorSinglePDF(r)}
                               className="p-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-200 cursor-pointer"
                               title="Download PDF"
                             >
