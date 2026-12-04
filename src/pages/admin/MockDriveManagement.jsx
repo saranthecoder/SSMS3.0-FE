@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react';
 import axios from 'axios';
 import Swal from 'sweetalert2';
-import { Plus, Trash2, Award, Upload, Download, Loader2, Search, Check, AlertCircle, RefreshCw, Eye, X, Save, Edit3 } from 'lucide-react';
+import * as XLSX from 'xlsx';
+import { Plus, Trash2, Award, Upload, Download, Loader2, Search, Check, AlertCircle, RefreshCw, Eye, X, Save, Edit3, FileSpreadsheet } from 'lucide-react';
 import SkeletonLoader from '../../components/SkeletonLoader';
 import { useAuth } from '../../context/AuthContext';
 import { useGlobalBatch } from '../../context/GlobalBatchContext';
@@ -10,6 +11,37 @@ const formatScore = (val) => {
   if (val === undefined || val === null) return 'N/A';
   if (isNaN(val)) return '0';
   return String(Math.round((Number(val) + Number.EPSILON) * 100) / 100);
+};
+
+const TEST_HEADING_PRESETS = {
+  'Mock Drive': [
+    { name: 'Aptitude', maxMarks: 25 },
+    { name: 'MCQ', maxMarks: 25 },
+    { name: 'Coding', maxMarks: 50 },
+    { name: 'Tech HR', maxMarks: 25 },
+    { name: 'HR', maxMarks: 25 }
+  ],
+  'Coding Contest': [
+    { name: 'Problem 1', maxMarks: 50 },
+    { name: 'Problem 2', maxMarks: 50 },
+    { name: 'Problem 3', maxMarks: 100 }
+  ],
+  'Technical Assessment': [
+    { name: 'Objective MCQ', maxMarks: 40 },
+    { name: 'Practical Coding', maxMarks: 60 }
+  ],
+  'Viva / Lab Test': [
+    { name: 'Theory Test', maxMarks: 50 },
+    { name: 'Lab Execution', maxMarks: 30 },
+    { name: 'Viva', maxMarks: 20 }
+  ],
+  'Weekly / Single Test': [
+    { name: 'Score', maxMarks: 100 }
+  ],
+  'Custom': [
+    { name: 'Section 1', maxMarks: 50 },
+    { name: 'Section 2', maxMarks: 50 }
+  ]
 };
 
 const MockDriveManagement = () => {
@@ -26,10 +58,16 @@ const MockDriveManagement = () => {
   const [importMethod, setImportMethod] = useState('googleSheet'); // 'googleSheet' or 'excel'
   const [googleSheetUrl, setGoogleSheetUrl] = useState('');
   const [uploadTitle, setUploadTitle] = useState('');
+  const [uploadTestType, setUploadTestType] = useState('Mock Drive');
+  const [customHeadings, setCustomHeadings] = useState(TEST_HEADING_PRESETS['Mock Drive']);
   const [selectedUploadBatch, setSelectedUploadBatch] = useState('');
+  const [batchRoster, setBatchRoster] = useState([]);
+  const [loadingRoster, setLoadingRoster] = useState(false);
   const [uploadFile, setUploadFile] = useState(null);
   const [parsing, setParsing] = useState(false);
+  const [downloadingTemplate, setDownloadingTemplate] = useState(false);
   const [parsedRows, setParsedRows] = useState([]);
+  const [parsedRoundHeaders, setParsedRoundHeaders] = useState([]);
   const [unmatchedStudents, setUnmatchedStudents] = useState([]);
   const [parsedMaxMarks, setParsedMaxMarks] = useState(749);
 
@@ -40,6 +78,7 @@ const MockDriveManagement = () => {
 
   // Score Editing State
   const [editingStudentId, setEditingStudentId] = useState(null);
+  const [editRoundScores, setEditRoundScores] = useState([]);
   const [editAptitude, setEditAptitude] = useState(0);
   const [editMcq, setEditMcq] = useState(0);
   const [editCoding, setEditCoding] = useState(0);
@@ -84,6 +123,61 @@ const MockDriveManagement = () => {
     fetchMockDrives();
   }, [selectedBatchId]);
 
+  const fetchBatchRosterForTemplate = async (targetBatchId) => {
+    if (!targetBatchId) {
+      setBatchRoster([]);
+      return [];
+    }
+    setLoadingRoster(true);
+    try {
+      const { data } = await axios.get(`/auth/students?batchId=${targetBatchId}`);
+      const list = Array.isArray(data) ? data : (data?.students || []);
+      const sorted = [...list].sort((a, b) =>
+        (a.rollNumber || a.name || '').localeCompare(b.rollNumber || b.name || '', undefined, { numeric: true })
+      );
+      setBatchRoster(sorted);
+      return sorted;
+    } catch {
+      setBatchRoster([]);
+      return [];
+    } finally {
+      setLoadingRoster(false);
+    }
+  };
+
+  useEffect(() => {
+    if (showUploadModal && selectedUploadBatch) {
+      fetchBatchRosterForTemplate(selectedUploadBatch);
+    }
+  }, [showUploadModal, selectedUploadBatch]);
+
+  const handleTestTypeChange = (nextType) => {
+    setUploadTestType(nextType);
+    if (TEST_HEADING_PRESETS[nextType]) {
+      setCustomHeadings(TEST_HEADING_PRESETS[nextType].map(h => ({ ...h })));
+    }
+  };
+
+  const handleAddDynamicHeading = () => {
+    setCustomHeadings(prev => [
+      ...prev,
+      { name: `Round ${prev.length + 1}`, maxMarks: 25 }
+    ]);
+  };
+
+  const handleUpdateDynamicHeading = (idx, field, val) => {
+    setCustomHeadings(prev => prev.map((h, i) => {
+      if (i !== idx) return h;
+      return field === 'maxMarks'
+        ? { ...h, maxMarks: val === '' ? '' : Number(val) }
+        : { ...h, name: val };
+    }));
+  };
+
+  const handleRemoveDynamicHeading = (idx) => {
+    setCustomHeadings(prev => prev.filter((_, i) => i !== idx));
+  };
+
   const handleDelete = async (id) => {
     const result = await Swal.fire({
       title: 'Delete Mock Drive?',
@@ -105,6 +199,92 @@ const MockDriveManagement = () => {
     }
   };
 
+  const handleDownloadExcelFormat = async () => {
+    const activeHeadings = customHeadings
+      .map(h => ({
+        name: String(h.name || '').trim(),
+        maxMarks: Number(h.maxMarks) > 0 ? Number(h.maxMarks) : 0
+      }))
+      .filter(h => h.name);
+
+    if (activeHeadings.length === 0) {
+      return Swal.fire('Add Headings', 'Please add at least one test/round heading before downloading the template.', 'warning');
+    }
+
+    setDownloadingTemplate(true);
+    try {
+      const batchObj = batches.find(b => b._id === selectedUploadBatch);
+      const batchLabel = (batchObj?.batchName || 'Batch').replace(/[^a-z0-9]+/gi, '_');
+      const testLabel = (uploadTestType || 'Test').replace(/[^a-z0-9]+/gi, '_');
+
+      // Always sync latest approved students currently in the selected batch
+      const latestStudents = selectedUploadBatch
+        ? await fetchBatchRosterForTemplate(selectedUploadBatch)
+        : [];
+
+      const totalHeaderMax = activeHeadings.reduce((sum, h) => sum + (h.maxMarks || 0), 0);
+      const totalColKey = totalHeaderMax > 0 ? `Total (${totalHeaderMax})` : 'Total';
+      const headingColKeys = activeHeadings.map(h =>
+        h.maxMarks > 0 ? `${h.name} (${h.maxMarks})` : h.name
+      );
+
+      const buildRowObject = (s, idx, sampleMode = false) => {
+        const rowObj = {
+          'S.No.': idx + 1,
+          'Roll Number': s.rollNumber || '',
+          'Student Name': s.name || '',
+          'Email': s.email || ''
+        };
+        activeHeadings.forEach((h, hIdx) => {
+          const colKey = headingColKeys[hIdx];
+          rowObj[colKey] = sampleMode ? (h.maxMarks > 0 ? Math.round(h.maxMarks * 0.8) : 40) : '';
+        });
+        rowObj[totalColKey] = '';
+        rowObj['Percentage'] = '';
+        rowObj['Grade'] = '';
+        return rowObj;
+      };
+
+      const studentRows = latestStudents.length > 0
+        ? latestStudents.map((s, idx) => buildRowObject(s, idx, false))
+        : [
+            buildRowObject({ rollNumber: '24HR1A0501', name: 'Sample Student 1', email: 'student1@example.com' }, 0, true),
+            buildRowObject({ rollNumber: '24HR1A0502', name: 'Sample Student 2', email: 'student2@example.com' }, 1, true)
+          ];
+
+      const ws = XLSX.utils.json_to_sheet(studentRows);
+      ws['!cols'] = [
+        { wch: 7 },
+        { wch: 16 },
+        { wch: 24 },
+        { wch: 28 },
+        ...headingColKeys.map(k => ({ wch: Math.max(14, k.length + 4) })),
+        { wch: 13 },
+        { wch: 13 },
+        { wch: 10 }
+      ];
+
+      const guideRows = [
+        { Column: 'Roll Number', Requirement: 'Pre-filled from batch students (or USN / Reg No) — used for exact student matching' },
+        { Column: 'Student Name', Requirement: 'Pre-filled from batch students (fallback match if Roll No / Email missing)' },
+        { Column: 'Email', Requirement: 'Pre-filled from batch students (used for matching)' },
+        { Column: headingColKeys.join(', '), Requirement: 'Dynamic score headings! Any heading with numeric values is parsed automatically. Include (Max) in parentheses to set max marks.' },
+        { Column: totalColKey, Requirement: 'Optional. If left blank, Total is automatically summed from all score headings.' },
+        { Column: 'Percentage', Requirement: 'Optional. If left blank, automatically calculated from Total / Max Marks.' },
+        { Column: 'Grade', Requirement: 'Optional (Pass / Fail / Absent). Leave blank to auto-calculate.' }
+      ];
+      const guideWs = XLSX.utils.json_to_sheet(guideRows);
+      guideWs['!cols'] = [{ wch: 48 }, { wch: 78 }];
+
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Test_Scores');
+      XLSX.utils.book_append_sheet(wb, guideWs, 'Format_Guide');
+      XLSX.writeFile(wb, `SSMS_${testLabel}_Format_${batchLabel}.xlsx`);
+    } finally {
+      setDownloadingTemplate(false);
+    }
+  };
+
   const handleExcelParse = async (e) => {
     e.preventDefault();
     if (!uploadFile) return Swal.fire('Error', 'Please select an Excel file', 'error');
@@ -122,7 +302,8 @@ const MockDriveManagement = () => {
       setParsedRows(data.rows);
       setUnmatchedStudents(data.unmatchedStudents);
       setParsedMaxMarks(data.maxMarks || 749);
-      Swal.fire('Excel Parsed', 'Verify student mappings before saving.', 'success');
+      setParsedRoundHeaders(Array.isArray(data.roundHeaders) ? data.roundHeaders : []);
+      Swal.fire('Excel Parsed', 'Verify student mappings and dynamic headings before saving.', 'success');
     } catch (error) {
       Swal.fire('Error', error.response?.data?.message || 'Failed to parse Excel file', 'error');
     } finally {
@@ -144,7 +325,8 @@ const MockDriveManagement = () => {
       setParsedRows(data.rows);
       setUnmatchedStudents(data.unmatchedStudents);
       setParsedMaxMarks(data.maxMarks || 749);
-      Swal.fire('Google Sheet Parsed', 'Verify student mappings before saving.', 'success');
+      setParsedRoundHeaders(Array.isArray(data.roundHeaders) ? data.roundHeaders : []);
+      Swal.fire('Google Sheet Parsed', 'Verify student mappings and dynamic headings before saving.', 'success');
     } catch (error) {
       Swal.fire('Error', error.response?.data?.message || 'Failed to parse Google Sheet link', 'error');
     } finally {
@@ -182,17 +364,20 @@ const MockDriveManagement = () => {
     try {
       await axios.post('/mock-drives', {
         title: uploadTitle,
+        testType: uploadTestType,
         batchId: selectedUploadBatch,
-        maxMarks: parsedMaxMarks,
+        maxMarks: Number(parsedMaxMarks) || 100,
+        roundHeaders: parsedRoundHeaders,
         scores
       });
       
-      Swal.fire('Success', 'Mock drive saved successfully', 'success');
+      Swal.fire('Success', `${uploadTestType || 'Mock drive'} saved successfully`, 'success');
       setShowUploadModal(false);
       // Reset upload modal states
       setUploadTitle('');
       setUploadFile(null);
       setParsedRows([]);
+      setParsedRoundHeaders([]);
       setUnmatchedStudents([]);
       fetchMockDrives();
     } catch (error) {
@@ -259,8 +444,22 @@ const MockDriveManagement = () => {
     }
   };
 
-  const handleStartEdit = (score) => {
+  const handleStartEdit = (score, dynamicRoundHeaders = []) => {
     setEditingStudentId(score.studentId?._id || score.studentId);
+    if (dynamicRoundHeaders.length > 0) {
+      setEditRoundScores(
+        dynamicRoundHeaders.map(h => {
+          const existing = (score.roundScores || []).find(item => item.name === h);
+          return {
+            name: h,
+            score: existing?.score ?? 0,
+            maxMarks: existing?.maxMarks ?? 0
+          };
+        })
+      );
+    } else {
+      setEditRoundScores([]);
+    }
     setEditAptitude(score.aptitude);
     setEditMcq(score.mcq);
     setEditCoding(score.coding);
@@ -272,19 +471,37 @@ const MockDriveManagement = () => {
 
   const handleUpdateScore = async (studentId) => {
     if (!activeMockDrive) return;
-    
-    const aptVal = editAptitude === null || editAptitude === '' || isNaN(editAptitude) ? null : Number(editAptitude);
-    const mcqVal = editMcq === null || editMcq === '' || isNaN(editMcq) ? null : Number(editMcq);
-    const codingNum = Number(editCoding) || 0;
-    const techHrNum = Number(editTechHr) || 0;
-    const hrNum = Number(editHr) || 0;
-    const total = (aptVal || 0) + (mcqVal || 0) + codingNum + techHrNum + hrNum;
-    const maxMarks = activeMockDrive.maxMarks || 749;
-    const pct = Math.round((total / maxMarks) * 105) / 105; // just rounding
-    const pctInt = Math.round((total / maxMarks) * 100);
 
-    try {
-      await axios.put(`/mock-drives/${activeMockDrive._id}/score`, {
+    const maxMarks = activeMockDrive.maxMarks || 749;
+    let payload;
+
+    if (editRoundScores.length > 0) {
+      const normalizedRounds = editRoundScores.map(r => ({
+        name: r.name,
+        score: Number(r.score) || 0,
+        maxMarks: Number(r.maxMarks) || 0
+      }));
+      const total = normalizedRounds.reduce((sum, r) => sum + r.score, 0);
+      const roundMaxSum = normalizedRounds.reduce((sum, r) => sum + r.maxMarks, 0);
+      const effMax = roundMaxSum > 0 ? roundMaxSum : maxMarks;
+      const pct = effMax > 0 ? Math.round((total / effMax) * 10000) / 100 : 0;
+      payload = {
+        studentId,
+        roundScores: normalizedRounds,
+        totalMarks: total,
+        percentage: pct,
+        grade: editGrade,
+        attended: editAttended
+      };
+    } else {
+      const aptVal = editAptitude === null || editAptitude === '' || isNaN(editAptitude) ? null : Number(editAptitude);
+      const mcqVal = editMcq === null || editMcq === '' || isNaN(editMcq) ? null : Number(editMcq);
+      const codingNum = Number(editCoding) || 0;
+      const techHrNum = Number(editTechHr) || 0;
+      const hrNum = Number(editHr) || 0;
+      const total = (aptVal || 0) + (mcqVal || 0) + codingNum + techHrNum + hrNum;
+      const pctInt = Math.round((total / maxMarks) * 100);
+      payload = {
         studentId,
         aptitude: aptVal,
         mcq: mcqVal,
@@ -295,16 +512,63 @@ const MockDriveManagement = () => {
         percentage: pctInt,
         grade: editGrade,
         attended: editAttended
-      });
+      };
+    }
+
+    try {
+      await axios.put(`/mock-drives/${activeMockDrive._id}/score`, payload);
 
       Swal.fire('Success', 'Student score record updated successfully.', 'success');
       setEditingStudentId(null);
-      // Refresh details
       const { data } = await axios.get(`/mock-drives/${activeMockDrive._id}/scores`);
       setScoresList(data);
     } catch (error) {
       Swal.fire('Error', error.response?.data?.message || 'Failed to update score.', 'error');
     }
+  };
+
+  const handleExportDetailsExcel = () => {
+    if (!activeMockDrive || scoresList.length === 0) return;
+    const dynamicRoundHeaders = Array.from(
+      new Set([
+        ...((activeMockDrive.roundHeaders || []).map(h => h.name)),
+        ...scoresList.flatMap(s => (s.roundScores || []).map(r => r.name))
+      ])
+    ).filter(Boolean);
+    const hasDynamic = dynamicRoundHeaders.length > 0;
+
+    const rows = scoresList.map((score, idx) => {
+      const st = score.studentId || {};
+      const row = {
+        'S.No.': idx + 1,
+        'Student Name': st.name || 'Unknown',
+        'Roll Number': st.rollNumber || 'N/A',
+        'Email': st.email || ''
+      };
+      if (hasDynamic) {
+        dynamicRoundHeaders.forEach(h => {
+          const item = (score.roundScores || []).find(r => r.name === h);
+          row[h] = item !== undefined && item.score !== undefined ? item.score : 0;
+        });
+      } else {
+        row['Aptitude'] = score.aptitude ?? 0;
+        row['Tech MCQ'] = score.mcq ?? 0;
+        row['Coding'] = score.coding ?? 0;
+        row['Tech HR'] = score.techHr ?? 0;
+        row['HR'] = score.hr ?? 0;
+      }
+      row['Total'] = score.totalMarks ?? 0;
+      row['Percentage'] = `${formatScore(score.percentage)}%`;
+      row['Grade'] = score.grade || 'Fail';
+      row['Attended'] = score.attended ? 'Present' : 'Absent';
+      return row;
+    });
+
+    const ws = XLSX.utils.json_to_sheet(rows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Scores');
+    const safeTitle = (activeMockDrive.title || 'MockDrive').replace(/[^a-z0-9]+/gi, '_');
+    XLSX.writeFile(wb, `SSMS_${safeTitle}_Scores.xlsx`);
   };
 
   if (loading && batches.length === 0) return <SkeletonLoader type="card-grid" />;
@@ -327,12 +591,13 @@ const MockDriveManagement = () => {
               setUploadTitle('');
               setUploadFile(null);
               setParsedRows([]);
+              setParsedRoundHeaders([]);
               setUnmatchedStudents([]);
               setShowUploadModal(true);
             }} 
             className="btn-primary flex items-center gap-2 shadow-lg shadow-emerald-500/30"
           >
-            <Plus size={20} /> Upload Mock Drive
+            <Plus size={20} /> Upload Mock Drive / Test
           </button>
         </div>
       </div>
@@ -348,9 +613,16 @@ const MockDriveManagement = () => {
         ) : (
           mockDrives.map(drive => (
             <div key={drive._id} className="glass-panel p-6 flex flex-col hover:-translate-y-1 transition-transform duration-300">
-              <div className="flex justify-between items-start mb-4">
-                <h3 className="font-extrabold text-lg text-slate-800 dark:text-white leading-snug">{drive.title}</h3>
-                <span className="px-2 py-1 text-xs font-bold rounded-md bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400">
+              <div className="flex justify-between items-start gap-2 mb-4">
+                <div>
+                  {drive.testType && (
+                    <span className="inline-block mb-1.5 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider rounded bg-indigo-50 text-indigo-600 dark:bg-indigo-950/50 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/60">
+                      {drive.testType}
+                    </span>
+                  )}
+                  <h3 className="font-extrabold text-lg text-slate-800 dark:text-white leading-snug">{drive.title}</h3>
+                </div>
+                <span className="px-2 py-1 text-xs font-bold rounded-md bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400 shrink-0">
                   MAX {drive.maxMarks}
                 </span>
               </div>
@@ -433,17 +705,29 @@ const MockDriveManagement = () => {
 
               {/* Form Input Section */}
               <form onSubmit={importMethod === 'googleSheet' ? handleGoogleSheetParse : handleExcelParse} className="space-y-4 bg-slate-50 dark:bg-slate-800/30 p-6 rounded-2xl border border-slate-100 dark:border-white/5">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <div>
-                    <label className="block text-xs font-black uppercase tracking-widest text-slate-400 mb-2 ml-1">Mock Drive Title</label>
+                    <label className="block text-xs font-black uppercase tracking-widest text-slate-400 mb-2 ml-1">Test / Drive Title</label>
                     <input 
                       required 
                       type="text" 
-                      placeholder="e.g. Placement Mock Drive 1"
+                      placeholder="e.g. Java Coding Test 1 / Placement Drive"
                       className="w-full px-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none transition-all dark:text-white text-sm"
                       value={uploadTitle}
                       onChange={e => setUploadTitle(e.target.value)}
                     />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-black uppercase tracking-widest text-slate-400 mb-2 ml-1">Test Category / Preset</label>
+                    <select
+                      className="w-full px-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none transition-all dark:text-white text-sm"
+                      value={uploadTestType}
+                      onChange={e => handleTestTypeChange(e.target.value)}
+                    >
+                      {Object.keys(TEST_HEADING_PRESETS).map(type => (
+                        <option key={type} value={type}>{type}</option>
+                      ))}
+                    </select>
                   </div>
                   <div>
                     <label className="block text-xs font-black uppercase tracking-widest text-slate-400 mb-2 ml-1">Target Batch</label>
@@ -483,43 +767,151 @@ const MockDriveManagement = () => {
                     </div>
                   </div>
                 ) : (
-                  <div className="flex items-center gap-3">
-                    <input 
-                      type="file" 
-                      accept=".xlsx,.xls,.csv"
-                      onChange={e => setUploadFile(e.target.files[0])}
-                      className="hidden" 
-                      id="upload-mock-file"
-                    />
-                    <label 
-                      htmlFor="upload-mock-file"
-                      className="flex-1 px-4 py-3 bg-white hover:bg-slate-100 dark:bg-slate-900 dark:hover:bg-slate-800 border border-slate-200 dark:border-white/10 rounded-xl text-center text-sm font-semibold text-slate-600 dark:text-slate-300 cursor-pointer overflow-hidden text-ellipsis whitespace-nowrap"
-                    >
-                      {uploadFile ? uploadFile.name : 'Choose Excel / CSV File'}
-                    </label>
-                    <button 
-                      type="submit" 
-                      disabled={parsing}
-                      className="px-6 py-3 bg-emerald-500 hover:bg-emerald-600 text-white font-bold rounded-xl text-sm transition-colors flex items-center gap-2"
-                    >
-                      {parsing ? <Loader2 size={16} className="animate-spin" /> : 'Parse File'}
-                    </button>
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <input 
+                        type="file" 
+                        accept=".xlsx,.xls,.csv"
+                        onChange={e => setUploadFile(e.target.files[0])}
+                        className="hidden" 
+                        id="upload-mock-file"
+                      />
+                      <label 
+                        htmlFor="upload-mock-file"
+                        className="flex-1 min-w-[200px] px-4 py-3 bg-white hover:bg-slate-100 dark:bg-slate-900 dark:hover:bg-slate-800 border border-slate-200 dark:border-white/10 rounded-xl text-center text-sm font-semibold text-slate-600 dark:text-slate-300 cursor-pointer overflow-hidden text-ellipsis whitespace-nowrap"
+                      >
+                        {uploadFile ? uploadFile.name : 'Choose Excel (.xlsx / .xls) or CSV File'}
+                      </label>
+                      <button 
+                        type="submit" 
+                        disabled={parsing}
+                        className="px-6 py-3 bg-emerald-500 hover:bg-emerald-600 text-white font-bold rounded-xl text-sm transition-colors flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                      >
+                        {parsing ? <Loader2 size={16} className="animate-spin" /> : 'Parse File'}
+                      </button>
+                    </div>
                   </div>
                 )}
+
+                {/* Dynamic Excel Format & Column Heading Customizer (Synced to Batch Students) */}
+                <div className="mt-2 p-4 rounded-xl bg-white/80 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700/70 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="space-y-1 min-w-0">
+                      <p className="text-xs font-extrabold text-slate-700 dark:text-slate-200 flex items-center gap-2 flex-wrap">
+                        <FileSpreadsheet size={15} className="text-emerald-500 shrink-0" />
+                        <span>Dynamic Excel Format Builder</span>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 border border-emerald-500/25">
+                          {loadingRoster ? 'Syncing batch students...' : `${batchRoster.length} batch student(s) pre-filled`}
+                        </span>
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                        Customize headings below for any test type (Aptitude, Coding, MCQ, Viva, Lab, etc.) or upload any existing sheet directly — headings and max marks parse dynamically.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => fetchBatchRosterForTemplate(selectedUploadBatch)}
+                        disabled={loadingRoster || !selectedUploadBatch}
+                        className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        title="Sync latest enrolled students in selected batch"
+                      >
+                        <RefreshCw size={13} className={loadingRoster ? 'animate-spin' : ''} /> Sync Students
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleDownloadExcelFormat}
+                        disabled={downloadingTemplate}
+                        className="px-4 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/60 text-indigo-600 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-700/60 text-xs font-black flex items-center gap-2 cursor-pointer transition-colors disabled:opacity-50"
+                      >
+                        {downloadingTemplate ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+                        Download Excel Format
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Custom Headings List */}
+                  <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                        Dynamic Score Headings ({customHeadings.length}) • Total Max: {customHeadings.reduce((s, h) => s + (Number(h.maxMarks) || 0), 0)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleAddDynamicHeading}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-600 dark:text-emerald-300 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                      >
+                        <Plus size={12} /> Add Heading
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                      {customHeadings.map((h, idx) => (
+                        <div key={idx} className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-800/60 p-1.5 rounded-xl border border-slate-200 dark:border-slate-700/70">
+                          <input
+                            type="text"
+                            placeholder="Heading name"
+                            value={h.name}
+                            onChange={e => handleUpdateDynamicHeading(idx, 'name', e.target.value)}
+                            className="flex-1 min-w-0 px-2 py-1 text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-white outline-none focus:border-emerald-500"
+                          />
+                          <input
+                            type="number"
+                            min="0"
+                            placeholder="Max"
+                            title="Max marks for this heading"
+                            value={h.maxMarks}
+                            onChange={e => handleUpdateDynamicHeading(idx, 'maxMarks', e.target.value)}
+                            className="w-16 px-2 py-1 text-xs font-mono font-bold text-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-emerald-600 dark:text-emerald-400 outline-none focus:border-emerald-500"
+                          />
+                          {customHeadings.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveDynamicHeading(idx)}
+                              className="p-1 text-slate-400 hover:text-rose-500 rounded-lg cursor-pointer"
+                              title="Remove heading"
+                            >
+                              <X size={13} />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
               </form>
 
               {/* Parsing Results Review */}
               {parsedRows.length > 0 && (
                 <div className="space-y-6">
                   {/* Summary Alert */}
-                  <div className="p-4 bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 rounded-xl flex items-center gap-3">
-                    <Check size={20} />
-                    <span className="font-bold text-sm">
-                      Successfully parsed {parsedRows.length} rows. {unmatchedStudents.length} students in the database batch were not matched in the sheet (they will receive 0 marks).
-                      <strong className="block mt-1 text-xs uppercase tracking-wider text-emerald-700 dark:text-emerald-350">
-                        Detected Max Marks: {parsedMaxMarks}
-                      </strong>
-                    </span>
+                  <div className="p-4 bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-start gap-3">
+                      <Check size={20} className="shrink-0 mt-0.5" />
+                      <span className="font-bold text-sm">
+                        Successfully parsed {parsedRows.length} rows. {unmatchedStudents.length} students in the database batch were not matched in the sheet (they will receive 0 marks).
+                        {parsedRoundHeaders.length > 0 && (
+                          <span className="flex flex-wrap gap-1.5 mt-2">
+                            {parsedRoundHeaders.map((h, idx) => (
+                              <span key={idx} className="px-2 py-0.5 rounded-md bg-white/70 dark:bg-slate-900/60 border border-emerald-500/30 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                                {h.name}{h.maxMarks > 0 ? ` (${h.maxMarks})` : ''}
+                              </span>
+                            ))}
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <label className="text-[11px] font-black uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                        Max Marks:
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        value={parsedMaxMarks}
+                        onChange={(e) => setParsedMaxMarks(e.target.value === '' ? '' : Number(e.target.value))}
+                        className="w-20 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-emerald-400/50 text-sm font-black text-center text-slate-900 dark:text-white"
+                      />
+                    </div>
                   </div>
 
                   {/* Student Matching List */}
@@ -621,16 +1013,35 @@ const MockDriveManagement = () => {
       {showDetailsModal && activeMockDrive && (
         <div className="fixed inset-0 bg-slate-900/80 backdrop-blur-md flex items-center justify-center z-[9999] p-4">
           <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-[98vw] h-[95vh] border border-slate-200 dark:border-slate-800 flex flex-col animate-in zoom-in duration-300">
-            <div className="p-6 border-b border-slate-100 dark:border-white/10 flex justify-between items-center bg-slate-50 dark:bg-slate-950/20">
-              <h2 className="text-xl font-extrabold text-slate-800 dark:text-white flex items-center gap-2">
-                <Award className="text-emerald-500" size={24} /> Mock Drive Report Details: {activeMockDrive.title}
-              </h2>
-              <button 
-                onClick={() => setShowDetailsModal(false)} 
-                className="text-slate-400 hover:text-slate-600 dark:hover:text-white font-extrabold text-2xl"
-              >
-                &times;
-              </button>
+            <div className="p-6 border-b border-slate-100 dark:border-white/10 flex flex-wrap justify-between items-center gap-3 bg-slate-50 dark:bg-slate-950/20">
+              <div className="flex items-center gap-2 flex-wrap">
+                <Award className="text-emerald-500" size={24} />
+                <h2 className="text-xl font-extrabold text-slate-800 dark:text-white">
+                  {activeMockDrive.title}
+                </h2>
+                {activeMockDrive.testType && (
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-black uppercase bg-indigo-500/15 text-indigo-600 dark:text-indigo-300">
+                    {activeMockDrive.testType}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-3">
+                {scoresList.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleExportDetailsExcel}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-700/60 text-xs font-black flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Download size={14} /> Export Excel
+                  </button>
+                )}
+                <button 
+                  onClick={() => setShowDetailsModal(false)} 
+                  className="text-slate-400 hover:text-slate-600 dark:hover:text-white font-extrabold text-2xl cursor-pointer"
+                >
+                  &times;
+                </button>
+              </div>
             </div>
 
             <div className="flex-1 p-6 flex flex-col min-h-0">
@@ -645,10 +1056,11 @@ const MockDriveManagement = () => {
                     <div className="flex-1 overflow-y-auto custom-scrollbar">
                       {(() => {
                         const dynamicRoundHeaders = Array.from(
-                          new Set(
-                            scoresList.flatMap(s => (s.roundScores || []).map(r => r.name))
-                          )
-                        );
+                          new Set([
+                            ...((activeMockDrive.roundHeaders || []).map(h => h.name)),
+                            ...scoresList.flatMap(s => (s.roundScores || []).map(r => r.name))
+                          ])
+                        ).filter(Boolean);
                         const hasDynamicRounds = dynamicRoundHeaders.length > 0;
 
                         return (
@@ -696,10 +1108,21 @@ const MockDriveManagement = () => {
                                         <td className="px-4 py-3 text-slate-500 dark:text-slate-400">{student.rollNumber || 'N/A'}</td>
                                         {hasDynamicRounds ? (
                                           dynamicRoundHeaders.map(h => {
-                                            const r = (score.roundScores || []).find(item => item.name === h);
+                                            const rIdx = editRoundScores.findIndex(item => item.name === h);
+                                            const currVal = rIdx >= 0 ? editRoundScores[rIdx].score : 0;
                                             return (
-                                              <td key={h} className="px-4 py-3 text-center font-semibold">
-                                                {r ? formatScore(r.score) : 'N/A'}
+                                              <td key={h} className="px-4 py-3 text-center">
+                                                <input
+                                                  type="number"
+                                                  className="w-16 px-2 py-1 bg-white dark:bg-slate-800 border rounded-lg text-sm text-center focus:ring-2 focus:ring-emerald-500"
+                                                  value={currVal}
+                                                  onChange={e => {
+                                                    const nextVal = e.target.value === '' ? '' : Number(e.target.value);
+                                                    setEditRoundScores(prev => prev.map((item, idx) =>
+                                                      idx === rIdx ? { ...item, score: nextVal } : item
+                                                    ));
+                                                  }}
+                                                />
                                               </td>
                                             );
                                           })
@@ -844,7 +1267,7 @@ const MockDriveManagement = () => {
                                       </td>
                                       <td className="px-4 py-3 text-center">
                                         <button 
-                                          onClick={() => handleStartEdit(score)} 
+                                          onClick={() => handleStartEdit(score, hasDynamicRounds ? dynamicRoundHeaders : [])} 
                                           className="p-1.5 text-indigo-500 hover:bg-indigo-500/10 rounded-lg transition-colors cursor-pointer"
                                           title="Edit Score"
                                         >

@@ -494,12 +494,18 @@ const Verification = () => {
         currentRank = index + 1;
       }
       prevPercentage = score.percentage;
-      return {
-        ...score,
-        rank: score.attended ? currentRank : '-'
-      };
+      return { ...score, rank: score.attended ? currentRank : '-' };
     });
   }, [filteredMockScores]);
+
+  const dynamicMockRoundHeaders = useMemo(() => {
+    return Array.from(
+      new Set([
+        ...rankedScores.flatMap(s => (s.mockDriveId?.roundHeaders || []).map(h => h.name)),
+        ...rankedScores.flatMap(s => (s.roundScores || []).map(r => r.name))
+      ])
+    ).filter(Boolean);
+  }, [rankedScores]);
 
   // Batch Scoped Data & Dynamic Dashboard Calculations (Hooks must run unconditionally)
   const currentBatchObj = useMemo(() => {
@@ -1398,6 +1404,7 @@ const Verification = () => {
 
   const exportMockResultsToExcel = () => {
     if (!rankedScores || rankedScores.length === 0) return;
+    const hasDynamic = dynamicMockRoundHeaders.length > 0;
 
     const dataToExport = rankedScores.map(score => {
       const batch = batches.find(b => {
@@ -1406,22 +1413,34 @@ const Verification = () => {
         return bIdStr && b._id === bIdStr;
       });
 
-      return {
-        'Rank': score.rank,
+      const row = {
+        'Rank': score.attended ? score.rank : '-',
         'Roll Number': score.studentId?.rollNumber || 'N/A',
         'Student Name': score.studentId?.name || 'N/A',
         'Batch': batch ? batch.batchName : 'N/A',
         'Mock Test Title': score.mockDriveId?.title || 'N/A',
-        'Attendance': score.attended ? 'Attended' : 'Absent',
-        'MCQ Score': score.attended ? score.mcq : 0,
-        'Coding Score': score.attended ? score.coding : 0,
-        'Tech HR Score': score.attended ? score.techHr : 0,
-        'HR Score': score.attended ? score.hr : 0,
-        'Total Marks': score.attended ? score.totalMarks : 0,
-        'Percentage': score.attended ? `${score.percentage}%` : '0%',
-        'Grade': score.attended ? score.grade : 'Fail',
-        'Date': score.mockDriveId?.date ? new Date(score.mockDriveId.date).toLocaleDateString() : 'N/A'
+        'Test Category': score.mockDriveId?.testType || 'Mock Drive',
+        'Attendance': score.attended ? 'Attended' : 'Absent'
       };
+
+      if (hasDynamic) {
+        dynamicMockRoundHeaders.forEach(h => {
+          const item = (score.roundScores || []).find(r => r.name === h);
+          row[h] = score.attended ? (item !== undefined && item.score !== undefined ? item.score : '-') : 0;
+        });
+      } else {
+        row['MCQ Score'] = score.attended ? (score.mcq ?? 0) : 0;
+        row['Coding Score'] = score.attended ? (score.coding ?? 0) : 0;
+        row['Tech HR Score'] = score.attended ? (score.techHr ?? 0) : 0;
+        row['HR Score'] = score.attended ? (score.hr ?? 0) : 0;
+      }
+
+      row['Total Marks'] = score.attended ? score.totalMarks : 0;
+      row['Max Marks'] = score.mockDriveId?.maxMarks || 749;
+      row['Percentage'] = score.attended ? `${score.percentage}%` : '0%';
+      row['Grade'] = score.attended ? score.grade : 'Fail';
+      row['Date'] = score.mockDriveId?.date ? new Date(score.mockDriveId.date).toLocaleDateString() : 'N/A';
+      return row;
     });
 
     const worksheet = XLSX.utils.json_to_sheet(dataToExport);
@@ -1438,6 +1457,7 @@ const Verification = () => {
     const avgPercentage = attendedScores.length > 0 
       ? Math.round(attendedScores.reduce((sum, s) => sum + s.percentage, 0) / attendedScores.length)
       : 0;
+    const hasDynamicRounds = dynamicMockRoundHeaders.length > 0;
 
     return (
       <div className="space-y-6">
@@ -1493,10 +1513,18 @@ const Verification = () => {
                   <th className="py-3.5 px-4">Student</th>
                   <th className="py-3.5 px-4">Batch</th>
                   <th className="py-3.5 px-4">Mock Test</th>
-                  <th className="py-3.5 px-4 text-center">MCQ</th>
-                  <th className="py-3.5 px-4 text-center">Coding</th>
-                  <th className="py-3.5 px-4 text-center">Tech HR</th>
-                  <th className="py-3.5 px-4 text-center">HR</th>
+                  {hasDynamicRounds ? (
+                    dynamicMockRoundHeaders.map(h => (
+                      <th key={h} className="py-3.5 px-4 text-center">{h}</th>
+                    ))
+                  ) : (
+                    <>
+                      <th className="py-3.5 px-4 text-center">MCQ</th>
+                      <th className="py-3.5 px-4 text-center">Coding</th>
+                      <th className="py-3.5 px-4 text-center">Tech HR</th>
+                      <th className="py-3.5 px-4 text-center">HR</th>
+                    </>
+                  )}
                   <th className="py-3.5 px-4 text-center">Total Marks</th>
                   <th className="py-3.5 px-4 text-center">Percentage</th>
                   <th className="py-3.5 px-4 text-center">Grade</th>
@@ -1506,7 +1534,7 @@ const Verification = () => {
               <tbody>
                 {rankedScores.length === 0 ? (
                   <tr>
-                    <td colSpan="12" className="text-center text-slate-500 py-12">No mock test scores match the selected filters.</td>
+                    <td colSpan={hasDynamicRounds ? dynamicMockRoundHeaders.length + 8 : 12} className="text-center text-slate-500 py-12">No mock test scores match the selected filters.</td>
                   </tr>
                 ) : (
                   rankedScores.map((score, idx) => {
@@ -1538,21 +1566,39 @@ const Verification = () => {
                         <td className="py-3 px-4">
                           <div>
                             <p className="text-sm text-indigo-400 font-semibold max-w-[180px] truncate">{score.mockDriveId?.title || 'Mock Drive'}</p>
-                            <p className="text-[10px] text-slate-500">{score.mockDriveId?.date ? new Date(score.mockDriveId.date).toLocaleDateString() : 'N/A'}</p>
+                            <p className="text-[10px] text-slate-500">
+                              {score.mockDriveId?.testType ? `${score.mockDriveId.testType} • ` : ''}
+                              {score.mockDriveId?.date ? new Date(score.mockDriveId.date).toLocaleDateString() : 'N/A'}
+                            </p>
                           </div>
                         </td>
-                        <td className="py-3 px-4 text-center font-semibold text-slate-300">
-                          {score.attended ? formatScore(score.mcq) : '-'}
-                        </td>
-                        <td className="py-3 px-4 text-center font-semibold text-slate-300">
-                          {score.attended ? formatScore(score.coding) : '-'}
-                        </td>
-                        <td className="py-3 px-4 text-center font-semibold text-slate-300">
-                          {score.attended ? formatScore(score.techHr) : '-'}
-                        </td>
-                        <td className="py-3 px-4 text-center font-semibold text-slate-300">
-                          {score.attended ? formatScore(score.hr) : '-'}
-                        </td>
+                        {hasDynamicRounds ? (
+                          dynamicMockRoundHeaders.map(h => {
+                            const r = (score.roundScores || []).find(item => item.name === h);
+                            return (
+                              <td key={h} className="py-3 px-4 text-center font-semibold text-slate-300">
+                                {score.attended
+                                  ? (r !== undefined && r.score !== undefined ? `${formatScore(r.score)}${r.maxMarks ? `/${r.maxMarks}` : ''}` : '-')
+                                  : '-'}
+                              </td>
+                            );
+                          })
+                        ) : (
+                          <>
+                            <td className="py-3 px-4 text-center font-semibold text-slate-300">
+                              {score.attended ? formatScore(score.mcq) : '-'}
+                            </td>
+                            <td className="py-3 px-4 text-center font-semibold text-slate-300">
+                              {score.attended ? formatScore(score.coding) : '-'}
+                            </td>
+                            <td className="py-3 px-4 text-center font-semibold text-slate-300">
+                              {score.attended ? formatScore(score.techHr) : '-'}
+                            </td>
+                            <td className="py-3 px-4 text-center font-semibold text-slate-300">
+                              {score.attended ? formatScore(score.hr) : '-'}
+                            </td>
+                          </>
+                        )}
                         <td className="py-3 px-4 text-center font-bold text-white">
                           {score.attended ? `${formatScore(score.totalMarks)} / ${score.mockDriveId?.maxMarks || 749}` : '-'}
                         </td>
@@ -3169,12 +3215,22 @@ const Verification = () => {
                               <h4 className="font-bold text-white text-sm line-clamp-1">{m.mockDriveId?.title || 'Mock Drive'}</h4>
                               <span className="shrink-0 bg-purple-500/20 text-purple-400 px-2 py-0.5 rounded text-[10px] font-bold border border-purple-500/30 ml-2">{m.totalMarks} Marks</span>
                             </div>
-                            <div className="grid grid-cols-4 gap-1 text-[9px] text-slate-400 mt-1.5 border-t border-slate-800/80 pt-1.5">
-                              <div>MCQ: <span className="text-white font-semibold">{m.mcq}</span></div>
-                              <div>Coding: <span className="text-white font-semibold">{m.coding}</span></div>
-                              <div>Tech HR: <span className="text-white font-semibold">{m.techHr}</span></div>
-                              <div>HR: <span className="text-white font-semibold">{m.hr}</span></div>
-                            </div>
+                            {m.roundScores && m.roundScores.length > 0 ? (
+                              <div className="flex flex-wrap gap-2 text-[9px] text-slate-400 mt-1.5 border-t border-slate-800/80 pt-1.5">
+                                {m.roundScores.map((r, rIdx) => (
+                                  <div key={rIdx} className="bg-slate-800/60 px-1.5 py-0.5 rounded">
+                                    {r.name}: <span className="text-white font-semibold">{formatScore(r.score)}{r.maxMarks ? `/${r.maxMarks}` : ''}</span>
+                                  </div>
+                                ))}
+                              </div>
+                            ) : (
+                              <div className="grid grid-cols-4 gap-1 text-[9px] text-slate-400 mt-1.5 border-t border-slate-800/80 pt-1.5">
+                                <div>MCQ: <span className="text-white font-semibold">{m.mcq}</span></div>
+                                <div>Coding: <span className="text-white font-semibold">{m.coding}</span></div>
+                                <div>Tech HR: <span className="text-white font-semibold">{m.techHr}</span></div>
+                                <div>HR: <span className="text-white font-semibold">{m.hr}</span></div>
+                              </div>
+                            )}
                             <div className="flex justify-between text-[10px] text-slate-500 mt-2 border-t border-slate-800/80 pt-1.5">
                               <span>Pct: {m.percentage}%</span>
                               <span className={`font-semibold ${m.grade === 'Pass' ? 'text-emerald-400' : 'text-rose-400'}`}>{m.grade}</span>
