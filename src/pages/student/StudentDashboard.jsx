@@ -1405,9 +1405,16 @@ const StudentDashboard = () => {
                 <div className="relative z-10 flex flex-col h-full justify-between">
                   <div>
                     <div className="flex justify-between items-start mb-2">
-                      <h3 className="font-bold text-lg text-white flex items-center gap-2 drop-shadow-sm">
+                      <h3 className="font-bold text-lg text-white flex items-center gap-2 flex-wrap drop-shadow-sm">
                         <svg className="text-white drop-shadow-sm" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>
                         Daily LeetCode Challenge
+                        {(problem.clusterId?.name || problem.clusterNameSnapshot) && (
+                          <ClusterBadge
+                            name={problem.clusterId?.name || problem.clusterNameSnapshot}
+                            color={problem.clusterId?.color || 'indigo'}
+                            size="xs"
+                          />
+                        )}
                       </h3>
                       {!problem.isSubmitted && (
                         <div className="bg-white/20 text-white text-xs font-bold px-2 py-1 rounded border border-white/30 flex items-center gap-1 shadow-[inset_0_1px_2px_rgba(255,255,255,0.4)]">

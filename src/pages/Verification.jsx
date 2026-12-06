@@ -3124,6 +3124,9 @@ const Verification = () => {
                           <div className="flex-1 min-w-0">
                             <h3 className="font-bold text-white text-sm line-clamp-2 flex items-center gap-2 flex-wrap">
                               {problem.title}
+                              {problem.clusterName && (
+                                <ClusterBadge name={problem.clusterName} color={problem.clusterColor || 'indigo'} size="xs" />
+                              )}
                               {isScheduled && <span className="bg-amber-500/20 text-amber-400 text-[10px] font-bold px-2 py-0.5 rounded border border-amber-500/30 uppercase tracking-wide">Scheduled</span>}
                               {isActive && <span className="bg-emerald-500/20 text-emerald-400 text-[10px] font-bold px-2 py-0.5 rounded border border-emerald-500/30 uppercase tracking-wide">Active</span>}
                             </h3>

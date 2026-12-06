@@ -1,8 +1,9 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import axios from 'axios';
 import Swal from 'sweetalert2';
-import { Plus, Code, Link as LinkIcon, Loader2, RefreshCw, Search, Clock, Edit, Trash2, CheckCircle } from 'lucide-react';
+import { Plus, Code, Link as LinkIcon, Loader2, RefreshCw, Search, Clock, Edit, Trash2, CheckCircle, Layers } from 'lucide-react';
 import Loader from '../../components/Loader';
+import ClusterBadge from '../../components/ClusterBadge';
 
 import { useAuth } from '../../context/AuthContext';
 import { useGlobalBatch } from '../../context/GlobalBatchContext';
@@ -17,41 +18,50 @@ const formatLocalISO = (dateStr) => {
 };
 
 const AdminLeetcode = () => {
-  const { selectedBatchId, selectedBatchName, batchesList } = useGlobalBatch();
+  const { socket } = useAuth();
+  const { selectedBatchId, selectedBatchName } = useGlobalBatch();
   const [batches, setBatches] = useState([]);
+  const [clusters, setClusters] = useState([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [formData, setFormData] = useState({
     title: '',
     problemLink: '',
     batchId: '',
+    clusterId: '',
     scheduledAt: ''
   });
   const [pastProblems, setPastProblems] = useState([]);
   const [searchTerm, setSearchTerm] = useState('');
+  const [clusterFilter, setClusterFilter] = useState('all');
 
-  const fetchProblems = async (bId) => {
+  const fetchBatchData = useCallback(async (bId) => {
     if (!bId) return;
     try {
-      const { data } = await axios.get(`/leetcode/batch/${bId}`);
-      setPastProblems(data);
+      const [probRes, clustRes] = await Promise.all([
+        axios.get(`/leetcode/batch/${bId}`),
+        axios.get(`/clusters?batchId=${bId}`).catch(() => ({ data: { clusters: [] } }))
+      ]);
+      setPastProblems(Array.isArray(probRes.data) ? probRes.data : []);
+      setClusters(Array.isArray(clustRes.data?.clusters) ? clustRes.data.clusters : []);
     } catch (error) {
-      console.error('Error fetching problems:', error);
+      console.error('Error fetching problems/clusters:', error);
     }
-  };
+  }, []);
 
   useEffect(() => {
     const fetchData = async () => {
       try {
         const { data } = await axios.get('/batches');
         setBatches(data);
-        const targetBatchId = (selectedBatchId && selectedBatchId !== 'all') 
-          ? selectedBatchId 
+        const targetBatchId = (selectedBatchId && selectedBatchId !== 'all')
+          ? selectedBatchId
           : (data[0]?._id || '');
-        
+
         if (targetBatchId) {
-          setFormData(f => ({ ...f, batchId: targetBatchId }));
-          fetchProblems(targetBatchId);
+          setFormData(f => ({ ...f, batchId: targetBatchId, clusterId: '' }));
+          setClusterFilter('all');
+          fetchBatchData(targetBatchId);
         }
       } catch (error) {
         console.error('Error fetching batches:', error);
@@ -60,14 +70,17 @@ const AdminLeetcode = () => {
       }
     };
     fetchData();
-  }, [selectedBatchId]);
+  }, [selectedBatchId, fetchBatchData]);
 
+  useEffect(() => {
+    if (!socket || !formData.batchId) return;
+    const handleClusterRefresh = () => fetchBatchData(formData.batchId);
+    socket.on('clusters_updated', handleClusterRefresh);
+    return () => {
+      socket.off('clusters_updated', handleClusterRefresh);
+    };
+  }, [socket, formData.batchId, fetchBatchData]);
 
-  const handleBatchChange = (e) => {
-    const bId = e.target.value;
-    setFormData({ ...formData, batchId: bId });
-    fetchProblems(bId);
-  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -75,19 +88,20 @@ const AdminLeetcode = () => {
     try {
       const payload = {
         ...formData,
+        clusterId: formData.clusterId || null,
         scheduledAt: formData.scheduledAt ? new Date(formData.scheduledAt).toISOString() : null
       };
       await axios.post('/leetcode', payload);
       const isScheduled = !!formData.scheduledAt;
       Swal.fire(
-        'Success', 
-        isScheduled 
-          ? 'LeetCode problem scheduled successfully.' 
-          : 'LeetCode problem allocated successfully. Deadline set to 24 hours from now.', 
+        'Success',
+        isScheduled
+          ? 'LeetCode problem scheduled successfully.'
+          : 'LeetCode problem allocated successfully. Deadline set to 24 hours from now.',
         'success'
       );
       setFormData({ ...formData, title: '', problemLink: '', scheduledAt: '' });
-      fetchProblems(formData.batchId);
+      fetchBatchData(formData.batchId);
     } catch (error) {
       Swal.fire('Error', error.response?.data?.message || 'Could not allocate problem.', 'error');
     } finally {
@@ -109,7 +123,7 @@ const AdminLeetcode = () => {
     if (result.isConfirmed) {
       try {
         await axios.put(`/leetcode/${problem._id}`, { scheduledAt: null });
-        fetchProblems(formData.batchId);
+        fetchBatchData(formData.batchId);
         Swal.fire('Assigned!', 'Challenge is now live.', 'success');
       } catch (error) {
         Swal.fire('Error', error.response?.data?.message || 'Could not assign challenge.', 'error');
@@ -118,34 +132,50 @@ const AdminLeetcode = () => {
   };
 
   const handleEditSchedule = async (problem) => {
-    const { value: newDateTime } = await Swal.fire({
-      title: 'Reschedule Challenge',
+    const currentCId = problem.clusterId?._id || problem.clusterId || '';
+    const clusterOptionsHtml = [
+      `<option value="" ${!currentCId ? 'selected' : ''}>Entire Batch (All Clusters)</option>`,
+      ...clusters.map(c => `<option value="${c._id}" ${currentCId === c._id ? 'selected' : ''}>${c.name}</option>`)
+    ].join('');
+
+    const { value: formValues } = await Swal.fire({
+      title: 'Edit Challenge Target & Schedule',
       html: `
-        <div class="text-left font-medium text-sm text-slate-600 dark:text-slate-400 mb-2">Select new release date and time:</div>
-        <input type="datetime-local" id="swal-scheduled-at" class="swal2-input !m-0 !w-full" value="${problem.scheduledAt ? formatLocalISO(problem.scheduledAt) : ''}">
+        <div class="text-left space-y-3">
+          <div>
+            <label class="block text-xs font-bold text-slate-500 uppercase mb-1">Target Cluster</label>
+            <select id="swal-cluster-id" class="swal2-input !m-0 !w-full !text-sm">${clusterOptionsHtml}</select>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-500 uppercase mb-1">Release Schedule (Optional)</label>
+            <input type="datetime-local" id="swal-scheduled-at" class="swal2-input !m-0 !w-full" value="${problem.scheduledAt ? formatLocalISO(problem.scheduledAt) : ''}">
+          </div>
+        </div>
       `,
       focusConfirm: false,
       showCancelButton: true,
-      confirmButtonText: 'Reschedule',
+      confirmButtonText: 'Save Changes',
       confirmButtonColor: '#4f46e5',
       cancelButtonColor: '#64748b',
-      preConfirm: () => {
-        const val = document.getElementById('swal-scheduled-at').value;
-        if (!val) {
-          Swal.showValidationMessage('Please select a valid date & time');
-        }
-        return val;
-      }
+      preConfirm: () => ({
+        clusterId: document.getElementById('swal-cluster-id').value,
+        scheduledAt: document.getElementById('swal-scheduled-at').value
+      })
     });
 
-    if (newDateTime) {
+    if (formValues) {
       try {
-        const isoScheduledAt = new Date(newDateTime).toISOString();
-        await axios.put(`/leetcode/${problem._id}`, { scheduledAt: isoScheduledAt });
-        fetchProblems(formData.batchId);
-        Swal.fire('Rescheduled!', 'Challenge schedule has been updated.', 'success');
+        const updatePayload = {
+          clusterId: formValues.clusterId || null
+        };
+        if (formValues.scheduledAt) {
+          updatePayload.scheduledAt = new Date(formValues.scheduledAt).toISOString();
+        }
+        await axios.put(`/leetcode/${problem._id}`, updatePayload);
+        fetchBatchData(formData.batchId);
+        Swal.fire('Updated!', 'Challenge cluster target and schedule updated.', 'success');
       } catch (error) {
-        Swal.fire('Error', error.response?.data?.message || 'Could not reschedule challenge.', 'error');
+        Swal.fire('Error', error.response?.data?.message || 'Could not update challenge.', 'error');
       }
     }
   };
@@ -164,13 +194,26 @@ const AdminLeetcode = () => {
     if (result.isConfirmed) {
       try {
         await axios.delete(`/leetcode/${problemId}`);
-        fetchProblems(formData.batchId);
+        fetchBatchData(formData.batchId);
         Swal.fire('Deleted!', 'Challenge has been removed.', 'success');
       } catch (error) {
         Swal.fire('Error', error.response?.data?.message || 'Could not delete challenge.', 'error');
       }
     }
   };
+
+  const filteredPastProblems = useMemo(() => {
+    return (pastProblems || []).filter(p => {
+      const matchSearch = !searchTerm || p.title?.toLowerCase().includes(searchTerm.toLowerCase());
+      const pClusterId = (p.clusterId?._id || p.clusterId)?.toString() || '';
+      const matchCluster = clusterFilter === 'all'
+        ? true
+        : clusterFilter === 'batch'
+          ? !pClusterId
+          : pClusterId === clusterFilter;
+      return matchSearch && matchCluster;
+    });
+  }, [pastProblems, searchTerm, clusterFilter]);
 
   if (loading) return <Loader />;
 
@@ -197,6 +240,24 @@ const AdminLeetcode = () => {
                 <div className="px-3 py-2 bg-indigo-50 dark:bg-indigo-900/30 border border-indigo-200 dark:border-indigo-800 rounded-xl font-bold text-sm text-indigo-700 dark:text-indigo-300">
                   {selectedBatchName || batches.find(b => b._id === formData.batchId)?.batchName || 'Selected Batch'}
                 </div>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1 flex items-center gap-1.5">
+                  <Layers size={14} className="text-indigo-500" /> Target Cluster
+                </label>
+                <select
+                  className="input-field py-2 px-3 rounded-xl text-sm font-semibold cursor-pointer"
+                  value={formData.clusterId || ''}
+                  onChange={e => setFormData({ ...formData, clusterId: e.target.value })}
+                >
+                  <option value="">Entire Batch (All Clusters)</option>
+                  {clusters.map(c => (
+                    <option key={c._id} value={c._id}>{c.name} ({c.studentCount || 0} students)</option>
+                  ))}
+                </select>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                  Assign this daily problem to all students or one cluster.
+                </p>
               </div>
               <div>
                 <label className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">Problem Title</label>
@@ -240,7 +301,21 @@ const AdminLeetcode = () => {
           <div className="glass-panel p-6 h-full flex flex-col">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
               <h2 className="text-lg font-bold text-slate-800 dark:text-slate-100">Problem History for Selected Batch</h2>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {clusters.length > 0 && (
+                  <select
+                    value={clusterFilter}
+                    onChange={(e) => setClusterFilter(e.target.value)}
+                    className="input-field py-1 px-2.5 text-xs font-bold w-auto cursor-pointer"
+                    title="Filter Problems by Cluster"
+                  >
+                    <option value="all">All Clusters</option>
+                    <option value="batch">Entire Batch</option>
+                    {clusters.map(c => (
+                      <option key={c._id} value={c._id}>{c.name}</option>
+                    ))}
+                  </select>
+                )}
                 <div className="relative">
                   <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
                   <input
@@ -252,7 +327,7 @@ const AdminLeetcode = () => {
                   />
                 </div>
                 <button
-                  onClick={() => fetchProblems(formData.batchId)}
+                  onClick={() => fetchBatchData(formData.batchId)}
                   className="p-1.5 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer"
                   title="Refresh History"
                 >
@@ -261,19 +336,25 @@ const AdminLeetcode = () => {
               </div>
             </div>
             <div className="overflow-y-auto pr-2 custom-scrollbar flex-1 max-h-[500px]">
-              {pastProblems.filter(p => p.title?.toLowerCase().includes(searchTerm.toLowerCase())).length > 0 ? (
+              {filteredPastProblems.length > 0 ? (
                 <div className="space-y-3">
-                  {pastProblems
-                    .filter(p => p.title?.toLowerCase().includes(searchTerm.toLowerCase()))
-                    .map(p => {
+                  {filteredPastProblems.map(p => {
                       const isScheduled = p.scheduledAt && new Date(p.scheduledAt) > new Date();
                       const isActive = new Date(p.deadline) > new Date() && !isScheduled;
+                      const clusterLabel = (p.clusterId && !p.clusterId.isDeleted ? p.clusterId.name : null) || p.clusterNameSnapshot || '';
                       return (
                         <div key={p._id} className={`p-4 rounded-xl border flex flex-col gap-3 transition-all ${isScheduled ? 'border-amber-200/60 bg-amber-50/10 dark:border-amber-900/40 dark:bg-amber-950/5' : 'border-slate-100 bg-slate-50 dark:border-slate-700 dark:bg-slate-800/50'}`}>
                           <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-3">
                             <div className="flex-1 min-w-0">
                               <h3 className="font-bold text-slate-800 dark:text-slate-100 text-sm flex items-center gap-2 flex-wrap">
                                 {p.title}
+                                {clusterLabel ? (
+                                  <ClusterBadge name={clusterLabel} color={p.clusterId?.color || 'indigo'} size="xs" />
+                                ) : (
+                                  <span className="bg-slate-200/70 dark:bg-slate-700/70 text-slate-600 dark:text-slate-300 text-[10px] px-2 py-0.5 rounded-full font-bold">
+                                    Entire Batch
+                                  </span>
+                                )}
                                 {isScheduled && <span className="bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400 text-[10px] px-2 py-0.5 rounded font-black uppercase tracking-wider border border-amber-200 dark:border-amber-800/50">Scheduled</span>}
                                 {isActive && <span className="bg-emerald-100 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-400 text-[10px] px-2 py-0.5 rounded font-black uppercase tracking-wider">Active</span>}
                               </h3>

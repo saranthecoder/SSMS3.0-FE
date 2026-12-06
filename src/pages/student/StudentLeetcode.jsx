@@ -1,8 +1,9 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
 import { useAuth } from '../../context/AuthContext';
 import { Code, Flame, CheckCircle, Clock, ExternalLink, Lock, ChevronDown, ChevronUp } from 'lucide-react';
 import SkeletonLoader from '../../components/SkeletonLoader';
+import ClusterBadge from '../../components/ClusterBadge';
 import Swal from 'sweetalert2';
 
 const format12HourDateTime = (dateString) => {
@@ -21,7 +22,7 @@ const format12HourDateTime = (dateString) => {
 };
 
 const StudentLeetcode = () => {
-  const { user, updateUser } = useAuth();
+  const { user, updateUser, socket } = useAuth();
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(true);
   const [isEnrolled, setIsEnrolled] = useState(true); // default to true
@@ -29,29 +30,38 @@ const StudentLeetcode = () => {
   const [activeLinks, setActiveLinks] = useState({});
   const [submitting, setSubmitting] = useState(false);
 
-  useEffect(() => {
-    const fetchHistory = async () => {
-      try {
-        const enrollRes = await axios.get('/enrollments/my');
-        const approvedEnrollments = enrollRes.data.filter(e => e.status === 'approved');
-        
-        if (approvedEnrollments.length === 0) {
-          setIsEnrolled(false);
-          setLoading(false);
-          return;
-        }
+  const fetchHistory = useCallback(async () => {
+    try {
+      const enrollRes = await axios.get('/enrollments/my');
+      const approvedEnrollments = enrollRes.data.filter(e => e.status === 'approved');
 
-        setIsEnrolled(true);
-        const { data } = await axios.get('/leetcode/history');
-        setHistory(data);
-      } catch (error) {
-        console.error('Error fetching leetcode history:', error);
-      } finally {
+      if (approvedEnrollments.length === 0) {
+        setIsEnrolled(false);
         setLoading(false);
+        return;
       }
-    };
-    fetchHistory();
+
+      setIsEnrolled(true);
+      const { data } = await axios.get('/leetcode/history');
+      setHistory(data);
+    } catch (error) {
+      console.error('Error fetching leetcode history:', error);
+    } finally {
+      setLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    fetchHistory();
+  }, [fetchHistory]);
+
+  useEffect(() => {
+    if (!socket) return;
+    socket.on('clusters_updated', fetchHistory);
+    return () => {
+      socket.off('clusters_updated', fetchHistory);
+    };
+  }, [socket, fetchHistory]);
 
   const handleSubmit = async (problemId) => {
     const linkToSubmit = activeLinks[problemId];
@@ -189,10 +199,17 @@ const StudentLeetcode = () => {
                     >
                       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                         <div className="flex-1">
-                          <div className="flex items-center gap-2 mb-1">
+                          <div className="flex items-center gap-2 flex-wrap mb-1">
                             <h3 className="font-bold text-lg text-white">
                               {problem.title}
                             </h3>
+                            {(problem.clusterId?.name || problem.clusterNameSnapshot) && (
+                              <ClusterBadge
+                                name={problem.clusterId?.name || problem.clusterNameSnapshot}
+                                color={problem.clusterId?.color || 'indigo'}
+                                size="xs"
+                              />
+                            )}
                             <span className="bg-orange-500/20 text-orange-400 text-[10px] px-2 py-0.5 rounded font-black uppercase tracking-wider border border-orange-500/30">
                               Active
                             </span>
@@ -254,10 +271,22 @@ const StudentLeetcode = () => {
                       <div key={problem._id} className="p-5 rounded-2xl border transition-all bg-white dark:bg-slate-800/50 border-slate-200 dark:border-slate-700/50">
                         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                           <div className="flex-1">
-                            <div className="flex items-center gap-2 mb-1">
+                            <div className="flex items-center gap-2 flex-wrap mb-1">
                               <h3 className="font-bold text-lg text-slate-800 dark:text-slate-100">
                                 {problem.title}
                               </h3>
+                              {(problem.clusterId?.name || problem.clusterNameSnapshot) && (
+                                <ClusterBadge
+                                  name={problem.clusterId?.name || problem.clusterNameSnapshot}
+                                  color={problem.clusterId?.color || 'indigo'}
+                                  size="xs"
+                                />
+                              )}
+                              {problem.savedFromPreviousCluster && (
+                                <span className="bg-amber-500/15 text-amber-600 dark:text-amber-300 border border-amber-500/25 text-[10px] px-2 py-0.5 rounded-full font-bold">
+                                  Saved from prior cluster
+                                </span>
+                              )}
                               {isExpired && !problem.isSubmitted && (
                                 <span className="bg-rose-100 text-rose-600 dark:bg-rose-900/30 dark:text-rose-400 text-[10px] px-2 py-0.5 rounded font-black uppercase tracking-wider">
                                   Missed
