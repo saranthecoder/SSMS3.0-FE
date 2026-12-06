@@ -8,6 +8,8 @@ import {
 } from 'lucide-react';
 import Swal from 'sweetalert2';
 import Loader from '../../components/Loader';
+import ClusterBadge from '../../components/ClusterBadge';
+import ClusterManagerModal from '../../components/ClusterManagerModal';
 import { useAuth } from '../../context/AuthContext';
 
 const CheckInPermissions = () => {
@@ -23,6 +25,11 @@ const CheckInPermissions = () => {
   const [grantingAccess, setGrantingAccess] = useState(false);
   const [savingWorkload, setSavingWorkload] = useState(false);
   const [isWorkloadLocked, setIsWorkloadLocked] = useState(true);
+  const [clusters, setClusters] = useState([]);
+  const [selectedClusterKey, setSelectedClusterKey] = useState('batch'); // 'batch' | clusterId
+  const [workloadsByCluster, setWorkloadsByCluster] = useState({});
+  const [clusterFilter, setClusterFilter] = useState('all'); // 'all' | 'unassigned' | clusterId
+  const [clusterModalOpen, setClusterModalOpen] = useState(false);
 
   // Daily Workload Record State
   const [dailyWorkload, setDailyWorkload] = useState({
@@ -81,6 +88,46 @@ const CheckInPermissions = () => {
     ? selectedBatchId
     : (batches.length > 0 ? batches[0]._id : '');
 
+  const DEFAULT_WORKLOAD_STATE = {
+    onsiteAllocated: true,
+    onsiteMinHours: 4,
+    onsiteMaxHours: 10,
+    wfhAllocated: true,
+    wfhMinHours: 4,
+    wfhMaxHours: 10,
+    autoWfhEnabled: true,
+    autoWfhTime: '19:00',
+    autoOnsiteCheckoutEnabled: true,
+    autoOnsiteCheckoutTime: '17:00',
+    notes: ''
+  };
+
+  const applyWorkloadFromMap = (clusterKey, wlMap) => {
+    const dw = wlMap?.[clusterKey] || wlMap?.['batch'] || null;
+    if (dw) {
+      setDailyWorkload({
+        onsiteAllocated: dw.onsiteAllocated ?? true,
+        onsiteMinHours: dw.onsiteMinHours ?? 4,
+        onsiteMaxHours: dw.onsiteMaxHours ?? 10,
+        wfhAllocated: dw.wfhAllocated ?? true,
+        wfhMinHours: dw.wfhMinHours ?? 4,
+        wfhMaxHours: dw.wfhMaxHours ?? 10,
+        autoWfhEnabled: dw.autoWfhEnabled ?? true,
+        autoWfhTime: dw.autoWfhTime || '19:00',
+        autoOnsiteCheckoutEnabled: dw.autoOnsiteCheckoutEnabled ?? true,
+        autoOnsiteCheckoutTime: dw.autoOnsiteCheckoutTime || '17:00',
+        notes: dw.notes || ''
+      });
+    } else {
+      setDailyWorkload(DEFAULT_WORKLOAD_STATE);
+    }
+  };
+
+  const handleSelectWorkloadCluster = (nextKey) => {
+    setSelectedClusterKey(nextKey);
+    applyWorkloadFromMap(nextKey, workloadsByCluster);
+  };
+
   const fetchBatchStudentsAndAccess = async (targetBatchId) => {
     const bId = targetBatchId || effectiveBatchId;
     if (!bId) return;
@@ -88,12 +135,13 @@ const CheckInPermissions = () => {
       setLoading(true);
       const [studentsRes, accessRes] = await Promise.all([
         axios.get(`/auth/students?batchId=${bId}`),
-        axios.get(`/checkin-access/today?batchId=${bId}`).catch(() => ({ data: [] }))
+        axios.get(`/checkin-access/today?batchId=${bId}&clusterId=${selectedClusterKey}`).catch(() => ({ data: [] }))
       ]);
       const grants = Array.isArray(accessRes.data) ? accessRes.data : (accessRes.data?.grants || []);
       const leaves = Array.isArray(accessRes.data?.leaves) ? accessRes.data.leaves : [];
-      const dw = accessRes.data?.dailyWorkload;
       const atts = accessRes.data?.attendances || [];
+      const batchClusters = Array.isArray(accessRes.data?.clusters) ? accessRes.data.clusters : [];
+      const wlMap = accessRes.data?.dailyWorkloadsByCluster || {};
       const eligMap = accessRes.data?.eligibilityByStudent || {};
       const eligSummary = accessRes.data?.eligibilitySummary || {
         totalPrevTasks: 0,
@@ -107,27 +155,19 @@ const CheckInPermissions = () => {
       setAccessGrants(grants);
       setTodayLeaves(leaves);
       setTodayAttendances(atts);
+      setClusters(batchClusters);
+      setWorkloadsByCluster(wlMap);
       setEligibilityByStudent(eligMap);
       setEligibilitySummary(eligSummary);
       setSelectAllPrevTasksCompleted(false);
       setSelectPresentYesterday(false);
       setSelectedStudents([]);
 
-      if (dw) {
-        setDailyWorkload({
-          onsiteAllocated: dw.onsiteAllocated ?? true,
-          onsiteMinHours: dw.onsiteMinHours ?? 4,
-          onsiteMaxHours: dw.onsiteMaxHours ?? 10,
-          wfhAllocated: dw.wfhAllocated ?? true,
-          wfhMinHours: dw.wfhMinHours ?? 4,
-          wfhMaxHours: dw.wfhMaxHours ?? 10,
-          autoWfhEnabled: dw.autoWfhEnabled ?? true,
-          autoWfhTime: dw.autoWfhTime || '19:00',
-          autoOnsiteCheckoutEnabled: dw.autoOnsiteCheckoutEnabled ?? true,
-          autoOnsiteCheckoutTime: dw.autoOnsiteCheckoutTime || '17:00',
-          notes: dw.notes || ''
-        });
-      }
+      const activeKey = (selectedClusterKey !== 'batch' && !batchClusters.some(c => c._id === selectedClusterKey))
+        ? 'batch'
+        : selectedClusterKey;
+      if (activeKey !== selectedClusterKey) setSelectedClusterKey(activeKey);
+      applyWorkloadFromMap(activeKey, wlMap);
     } catch (error) {
       console.error('Error fetching students and access grants:', error);
     } finally {
@@ -153,12 +193,14 @@ const CheckInPermissions = () => {
     socket.on('checkin-access-updated', handleLivePolicySync);
     socket.on('checkin_access_updated', handleLivePolicySync);
     socket.on('daily-workload-updated', handleLivePolicySync);
+    socket.on('clusters_updated', handleLivePolicySync);
     return () => {
       socket.off('checkin-access-updated', handleLivePolicySync);
       socket.off('checkin_access_updated', handleLivePolicySync);
       socket.off('daily-workload-updated', handleLivePolicySync);
+      socket.off('clusters_updated', handleLivePolicySync);
     };
-  }, [socket, effectiveBatchId]);
+  }, [socket, effectiveBatchId, selectedClusterKey]);
 
   const getStudentLeave = (studentId) => {
     return todayLeaves.find(l => {
@@ -218,6 +260,7 @@ const CheckInPermissions = () => {
     try {
       await axios.post('/checkin-access/workload', {
         batchId: effectiveBatchId,
+        clusterId: selectedClusterKey === 'batch' ? null : selectedClusterKey,
         onsiteAllocated: dailyWorkload.onsiteAllocated,
         onsiteMinHours: Number(dailyWorkload.onsiteMinHours) || 4,
         onsiteMaxHours: Number(dailyWorkload.onsiteMaxHours) || 10,
@@ -288,6 +331,7 @@ const CheckInPermissions = () => {
     try {
       const { data } = await axios.post('/checkin-access/activate-workload', {
         batchId: effectiveBatchId,
+        clusterId: selectedClusterKey === 'batch' ? null : selectedClusterKey,
         studentIds: selectedStudents,
         onsiteAllocated: dailyWorkload.onsiteAllocated,
         onsiteMinHours: Number(dailyWorkload.onsiteMinHours) || 4,
@@ -495,11 +539,15 @@ const CheckInPermissions = () => {
   const refreshAccessGrants = async () => {
     if (!effectiveBatchId) return;
     try {
-      const accessRes = await axios.get(`/checkin-access/today?batchId=${effectiveBatchId}`).catch(() => ({ data: [] }));
+      const [studentsRes, accessRes] = await Promise.all([
+        axios.get(`/auth/students?batchId=${effectiveBatchId}`).catch(() => ({ data: allStudents })),
+        axios.get(`/checkin-access/today?batchId=${effectiveBatchId}&clusterId=${selectedClusterKey}`).catch(() => ({ data: [] }))
+      ]);
       const grants = Array.isArray(accessRes.data) ? accessRes.data : (accessRes.data?.grants || []);
       const leaves = Array.isArray(accessRes.data?.leaves) ? accessRes.data.leaves : [];
-      const dw = accessRes.data?.dailyWorkload;
       const atts = accessRes.data?.attendances || [];
+      const batchClusters = Array.isArray(accessRes.data?.clusters) ? accessRes.data.clusters : clusters;
+      const wlMap = accessRes.data?.dailyWorkloadsByCluster || workloadsByCluster;
       const eligMap = accessRes.data?.eligibilityByStudent || {};
       const eligSummary = accessRes.data?.eligibilitySummary || {
         totalPrevTasks: 0,
@@ -508,26 +556,15 @@ const CheckInPermissions = () => {
         bothSatisfiedCount: 0,
         yesterdayDateStr: ''
       };
+      if (Array.isArray(studentsRes.data)) setAllStudents(studentsRes.data);
       setAccessGrants(grants);
       setTodayLeaves(leaves);
       setTodayAttendances(atts);
+      setClusters(batchClusters);
+      setWorkloadsByCluster(wlMap);
       setEligibilityByStudent(eligMap);
       setEligibilitySummary(eligSummary);
-      if (dw) {
-        setDailyWorkload({
-          onsiteAllocated: dw.onsiteAllocated ?? true,
-          onsiteMinHours: dw.onsiteMinHours ?? 4,
-          onsiteMaxHours: dw.onsiteMaxHours ?? 10,
-          wfhAllocated: dw.wfhAllocated ?? true,
-          wfhMinHours: dw.wfhMinHours ?? 4,
-          wfhMaxHours: dw.wfhMaxHours ?? 10,
-          autoWfhEnabled: dw.autoWfhEnabled ?? true,
-          autoWfhTime: dw.autoWfhTime || '19:00',
-          autoOnsiteCheckoutEnabled: dw.autoOnsiteCheckoutEnabled ?? true,
-          autoOnsiteCheckoutTime: dw.autoOnsiteCheckoutTime || '17:00',
-          notes: dw.notes || ''
-        });
-      }
+      applyWorkloadFromMap(selectedClusterKey, wlMap);
     } catch (err) {
       console.error('Error refreshing access grants:', err);
     }
@@ -631,6 +668,12 @@ const CheckInPermissions = () => {
     const matchesSearch = student.name.toLowerCase().includes(searchTerm.toLowerCase()) || 
                           (student.rollNumber && student.rollNumber.toLowerCase().includes(searchTerm.toLowerCase()));
     
+    if (clusterFilter === 'unassigned') {
+      if (student.clusterId) return false;
+    } else if (clusterFilter !== 'all') {
+      if ((student.clusterId || '') !== clusterFilter) return false;
+    }
+
     const access = getStudentAccess(student._id);
     const leave = getStudentLeave(student._id);
     const att = getStudentAttendance(student._id);
@@ -762,6 +805,66 @@ const CheckInPermissions = () => {
               Save Workload
             </button>
           </div>
+        </div>
+
+        {/* Cluster Workload Selector Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 bg-black/25 px-3.5 py-2.5 rounded-2xl border border-white/10">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 mr-1">
+              Target Cluster:
+            </span>
+            <button
+              type="button"
+              onClick={() => handleSelectWorkloadCluster('batch')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
+                selectedClusterKey === 'batch'
+                  ? 'bg-emerald-500 text-white border-emerald-400 shadow-sm'
+                  : 'bg-white/5 text-slate-300 border-white/10 hover:bg-white/10'
+              }`}
+            >
+              <span>Batch Default</span>
+              {workloadsByCluster['batch'] && (
+                <span className="text-[9px] font-black px-1.5 py-0.2 rounded bg-black/25">
+                  {workloadsByCluster['batch'].onsiteAllocated ? `OS ${workloadsByCluster['batch'].onsiteMinHours}h` : 'No OS'} • {workloadsByCluster['batch'].wfhAllocated ? `WFH ${workloadsByCluster['batch'].wfhMinHours}h` : 'No WFH'}
+                </span>
+              )}
+            </button>
+
+            {clusters.map(cl => {
+              const isSelected = selectedClusterKey === cl._id;
+              const clWl = workloadsByCluster[cl._id];
+              return (
+                <button
+                  key={cl._id}
+                  type="button"
+                  onClick={() => handleSelectWorkloadCluster(cl._id)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 border ${
+                    isSelected
+                      ? 'bg-indigo-500 text-white border-indigo-400 shadow-sm'
+                      : 'bg-white/5 text-slate-300 border-white/10 hover:bg-white/10'
+                  }`}
+                >
+                  <span>{cl.name}</span>
+                  <span className="text-[10px] opacity-80">({cl.studentCount || 0})</span>
+                  {clWl ? (
+                    <span className="text-[9px] font-black px-1.5 py-0.2 rounded bg-black/30 text-emerald-300">
+                      {clWl.onsiteAllocated ? `OS ${clWl.onsiteMinHours}h` : 'No OS'} • {clWl.wfhAllocated ? `WFH ${clWl.wfhMinHours}h` : 'No WFH'}
+                    </span>
+                  ) : (
+                    <span className="text-[9px] px-1.5 py-0.2 rounded bg-white/10 text-slate-400">Using Default</span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setClusterModalOpen(true)}
+            className="px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-400/30 transition-all cursor-pointer flex items-center gap-1.5 shrink-0"
+          >
+            <Layers size={13} /> Manage Clusters
+          </button>
         </div>
 
         {/* Workload Inputs: On-Site and WFH Cards */}
@@ -1016,7 +1119,21 @@ const CheckInPermissions = () => {
               />
             </div>
 
-            <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
+            <div className="flex flex-wrap items-center gap-2 shrink-0 self-end sm:self-auto">
+              {clusters.length > 0 && (
+                <select
+                  className="bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2.5 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+                  value={clusterFilter}
+                  onChange={(e) => setClusterFilter(e.target.value)}
+                  title="Filter students by Cluster"
+                >
+                  <option value="all">All Clusters ({allStudents.length})</option>
+                  {clusters.map(c => (
+                    <option key={c._id} value={c._id}>{c.name} ({c.studentCount || 0})</option>
+                  ))}
+                  <option value="unassigned">Unassigned</option>
+                </select>
+              )}
               <span className="text-xs font-bold text-slate-400 uppercase tracking-wider hidden sm:inline">Sort:</span>
               <select
                 className="bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer"
@@ -1313,6 +1430,9 @@ const CheckInPermissions = () => {
                 const onsiteSec = att?.onsiteDurationSeconds || 0;
                 const wfhSec = att?.wfhDurationSeconds || 0;
                 const totalSec = att?.sessionDurationSeconds || (onsiteSec + wfhSec);
+                const studentWl = (student.clusterId && workloadsByCluster[student.clusterId])
+                  || workloadsByCluster['batch']
+                  || dailyWorkload;
 
                 return (
                   <div
@@ -1338,6 +1458,9 @@ const CheckInPermissions = () => {
                         <div>
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <h4 className="font-bold text-slate-800 dark:text-slate-100 text-sm leading-tight">{student.name}</h4>
+                            {student.clusterName && (
+                              <ClusterBadge name={student.clusterName} color={student.clusterColor} />
+                            )}
                             {leave && (
                               <span 
                                 className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider rounded-md bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30"
@@ -1387,12 +1510,12 @@ const CheckInPermissions = () => {
                           <Sliders size={11} /> Assigned:
                         </span>
                         <div className="flex items-center gap-2 font-mono font-bold text-slate-700 dark:text-slate-300">
-                          {dailyWorkload.onsiteAllocated && (
-                            <span className="text-emerald-600 dark:text-emerald-400">On-Site: {dailyWorkload.onsiteMinHours}h</span>
+                          {studentWl.onsiteAllocated && (
+                            <span className="text-emerald-600 dark:text-emerald-400">On-Site: {studentWl.onsiteMinHours}h</span>
                           )}
-                          {dailyWorkload.onsiteAllocated && dailyWorkload.wfhAllocated && <span>•</span>}
-                          {dailyWorkload.wfhAllocated && (
-                            <span className="text-sky-600 dark:text-sky-400">WFH: {dailyWorkload.wfhMinHours}h</span>
+                          {studentWl.onsiteAllocated && studentWl.wfhAllocated && <span>•</span>}
+                          {studentWl.wfhAllocated && (
+                            <span className="text-sky-600 dark:text-sky-400">WFH: {studentWl.wfhMinHours}h</span>
                           )}
                         </div>
                       </div>
@@ -1403,11 +1526,11 @@ const CheckInPermissions = () => {
                           <Clock size={11} /> Logged:
                         </span>
                         <div className="flex items-center gap-2 font-mono font-bold">
-                          <span className={onsiteSec >= (dailyWorkload.onsiteMinHours * 3600) ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-700 dark:text-slate-300'}>
+                          <span className={onsiteSec >= (studentWl.onsiteMinHours * 3600) ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-700 dark:text-slate-300'}>
                             On-Site: {formatDuration(onsiteSec)}
                           </span>
                           <span>•</span>
-                          <span className={wfhSec >= (dailyWorkload.wfhMinHours * 3600) ? 'text-sky-600 dark:text-sky-400' : 'text-slate-700 dark:text-slate-300'}>
+                          <span className={wfhSec >= (studentWl.wfhMinHours * 3600) ? 'text-sky-600 dark:text-sky-400' : 'text-slate-700 dark:text-slate-300'}>
                             WFH: {formatDuration(wfhSec)}
                           </span>
                         </div>
@@ -1416,9 +1539,9 @@ const CheckInPermissions = () => {
                       {/* Total Time & Evaluation Badge */}
                       <div className="flex items-center justify-between pt-1 border-t border-slate-200/50 dark:border-slate-800 text-[10px]">
                         <span className="text-slate-400 font-medium">Total: {formatDuration(totalSec)}</span>
-                        {dailyWorkload.onsiteAllocated && dailyWorkload.wfhAllocated && (
+                        {studentWl.onsiteAllocated && studentWl.wfhAllocated && (
                           <span className="font-bold text-slate-500">
-                            Dual Mode Target: {dailyWorkload.onsiteMinHours + dailyWorkload.wfhMinHours}h total
+                            Dual Mode Target: {studentWl.onsiteMinHours + studentWl.wfhMinHours}h total
                           </span>
                         )}
                       </div>
@@ -1472,6 +1595,15 @@ const CheckInPermissions = () => {
           </div>
         )}
       </div>
+
+      {/* Batch Cluster Division Modal */}
+      <ClusterManagerModal
+        isOpen={clusterModalOpen}
+        onClose={() => setClusterModalOpen(false)}
+        batchId={effectiveBatchId}
+        batchName={batches.find(b => b._id === effectiveBatchId)?.batchName || ''}
+        onChanged={refreshAccessGrants}
+      />
     </div>
   );
 };

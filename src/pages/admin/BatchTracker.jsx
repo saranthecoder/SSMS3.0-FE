@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import axios from 'axios';
 import Loader from '../../components/Loader';
 import SkeletonLoader from '../../components/SkeletonLoader';
+import ClusterBadge from '../../components/ClusterBadge';
 import { Check, Clock, X, XCircle, Filter, ArrowUpDown, ArrowUp, ArrowDown, RefreshCw } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useGlobalBatch } from '../../context/GlobalBatchContext';
@@ -15,7 +16,8 @@ const BatchTracker = () => {
     tasks: [], 
     submissions: [],
     leetcodeProblems: [],
-    leetcodeSubmissions: [] 
+    leetcodeSubmissions: [],
+    clusters: []
   });
 
   const activeBatchId = selectedBatchId || batchesList[0]?._id || '';
@@ -25,6 +27,7 @@ const BatchTracker = () => {
   // Row Filters (Top bar)
   const [filterName, setFilterName] = useState('');
   const [filterRoll, setFilterRoll] = useState('');
+  const [filterCluster, setFilterCluster] = useState('all'); // 'all' | 'unassigned' | clusterId
 
   // Sorting
   const [sortConfig, setSortConfig] = useState({ key: 'name', direction: 'asc' });
@@ -49,7 +52,8 @@ const BatchTracker = () => {
         tasks: res.data.tasks || [],
         submissions: res.data.submissions || [],
         leetcodeProblems: res.data.leetcodeProblems || [],
-        leetcodeSubmissions: res.data.leetcodeSubmissions || []
+        leetcodeSubmissions: res.data.leetcodeSubmissions || [],
+        clusters: res.data.clusters || []
       };
       setTrackerData(data);
     } catch (error) {
@@ -182,6 +186,11 @@ const BatchTracker = () => {
       if (filterRoll && !student.rollNumber.toLowerCase().includes(filterRoll.toLowerCase())) {
         return false;
       }
+      if (filterCluster === 'unassigned') {
+        if (student.clusterId) return false;
+      } else if (filterCluster !== 'all') {
+        if ((student.clusterId || '') !== filterCluster) return false;
+      }
       return true;
     });
 
@@ -197,7 +206,7 @@ const BatchTracker = () => {
     }
 
     return result;
-  }, [trackerData.students, filterName, filterRoll, sortConfig]);
+  }, [trackerData.students, filterName, filterRoll, filterCluster, sortConfig]);
 
   const toggleCategory = (cat) => {
     setVisibleCategories(prev => ({ ...prev, [cat]: !prev[cat] }));
@@ -215,6 +224,7 @@ const BatchTracker = () => {
     setFilterName('');
     setFilterRoll('');
     setFilterDate('');
+    setFilterCluster('all');
     setVisibleCategories({
       'General': true,
       'HW': true,
@@ -287,6 +297,21 @@ const BatchTracker = () => {
                 onChange={(e) => setFilterDate(e.target.value)}
               />
             </div>
+
+            {trackerData.clusters?.length > 0 && (
+              <select
+                value={filterCluster}
+                onChange={(e) => setFilterCluster(e.target.value)}
+                className="input-field py-1.5 px-3 text-xs font-bold bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 cursor-pointer"
+                title="Filter by Cluster"
+              >
+                <option value="all">All Clusters</option>
+                {trackerData.clusters.map(c => (
+                  <option key={c._id} value={c._id}>{c.name}</option>
+                ))}
+                <option value="unassigned">Unassigned</option>
+              </select>
+            )}
             
             <div className="px-3 py-1.5 bg-indigo-50/80 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 rounded-lg text-xs font-bold border border-indigo-200 dark:border-indigo-800/60 flex items-center gap-1.5 whitespace-nowrap">
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
@@ -429,7 +454,12 @@ const BatchTracker = () => {
                           {idx + 1}
                         </td>
                         <td className={`px-6 py-3 border-b border-r dark:border-slate-700 font-medium text-slate-900 dark:text-white sticky left-[60px] z-40 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.1)] ${rowBgClass}`}>
-                          {student.name}
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span>{student.name}</span>
+                            {student.clusterName && (
+                              <ClusterBadge name={student.clusterName} color={student.clusterColor} />
+                            )}
+                          </div>
                         </td>
                         <td className={`px-6 py-3 border-b border-r dark:border-slate-700 text-slate-600 dark:text-slate-400 sticky left-[260px] z-40 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.1)] ${rowBgClass}`}>
                           {student.rollNumber}

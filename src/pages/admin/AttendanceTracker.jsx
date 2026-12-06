@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import axios from 'axios';
 import Loader from '../../components/Loader';
 import SkeletonLoader from '../../components/SkeletonLoader';
+import ClusterBadge from '../../components/ClusterBadge';
 import { Check, Clock, X, XCircle, Filter, ArrowUpDown, ArrowUp, ArrowDown, RefreshCw, Calendar, AlertTriangle } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 
@@ -9,6 +10,7 @@ const AttendanceTracker = () => {
   const { user, selectedBatchId, batchesList, socket } = useAuth();
   const [loading, setLoading] = useState(true);
   const [students, setStudents] = useState([]);
+  const [clusters, setClusters] = useState([]);
   const [attendanceData, setAttendanceData] = useState([]);
   const [fetchError, setFetchError] = useState(false);
   
@@ -17,6 +19,7 @@ const AttendanceTracker = () => {
   // Row Filters (Top bar)
   const [filterName, setFilterName] = useState('');
   const [filterRoll, setFilterRoll] = useState('');
+  const [filterCluster, setFilterCluster] = useState('all'); // all | unassigned | clusterId
   const [filterStatus, setFilterStatus] = useState('all'); // all, Absent, Present, In Progress, Leave
   const [filterDate, setFilterDate] = useState('');
 
@@ -36,6 +39,7 @@ const AttendanceTracker = () => {
       ]);
       
       const allStudents = studentsRes.data.students || [];
+      setClusters(studentsRes.data.clusters || []);
       if (user?.role === 'student') {
         setStudents(allStudents.filter(s => s._id === user._id));
       } else {
@@ -301,6 +305,11 @@ const AttendanceTracker = () => {
       if (filterRoll && !student.rollNumber.toLowerCase().includes(filterRoll.toLowerCase())) {
         return false;
       }
+      if (filterCluster === 'unassigned') {
+        if (student.clusterId) return false;
+      } else if (filterCluster !== 'all') {
+        if ((student.clusterId || '') !== filterCluster) return false;
+      }
       if (filterStatus !== 'all') {
         const st = getCellAttendanceStatus(student._id, targetDateForFilter);
         if (filterStatus === 'Absent' && st !== 'Absent') return false;
@@ -351,7 +360,7 @@ const AttendanceTracker = () => {
     }
 
     return result;
-  }, [students, filterName, filterRoll, filterStatus, targetDateForFilter, sortConfig, attendanceData, uniqueAttendanceDates]);
+  }, [students, filterName, filterRoll, filterCluster, filterStatus, targetDateForFilter, sortConfig, attendanceData, uniqueAttendanceDates]);
 
   const handleSort = (key) => {
     let direction = 'asc';
@@ -364,6 +373,7 @@ const AttendanceTracker = () => {
   const clearAllFilters = () => {
     setFilterName('');
     setFilterRoll('');
+    setFilterCluster('all');
     setFilterStatus('all');
     setFilterDate('');
     setSortConfig({ key: 'name', direction: 'asc' });
@@ -646,6 +656,20 @@ const AttendanceTracker = () => {
 
           {/* Status Filter & Absentee Quick Filter */}
           <div className="flex-none flex items-center gap-2">
+            {clusters.length > 0 && (
+              <select
+                value={filterCluster}
+                onChange={(e) => setFilterCluster(e.target.value)}
+                className="px-3 py-1.5 text-xs font-bold rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+                title="Filter by Cluster"
+              >
+                <option value="all">All Clusters</option>
+                {clusters.map(c => (
+                  <option key={c._id} value={c._id}>{c.name}</option>
+                ))}
+                <option value="unassigned">Unassigned</option>
+              </select>
+            )}
             <select
               value={filterStatus}
               onChange={(e) => setFilterStatus(e.target.value)}
@@ -846,7 +870,12 @@ const AttendanceTracker = () => {
                           {idx + 1}
                         </td>
                         <td className={`px-6 py-3 border-b border-r dark:border-slate-700 font-medium text-slate-900 dark:text-white sticky left-[60px] z-40 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.1)] ${rowBgClass} group-hover:bg-indigo-50 dark:group-hover:bg-indigo-900/30 transition-colors`}>
-                          {student.name}
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span>{student.name}</span>
+                            {student.clusterName && (
+                              <ClusterBadge name={student.clusterName} color={student.clusterColor} />
+                            )}
+                          </div>
                         </td>
                         <td className={`px-6 py-3 border-b border-r dark:border-slate-700 text-slate-600 dark:text-slate-400 sticky left-[260px] z-40 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.1)] ${rowBgClass} group-hover:bg-indigo-50 dark:group-hover:bg-indigo-900/30 transition-colors`}>
                           {student.rollNumber}

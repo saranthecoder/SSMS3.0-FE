@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import axios from 'axios';
 import { FileBarChart2, Download, Eye, Calendar, Award, CheckCircle2, Clock } from 'lucide-react';
 import Loader from '../../components/Loader';
+import ClusterBadge from '../../components/ClusterBadge';
 import PerformanceReportViewer from '../../components/PerformanceReportViewer';
 import { exportStudentReportPDF } from '../../utils/reportExporter';
 
@@ -106,9 +107,14 @@ const MyReports = () => {
                     </span>
                   </div>
 
-                  <h3 className="text-base font-black text-slate-900 dark:text-white">
-                    {rep.batchId?.batchName || snap.batch?.batchName || 'Batch Report'}
-                  </h3>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-base font-black text-slate-900 dark:text-white">
+                      {rep.batchId?.batchName || snap.batch?.batchName || 'Batch Report'}
+                    </h3>
+                    {(rep.clusterNameSnapshot || snap.student?.clusterName) && (
+                      <ClusterBadge name={rep.clusterNameSnapshot || snap.student?.clusterName} size="xs" />
+                    )}
+                  </div>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                     Released on {rep.releasedAt ? new Date(rep.releasedAt).toLocaleDateString('en-GB') : '—'} • v{rep.version || 1}
                   </p>

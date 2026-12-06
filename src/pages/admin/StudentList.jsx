@@ -4,10 +4,12 @@ import Swal from 'sweetalert2';
 import { 
   Mail, Phone, GitBranch, Briefcase, Globe, Code, Terminal, Search, 
   User as UserIcon, RefreshCw, Key, Edit, ShieldAlert, Ban, Clock, 
-  CheckCircle2, AlertTriangle, ShieldCheck, UserX, Unlock
+  CheckCircle2, AlertTriangle, ShieldCheck, UserX, Unlock, Layers
 } from 'lucide-react';
 import Loader from '../../components/Loader';
 import AccessHistoryModal from '../../components/AccessHistoryModal';
+import ClusterBadge from '../../components/ClusterBadge';
+import ClusterManagerModal from '../../components/ClusterManagerModal';
 
 import { useAuth } from '../../context/AuthContext';
 import { useGlobalBatch } from '../../context/GlobalBatchContext';
@@ -19,15 +21,27 @@ const StudentList = () => {
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'active' | 'suspended' | 'blocked'
+  const [clusterFilter, setClusterFilter] = useState('all'); // 'all' | 'unassigned' | clusterId
+  const [clusters, setClusters] = useState([]);
+  const [clusterModalOpen, setClusterModalOpen] = useState(false);
   const [historyModalOpen, setHistoryModalOpen] = useState(false);
   const [historyStudent, setHistoryStudent] = useState(null);
+
+  const activeClusterBatch = (selectedBatchId && selectedBatchId !== 'all')
+    ? batchesList.find(b => b._id === selectedBatchId)
+    : (batchesList.length === 1 ? batchesList[0] : null);
 
   const fetchData = async () => {
     try {
       setLoading(true);
       const queryBatch = selectedBatchId && selectedBatchId !== 'all' ? selectedBatchId : '';
-      const { data } = await axios.get(`/auth/students${queryBatch ? `?batchId=${queryBatch}` : ''}`);
-      setStudents(data);
+      const clusterBatchId = queryBatch || activeClusterBatch?._id || '';
+      const [studentsRes, clustersRes] = await Promise.all([
+        axios.get(`/auth/students${queryBatch ? `?batchId=${queryBatch}` : ''}`),
+        clusterBatchId ? axios.get(`/clusters?batchId=${clusterBatchId}`).catch(() => ({ data: { clusters: [] } })) : Promise.resolve({ data: { clusters: [] } })
+      ]);
+      setStudents(studentsRes.data);
+      setClusters(clustersRes.data?.clusters || []);
     } catch (error) {
       console.error('Error fetching data:', error);
     } finally {
@@ -36,6 +50,7 @@ const StudentList = () => {
   };
 
   useEffect(() => {
+    setClusterFilter('all');
     fetchData();
   }, [selectedBatchId]);
 
@@ -75,6 +90,12 @@ const StudentList = () => {
       student.rollNumber?.toLowerCase().includes(searchTerm.toLowerCase());
     
     if (!matchesSearch) return false;
+
+    if (clusterFilter === 'unassigned') {
+      if (student.clusterId) return false;
+    } else if (clusterFilter !== 'all') {
+      if ((student.clusterId || '') !== clusterFilter) return false;
+    }
 
     if (statusFilter === 'active') return !isStudentBlocked(student) && !isStudentSuspended(student);
     if (statusFilter === 'suspended') return isStudentSuspended(student);
@@ -500,9 +521,9 @@ const StudentList = () => {
           </button>
         </div>
 
-        {/* Search & Refresh */}
-        <div className="flex items-center gap-2">
-          <div className="relative flex-1 md:w-64">
+        {/* Search, Cluster Filter & Refresh */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative flex-1 md:w-56">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={15} />
             <input 
               type="text" 
@@ -512,6 +533,32 @@ const StudentList = () => {
               onChange={(e) => setSearchTerm(e.target.value)}
             />
           </div>
+
+          {clusters.length > 0 && (
+            <select
+              value={clusterFilter}
+              onChange={(e) => setClusterFilter(e.target.value)}
+              className="px-3 py-2 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+              title="Filter by Batch Cluster"
+            >
+              <option value="all">All Clusters</option>
+              {clusters.map(c => (
+                <option key={c._id} value={c._id}>{c.name} ({c.studentCount || 0})</option>
+              ))}
+              <option value="unassigned">Unassigned</option>
+            </select>
+          )}
+
+          {activeClusterBatch && (
+            <button
+              onClick={() => setClusterModalOpen(true)}
+              className="px-3 py-2 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 border border-indigo-500/25 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer shadow-sm"
+              title="Create or divide students into batch clusters"
+            >
+              <Layers size={14} />
+              <span>Manage Clusters</span>
+            </button>
+          )}
 
           {/* Suspension & Access History Records */}
           <button
@@ -629,8 +676,11 @@ const StudentList = () => {
                       {student.rollNumber || 'NO ROLL NUMBER'}
                     </p>
 
-                    {/* Access Status Pill Badge */}
-                    <div className="mt-2">
+                    {/* Access Status Pill Badge & Cluster Badge */}
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                      {student.clusterName && (
+                        <ClusterBadge name={student.clusterName} color={student.clusterColor} />
+                      )}
                       {blocked ? (
                         <span 
                           onClick={() => handleManageAccess(student)}
@@ -733,6 +783,15 @@ const StudentList = () => {
         isOpen={historyModalOpen}
         onClose={() => setHistoryModalOpen(false)}
         targetStudent={historyStudent}
+      />
+
+      {/* Batch Cluster Division Modal */}
+      <ClusterManagerModal
+        isOpen={clusterModalOpen}
+        onClose={() => setClusterModalOpen(false)}
+        batchId={activeClusterBatch?._id}
+        batchName={activeClusterBatch?.batchName}
+        onChanged={fetchData}
       />
     </div>
   );

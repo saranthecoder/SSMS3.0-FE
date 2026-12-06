@@ -6,7 +6,7 @@ import {
   LayoutDashboard, Users, BookOpen, FileText, CheckCircle,
   LogOut, Menu, X, User as UserIcon, Sun, Moon, Clock, Gamepad2, MessageCircle, Bell, BellOff, Code, Trophy, Calendar, Monitor,
   Briefcase, ChevronDown, ChevronRight, Palette, Network, ShieldCheck, ShieldAlert, Activity, Sparkles, Lock, UserCheck, ArrowLeftRight,
-  AlertTriangle, Share2, Building2, BarChart3, Volume2, Play, RotateCcw
+  AlertTriangle, Share2, Building2, BarChart3, Volume2, Play, RotateCcw, Layers
 } from 'lucide-react';
 import { io } from 'socket.io-client';
 import Swal from 'sweetalert2';
@@ -16,6 +16,7 @@ import { useGlobalBatch } from '../context/GlobalBatchContext';
 import BatchSelectionModal from './BatchSelectionModal';
 import StudentMobileBlocker from './StudentMobileBlocker';
 import GoldCoinIcon, { getGoldCoinHtml } from './GoldCoinIcon';
+import ClusterBadge from './ClusterBadge';
 
 const getBorderPreviewClass = (value) => {
   const map = {
@@ -726,6 +727,7 @@ const Layout = () => {
   const [friendRequestsCount, setFriendRequestsCount] = useState(0);
   const [leavesCount, setLeavesCount] = useState(0);
   const [joinsCount, setJoinsCount] = useState(0);
+  const [clusterRequestsCount, setClusterRequestsCount] = useState(0);
   const [onlineStudentsCount, setOnlineStudentsCount] = useState(0);
 
   const [activeLeaveStatus, setActiveLeaveStatus] = useState({ isOnLeave: false, message: '' });
@@ -920,6 +922,12 @@ const Layout = () => {
       return;
     }
 
+    // 5b. CLUSTER JOIN / SHIFT REQUESTS
+    if (notifType.includes('cluster') || titleLower.includes('cluster')) {
+      navigate(user?.role === 'student' ? '/student/batches' : '/cluster-requests');
+      return;
+    }
+
     // 6. BATCH ENROLLMENT / JOIN REQUESTS
     if (notifType.includes('enroll') || titleLower.includes('join') || textLower.includes('join') || titleLower.includes('enroll')) {
       if (user?.role === 'student') {
@@ -1054,7 +1062,8 @@ const Layout = () => {
     if (location.pathname.startsWith('/reviews')) updateSeen('reviews', pendingCount);
     if (location.pathname.startsWith('/enrollments')) updateSeen('joins', joinsCount);
     if (location.pathname.startsWith('/leaves')) updateSeen('leaves', leavesCount);
-  }, [location.pathname, pendingCount, chatCount, joinsCount, leavesCount, seenCounts]);
+    if (location.pathname.startsWith('/cluster-requests')) updateSeen('clusterRequests', clusterRequestsCount);
+  }, [location.pathname, pendingCount, chatCount, joinsCount, leavesCount, clusterRequestsCount, seenCounts]);
 
   // Global Click Sound & Particle Effect Listener
   useEffect(() => {
@@ -1392,6 +1401,7 @@ const Layout = () => {
         setPendingCount(data.pendingReviews || 0);
         setLeavesCount(data.pendingLeavesCount || 0);
         setJoinsCount(data.joinRequestsCount || 0);
+        setClusterRequestsCount(data.pendingClusterRequestsCount || 0);
         setChatCount(data.recentChats || 0);
 
         const seenIds = new Set();
@@ -1536,7 +1546,7 @@ const Layout = () => {
 
       document.addEventListener('visibilitychange', handleVisibilityChange);
 
-      return () => {
+        return () => {
         if (intervalId) clearInterval(intervalId);
         if (resumeTimeoutId) clearTimeout(resumeTimeoutId);
         document.removeEventListener('visibilitychange', handleVisibilityChange);
@@ -1658,7 +1668,7 @@ const Layout = () => {
       socket.on('account-access-restricted', handleAccessRestricted);
       socket.on('account-access-restored', handleAccessRestored);
 
-      return () => {
+        return () => {
         socket.off('force-checkout', handleForceCheckout);
         socket.off('account-access-restricted', handleAccessRestricted);
         socket.off('account-access-restored', handleAccessRestored);
@@ -1859,8 +1869,21 @@ const Layout = () => {
     socket.on('daily-workload-updated', handleCheckInAccessUpdated);
     socket.on('attendance_policy_updated', handleCheckInAccessUpdated);
     socket.on('attendance_updated', handleCheckInAccessUpdated);
+    socket.on('clusters_updated', handleCheckInAccessUpdated);
+
+    const handleClusterRequestSync = () => {
+      if (user?.role === 'admin' || user?.role === 'mentor') {
+        fetchCounts();
+      } else {
+        handleCheckInAccessUpdated();
+      }
+    };
+    socket.on('cluster_request_created', handleClusterRequestSync);
+    socket.on('cluster_request_resolved', handleClusterRequestSync);
 
     return () => {
+      socket.off('cluster_request_created', handleClusterRequestSync);
+      socket.off('cluster_request_resolved', handleClusterRequestSync);
       socket.off('new-direct-message-notification', handleDirectMessageNotif);
       socket.off('new-group-message-notification', handleGroupMessageNotif);
       socket.off('new-batch-message-notification', handleBatchMessageNotif);
@@ -1875,6 +1898,7 @@ const Layout = () => {
       socket.off('daily-workload-updated', handleCheckInAccessUpdated);
       socket.off('attendance_policy_updated', handleCheckInAccessUpdated);
       socket.off('attendance_updated', handleCheckInAccessUpdated);
+      socket.off('clusters_updated', handleCheckInAccessUpdated);
     };
   }, [socket, user, location.pathname, navigate, fetchCounts, syncAttendanceSession]);
 
@@ -2038,6 +2062,7 @@ const Layout = () => {
         { name: 'Check-In Permissions', path: '/checkin-permissions', icon: <ShieldCheck size={20} /> },
         { name: 'Attendance Tracker', path: '/attendance-tracker', icon: <Clock size={20} /> },
         { name: 'Performance Reports', path: '/performance-reports', icon: <BarChart3 size={20} /> },
+        { name: 'Cluster Requests', path: '/cluster-requests', icon: <Layers size={20} />, badge: getBadge('clusterRequests', clusterRequestsCount) },
         { name: 'Leave Requests', path: '/leaves', icon: <Calendar size={20} />, badge: getBadge('leaves', leavesCount) },
         { name: 'Batch Chat', path: '/chat', icon: <MessageCircle size={20} />, badge: getBadge('chats', chatCount) },
         { name: 'Activity Logs', path: '/activity-logs', icon: <Activity size={20} /> },
@@ -2088,6 +2113,7 @@ const Layout = () => {
         { name: 'Check-In Permissions', path: '/checkin-permissions', icon: <ShieldCheck size={20} /> },
         { name: 'Attendance Tracker', path: '/attendance-tracker', icon: <Clock size={20} /> },
         { name: 'Performance Reports', path: '/performance-reports', icon: <BarChart3 size={20} /> },
+        { name: 'Cluster Requests', path: '/cluster-requests', icon: <Layers size={20} />, badge: getBadge('clusterRequests', clusterRequestsCount) },
         { name: 'Leave Requests', path: '/leaves', icon: <Calendar size={20} />, badge: getBadge('leaves', leavesCount) },
         { name: 'Batch Chat', path: '/chat', icon: <MessageCircle size={20} />, badge: getBadge('chats', chatCount) },
         { name: 'Activity Logs', path: '/activity-logs', icon: <Activity size={20} /> },
@@ -3026,6 +3052,17 @@ const Layout = () => {
                     <span className="hidden sm:inline">Switch</span>
                   </button>
                 )}
+              </div>
+            )}
+
+            {/* Active Cluster Pill for Student */}
+            {user?.role === 'student' && checkInAccess?.cluster?.name && (
+              <div className="hidden sm:flex items-center">
+                <ClusterBadge
+                  name={checkInAccess.cluster.name}
+                  color={checkInAccess.cluster.color || 'indigo'}
+                  size="sm"
+                />
               </div>
             )}
 

@@ -6,6 +6,7 @@ import Swal from 'sweetalert2';
 import { BookOpen, CheckCircle, CheckCircle2, Clock, Target, Play, Square, Bell, User as UserIcon, CreditCard, ChevronRight, TrendingUp, TrendingDown, Award, Trophy, Users, MessageCircle, FileText, Gamepad2, Code, Calendar, Loader2, ClipboardCheck, Briefcase, Flame, Coins, Sparkles, X, Lock, Building2, Home, AlertTriangle, Crown, Camera, Palette } from 'lucide-react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, AreaChart, Area, PieChart, Pie, Cell } from 'recharts';
 import SkeletonLoader from '../../components/SkeletonLoader';
+import ClusterBadge from '../../components/ClusterBadge';
 import { MagicDust } from '../../components/ui/magic-dust-shader';
 
 const getBorderPreviewClass = (value) => {
@@ -262,6 +263,7 @@ const StudentDashboard = () => {
       'daily-workload-updated',
       'attendance_policy_updated',
       'attendance_updated',
+      'clusters_updated',
       'force-checkout'
     ];
     events.forEach(ev => socket.on(ev, handleRealtimeRefresh));
@@ -394,10 +396,17 @@ const StudentDashboard = () => {
               )}
             </div>
             <div className="space-y-1.5 flex flex-col justify-center">
-              <div>
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex text-[9px] uppercase font-black tracking-widest px-2.5 py-0.5 rounded-full bg-amber-500/10 text-amber-500 border border-amber-500/25 animate-pulse">
                   {customPanelName ? `${customPanelName} Student Portal` : 'Learning Portal Active'}
                 </span>
+                {(analytics?.activeCluster?.name || checkInAccess?.cluster?.name) && (
+                  <ClusterBadge
+                    name={analytics?.activeCluster?.name || checkInAccess?.cluster?.name}
+                    color={analytics?.activeCluster?.color || checkInAccess?.cluster?.color || 'indigo'}
+                    size="xs"
+                  />
+                )}
               </div>
               <h1 className="text-2xl font-black text-white leading-tight drop-shadow-md">
                 Hello, {user?.name.split(' ')[0]}!
@@ -633,8 +642,15 @@ const StudentDashboard = () => {
                 <p className="text-emerald-50 text-xs font-medium uppercase tracking-wider mb-1 flex items-center gap-1">
                   Student ID Card <ChevronRight size={12} className="opacity-0 group-hover:opacity-100 transition-opacity translate-x-[-5px] group-hover:translate-x-0" />
                 </p>
-                <h3 className="font-bold text-lg leading-none flex items-center gap-2">
+                <h3 className="font-bold text-lg leading-none flex flex-wrap items-center gap-2">
                   SSMS Base
+                  {(analytics?.activeCluster?.name || checkInAccess?.cluster?.name) && (
+                    <ClusterBadge
+                      name={analytics?.activeCluster?.name || checkInAccess?.cluster?.name}
+                      color={analytics?.activeCluster?.color || checkInAccess?.cluster?.color || 'indigo'}
+                      size="xs"
+                    />
+                  )}
                   {checkInAccess.hasAccess && (() => {
                     const dw = checkInAccess.dailyWorkload || {};
                     const isDualMode = Boolean(
@@ -1231,9 +1247,14 @@ const StudentDashboard = () => {
             {analytics?.activeBatchesList && analytics.activeBatchesList.length > 0 ? (
               <div className="space-y-3">
                 {analytics.activeBatchesList.map(b => (
-                  <div key={b._id} className="bg-white/10 p-3.5 rounded-xl border border-white/20 flex items-center justify-between group/item hover:bg-white/20 transition-colors shadow-inner">
-                    <span className={`font-bold text-sm text-white transition-colors drop-shadow-sm ${themeColor === 'Emerald' ? 'group-hover/item:text-blue-100' : 'group-hover/item:text-primary-100'}`}>{b.batchName}</span>
-                    <span className="text-[10px] uppercase font-bold text-white bg-white/20 px-2 py-0.5 rounded shadow-sm">{b.status}</span>
+                  <div key={b._id} className="bg-white/10 p-3.5 rounded-xl border border-white/20 flex items-center justify-between gap-2 group/item hover:bg-white/20 transition-colors shadow-inner">
+                    <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                      <span className={`font-bold text-sm text-white transition-colors drop-shadow-sm truncate ${themeColor === 'Emerald' ? 'group-hover/item:text-blue-100' : 'group-hover/item:text-primary-100'}`}>{b.batchName}</span>
+                      {b.clusterName && (
+                        <ClusterBadge name={b.clusterName} color={b.clusterColor || 'indigo'} size="xs" />
+                      )}
+                    </div>
+                    <span className="text-[10px] uppercase font-bold text-white bg-white/20 px-2 py-0.5 rounded shadow-sm shrink-0">{b.status}</span>
                   </div>
                 ))}
               </div>

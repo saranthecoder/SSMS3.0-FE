@@ -4,6 +4,7 @@ import axios from 'axios';
 import Swal from 'sweetalert2';
 import { BookOpen, Plus, FileText as FileTextIcon, Edit, Trash2, Link as LinkIcon, RefreshCw, Search, RotateCcw, CheckCircle, Clock, Calendar, Award, Tag, X, ExternalLink, Download, Eye, Coins, FileSpreadsheet } from 'lucide-react';
 import SkeletonLoader from '../../components/SkeletonLoader';
+import ClusterBadge from '../../components/ClusterBadge';
 import { useAuth } from '../../context/AuthContext';
 import { useGlobalBatch } from '../../context/GlobalBatchContext';
 import { sanitizeTaskHtml } from '../../utils/taskFormatter';
@@ -75,18 +76,23 @@ const TaskManagement = () => {
   // Filter States
   const [searchTerm, setSearchTerm] = useState('');
   const [filterCategory, setFilterCategory] = useState('All');
+  const [filterCluster, setFilterCluster] = useState('All');
+  const [clusters, setClusters] = useState([]);
   const [taskViewTab, setTaskViewTab] = useState('live'); // 'live' | 'scheduled'
 
   const fetchData = async () => {
     try {
       setLoading(true);
       const queryParam = (selectedBatchId && selectedBatchId !== 'all') ? `?batchId=${selectedBatchId}` : '';
-      const [tasksRes, batchesRes] = await Promise.all([
+      const activeClusterBatchId = (selectedBatchId && selectedBatchId !== 'all') ? selectedBatchId : '';
+      const [tasksRes, batchesRes, clustersRes] = await Promise.all([
         axios.get(`/tasks${queryParam}`),
-        axios.get('/batches')
+        axios.get('/batches'),
+        activeClusterBatchId ? axios.get(`/clusters?batchId=${activeClusterBatchId}`).catch(() => ({ data: { clusters: [] } })) : Promise.resolve({ data: { clusters: [] } })
       ]);
       setTasks(tasksRes.data);
       setBatches(batchesRes.data);
+      setClusters(clustersRes.data?.clusters || []);
     } catch (error) {
       console.error('Error fetching data:', error);
     } finally {
@@ -197,6 +203,7 @@ const TaskManagement = () => {
   const handleResetFilters = () => {
     setSearchTerm('');
     setFilterCategory('All');
+    setFilterCluster('All');
   };
 
   const nowMs = Date.now();
@@ -207,7 +214,11 @@ const TaskManagement = () => {
       titleText.toLowerCase().includes(searchTerm.toLowerCase()) ||
       descText.toLowerCase().includes(searchTerm.toLowerCase());
     const matchesCategory = filterCategory === 'All' || task.category === filterCategory;
-    return matchesSearch && matchesCategory;
+    const taskClusterId = task.clusterId?._id || task.clusterId || '';
+    const matchesCluster =
+      filterCluster === 'All' ||
+      (filterCluster === 'batch' ? !taskClusterId : taskClusterId === filterCluster);
+    return matchesSearch && matchesCategory && matchesCluster;
   });
 
   const liveTasks = matchingTasks
@@ -337,6 +348,20 @@ const TaskManagement = () => {
           <option value="Project">Project</option>
         </select>
 
+        {clusters.length > 0 && (
+          <select
+            className="input-field py-1.5 text-sm w-full sm:w-auto min-w-[140px]"
+            value={filterCluster}
+            onChange={(e) => setFilterCluster(e.target.value)}
+          >
+            <option value="All">All Clusters</option>
+            <option value="batch">Entire Batch (Shared)</option>
+            {clusters.map(c => (
+              <option key={c._id} value={c._id}>{c.name}</option>
+            ))}
+          </select>
+        )}
+
         <button 
           onClick={handleResetFilters}
           className="px-3 py-1.5 flex items-center justify-center gap-1.5 font-medium text-sm text-rose-600 bg-rose-50 dark:bg-rose-900/20 rounded-lg hover:bg-rose-100 transition-colors border border-rose-100 dark:border-rose-800/50 whitespace-nowrap cursor-pointer w-full sm:w-auto sm:ml-auto"
@@ -381,6 +406,12 @@ const TaskManagement = () => {
                         >
                           {task.batchId.batchName}
                         </span>
+                      )}
+                      {(task.clusterId?.name || task.clusterNameSnapshot) && (
+                        <ClusterBadge
+                          name={task.clusterId?.name || task.clusterNameSnapshot}
+                          color={task.clusterId?.color || 'indigo'}
+                        />
                       )}
                       {isOverdue && (
                         <span className="bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 text-[10px] font-extrabold px-2 py-0.5 rounded-full uppercase tracking-wider border border-rose-200 dark:border-rose-800/50">

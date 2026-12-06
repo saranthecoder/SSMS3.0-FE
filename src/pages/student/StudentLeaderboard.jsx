@@ -1,7 +1,8 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import axios from 'axios';
 import { Trophy, Medal, Award, Flame, Eye, Lock, Star, Heart, Shield } from 'lucide-react';
 import Loader from '../../components/Loader';
+import ClusterBadge from '../../components/ClusterBadge';
 import { useAuth } from '../../context/AuthContext';
 import { useGlobalBatch } from '../../context/GlobalBatchContext';
 import GoldCoinIcon from '../../components/GoldCoinIcon';
@@ -82,11 +83,12 @@ const getNamecolorClass = (value) => {
 };
 
 const StudentLeaderboard = () => {
-  const { user } = useAuth();
+  const { user, socket } = useAuth();
   const { selectedBatchId, selectedBatchName } = useGlobalBatch();
   const [batches, setBatches] = useState([]);
   const [selectedBatch, setSelectedBatch] = useState('');
   const [leaderboard, setLeaderboard] = useState([]);
+  const [clusterFilter, setClusterFilter] = useState('all');
   const [loading, setLoading] = useState(true);
 
   // Profile Modal Compare states
@@ -147,21 +149,52 @@ const StudentLeaderboard = () => {
     }
   }, [selectedBatchId, user?.role]);
 
-  useEffect(() => {
-    const fetchLeaderboard = async () => {
-      if (!selectedBatch) return;
-      try {
-        setLoading(true);
-        const { data } = await axios.get(`/analytics/leaderboard/${selectedBatch}`);
-        setLeaderboard(data);
-      } catch (error) {
-        console.error('Error fetching leaderboard:', error);
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchLeaderboard();
+  const fetchLeaderboardData = useCallback(async () => {
+    if (!selectedBatch) return;
+    try {
+      setLoading(true);
+      const { data } = await axios.get(`/analytics/leaderboard/${selectedBatch}`);
+      setLeaderboard(data);
+    } catch (error) {
+      console.error('Error fetching leaderboard:', error);
+    } finally {
+      setLoading(false);
+    }
   }, [selectedBatch]);
+
+  useEffect(() => {
+    setClusterFilter('all');
+    fetchLeaderboardData();
+  }, [fetchLeaderboardData]);
+
+  useEffect(() => {
+    if (!socket) return;
+    socket.on('clusters_updated', fetchLeaderboardData);
+    return () => {
+      socket.off('clusters_updated', fetchLeaderboardData);
+    };
+  }, [socket, fetchLeaderboardData]);
+
+  const availableClusters = useMemo(() => {
+    const map = new Map();
+    (leaderboard || []).forEach(s => {
+      if (s.clusterId && s.clusterName && !map.has(s.clusterId)) {
+        map.set(s.clusterId, { _id: s.clusterId, name: s.clusterName, color: s.clusterColor || 'indigo' });
+      }
+    });
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [leaderboard]);
+
+  const filteredLeaderboard = useMemo(() => {
+    if (clusterFilter === 'all') return leaderboard;
+    if (clusterFilter === 'unassigned') return (leaderboard || []).filter(s => !s.clusterId && !s.clusterName);
+    return (leaderboard || []).filter(s => s.clusterId === clusterFilter);
+  }, [leaderboard, clusterFilter]);
+
+  const selectedLeaderboardStudent = useMemo(() => {
+    if (!selectedStudentId) return null;
+    return (leaderboard || []).find(s => s.studentId === selectedStudentId) || null;
+  }, [leaderboard, selectedStudentId]);
 
   if (loading && !selectedBatch) return <Loader />;
 
@@ -190,7 +223,21 @@ const StudentLeaderboard = () => {
           </h1>
           <p className="text-indigo-100 mt-2 font-medium">Compete with your peers and maintain your streaks!</p>
         </div>
-        <div className="relative z-10">
+        <div className="relative z-10 flex flex-wrap items-center gap-2.5">
+          {availableClusters.length > 0 && (
+            <select
+              value={clusterFilter}
+              onChange={(e) => setClusterFilter(e.target.value)}
+              className="bg-white/20 border border-white/30 text-white rounded-xl px-3.5 py-2 outline-none text-xs font-bold backdrop-blur-sm cursor-pointer"
+              title="Filter Leaderboard by Cluster"
+            >
+              <option value="all" className="text-slate-900">All Clusters ({leaderboard.length})</option>
+              {availableClusters.map(c => (
+                <option key={c._id} value={c._id} className="text-slate-900">{c.name}</option>
+              ))}
+              <option value="unassigned" className="text-slate-900">Unassigned</option>
+            </select>
+          )}
           {(user?.role === 'admin' || user?.role === 'mentor') ? (
             <div className="bg-white/20 border border-white/30 text-white rounded-xl px-4 py-2 font-bold backdrop-blur-sm flex items-center gap-2">
               <span className="text-xs uppercase tracking-wider text-indigo-200">Active Scope:</span>
@@ -240,7 +287,7 @@ const StudentLeaderboard = () => {
               </div>
               
               <div className="divide-y divide-slate-100 dark:divide-slate-700/50">
-                {leaderboard.map((student) => {
+                {filteredLeaderboard.map((student) => {
                   const isCurrentUser = student.studentId === user._id;
                   let rankIcon = null;
                   if (student.rank === 1) rankIcon = <Medal className="text-amber-400 drop-shadow-md" size={24} />;
@@ -285,12 +332,16 @@ const StudentLeaderboard = () => {
                         </div>
 
                         <div className="min-w-0">
-                          <h3 className={`font-bold truncate flex items-center gap-1.5 ${
+                          <h3 className={`font-bold truncate flex items-center gap-1.5 flex-wrap ${
                             student.currentNamecolor 
                               ? getNamecolorClass(student.currentNamecolor) 
                               : (isCurrentUser ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-800 dark:text-slate-100')
                           }`} title={student.name}>
-                            {student.name} {isCurrentUser && <span className="text-[10px] bg-indigo-500/10 text-indigo-500 dark:text-indigo-400 px-1 py-0.2 rounded font-medium shrink-0">(You)</span>}
+                            <span className="truncate">{student.name}</span>
+                            {student.clusterName && (
+                              <ClusterBadge name={student.clusterName} color={student.clusterColor || 'indigo'} size="xs" />
+                            )}
+                            {isCurrentUser && <span className="text-[10px] bg-indigo-500/10 text-indigo-500 dark:text-indigo-400 px-1 py-0.2 rounded font-medium shrink-0">(You)</span>}
                           </h3>
                           <div className="flex flex-col gap-0.5 mt-0.5">
                             {student.currentTitle && (
@@ -406,6 +457,15 @@ const StudentLeaderboard = () => {
                 <h2 className={`text-xl font-black mt-2.5 text-center leading-tight ${profileData?.currentNamecolor ? getNamecolorClass(profileData.currentNamecolor) : 'text-slate-800 dark:text-white'}`}>
                   {profileData?.name}
                 </h2>
+                {selectedLeaderboardStudent?.clusterName && (
+                  <div className="mt-1">
+                    <ClusterBadge
+                      name={selectedLeaderboardStudent.clusterName}
+                      color={selectedLeaderboardStudent.clusterColor || 'indigo'}
+                      size="xs"
+                    />
+                  </div>
+                )}
                 
                 {profileData?.currentTitle && (
                   <span className="mt-1.5 inline-flex items-center text-[10px] uppercase tracking-wider font-extrabold px-3 py-0.5 rounded-full bg-indigo-500/10 text-indigo-500 dark:text-indigo-400 border border-indigo-500/20 shadow-sm animate-pulse">

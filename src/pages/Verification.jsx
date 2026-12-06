@@ -1,8 +1,10 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import axios from 'axios';
 import { Lock, Loader2, Users, Activity, CheckCircle, Clock, ShieldCheck, ShieldAlert, Ban, Search, Code, GitBranch, Globe, Terminal, XCircle, Layout, ArrowRight, BookOpen, TrendingUp, Cpu, BarChart3, FileText, FileBarChart2, FileSpreadsheet, Download, ClipboardList, Award, Eye, Timer, UserCheck, UserX, Hash, Calendar, ChevronDown, ChevronRight, RefreshCw, GraduationCap, Briefcase, Building2, Flame, LogOut, Sun, Moon, Home, AlertTriangle, Check, X, ArrowUpDown, ArrowUp, ArrowDown } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import SkeletonLoader from '../components/SkeletonLoader';
+import ClusterBadge from '../components/ClusterBadge';
+import LeaveLetterModal from '../components/LeaveLetterModal';
 import PerformanceReportViewer from '../components/PerformanceReportViewer';
 import {
   exportStudentReportPDF,
@@ -10,6 +12,7 @@ import {
   exportBatchReportsExcel
 } from '../utils/reportExporter';
 import { sortStudentReports, getNextSortConfig } from '../utils/reportSorting';
+import { buildCombinedStudentMockRows } from '../utils/mockDriveGrouping';
 
 const PASSCODES = ['SA123', 'ETH123'];
 
@@ -68,8 +71,12 @@ const VERIFY_ORANGE_CSS = `
     background-color: #0d121d !important;
     border-color: rgba(249, 115, 22, 0.2) !important;
   }
-  .verify-panel-orange tr:hover {
-    background-color: rgba(249, 115, 22, 0.05) !important;
+  .verify-panel-orange tbody tr:hover {
+    background-color: rgba(249, 115, 22, 0.08) !important;
+  }
+  .verify-panel-orange .mock-student-row:hover {
+    background-color: rgba(249, 115, 22, 0.1) !important;
+    box-shadow: 0 4px 16px -2px rgba(249, 115, 22, 0.16) !important;
   }
 `;
 
@@ -135,14 +142,17 @@ const VERIFY_LIGHT_CSS = `
     background-color: #f8fafc !important;
     border-color: #e2e8f0 !important;
   }
-  .verify-panel .bg-slate-800\\/50 {
-    background-color: #fffaf5 !important;
+  .verify-panel .bg-slate-800\\/50,
+  .verify-panel .bg-slate-800\\/60,
+  .verify-panel .bg-slate-800\\/70,
+  .verify-panel .bg-slate-800\\/80 {
+    background-color: #fff7ed !important;
     border-color: #fed7aa !important;
   }
-  .verify-panel .border-slate-700\\/30 {
-    border-color: #fed7aa !important;
-  }
-  .verify-panel .border-slate-700\\/50 {
+  .verify-panel .border-slate-700\\/30,
+  .verify-panel .border-slate-700\\/50,
+  .verify-panel .border-slate-800,
+  .verify-panel .border-slate-800\\/80 {
     border-color: #fed7aa !important;
   }
   .verify-panel .bg-slate-700 {
@@ -152,6 +162,20 @@ const VERIFY_LIGHT_CSS = `
   }
   .verify-panel .text-emerald-400 {
     color: #059669 !important;
+  }
+  .verify-panel .text-amber-400 {
+    color: #d97706 !important;
+  }
+  .verify-panel .text-purple-400 {
+    color: #7c3aed !important;
+  }
+  .verify-panel .text-cyan-400 {
+    color: #0891b2 !important;
+  }
+  .verify-panel .bg-purple-500\\/20 {
+    background-color: #f3e8ff !important;
+    color: #7c3aed !important;
+    border-color: #e9d5ff !important;
   }
   .verify-panel .bg-emerald-500\\/20 {
     background-color: #dcfce7 !important;
@@ -200,8 +224,12 @@ const VERIFY_LIGHT_CSS = `
     background-color: #f8fafc !important;
     color: #475569 !important;
   }
-  .verify-panel tr:hover {
+  .verify-panel tbody tr:hover {
     background-color: #fff7ed !important;
+  }
+  .verify-panel .mock-student-row:hover {
+    background-color: #ffedd5 !important;
+    box-shadow: 0 4px 14px -2px rgba(234, 88, 12, 0.16) !important;
   }
   .verify-panel aside {
     background-color: #ffffff !important;
@@ -308,6 +336,8 @@ const Verification = () => {
   const [verifyingPin, setVerifyingPin] = useState(false);
   const [error, setError] = useState('');
   const [data, setData] = useState(null);
+  const studentProfileCacheRef = useRef(new Map());
+  const activeProfileRollRef = useRef('');
   const [activeModule, setActiveModule] = useState('dashboard');
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
@@ -342,6 +372,7 @@ const Verification = () => {
     }
   });
   const [statusFilter, setStatusFilter] = useState('');
+  const [clusterFilter, setClusterFilter] = useState('all');
 
   // Student detail modal
   const [selectedStudent, setSelectedStudent] = useState(null);
@@ -362,6 +393,7 @@ const Verification = () => {
   const [reportStatusFilter, setReportStatusFilter] = useState('all'); // all | generated | in_review | released
   const [reportSortConfig, setReportSortConfig] = useState({ key: '', direction: 'asc' });
   const [activeMonitorReport, setActiveMonitorReport] = useState(null);
+  const [previewLeaveLetter, setPreviewLeaveLetter] = useState(null);
 
   // Attendance Monitoring detailed date/mode state
   const [attendanceDate, setAttendanceDate] = useState(
@@ -379,6 +411,7 @@ const Verification = () => {
     submissions = [],
     tasks = [],
     batches = [],
+    clusters = [],
     activityTimeline = [],
     leetcodeProblems = [],
     leetcodeSubmissions = [],
@@ -444,12 +477,19 @@ const Verification = () => {
     if (!mockDriveScores) return [];
     const map = new Map();
     mockDriveScores.forEach(score => {
+      if (effectiveMockBatchFilter) {
+        const bId = score.studentId?.batchId;
+        const bIdStr = bId && bId._id ? bId._id.toString() : bId?.toString();
+        if (bIdStr && bIdStr !== effectiveMockBatchFilter) return;
+      }
       if (score.mockDriveId && score.mockDriveId._id) {
         map.set(score.mockDriveId._id.toString(), score.mockDriveId);
       }
     });
     return Array.from(map.values()).sort((a, b) => new Date(b.date || b.createdAt) - new Date(a.date || a.createdAt));
-  }, [mockDriveScores]);
+  }, [mockDriveScores, effectiveMockBatchFilter]);
+
+  const isCombinedAllDrivesView = !mockDriveFilter && uniqueMockDrives.length > 1;
 
   const filteredMockScores = useMemo(() => {
     if (!mockDriveScores) return [];
@@ -477,14 +517,24 @@ const Verification = () => {
       );
     }
 
-    if (mockStatusFilter) {
+    if (mockStatusFilter && !isCombinedAllDrivesView) {
       const isAttended = mockStatusFilter === 'attended';
       list = list.filter(score => score.attended === isAttended);
     }
 
     list.sort((a, b) => (b.percentage || 0) - (a.percentage || 0));
     return list;
-  }, [mockDriveScores, searchTerm, effectiveMockBatchFilter, mockDriveFilter, mockStatusFilter]);
+  }, [mockDriveScores, searchTerm, effectiveMockBatchFilter, mockDriveFilter, mockStatusFilter, isCombinedAllDrivesView]);
+
+  const combinedMockSummary = useMemo(() => {
+    if (!isCombinedAllDrivesView) {
+      return { rows: [], totalStudents: 0, totalAttended: 0, avgPercentage: 0 };
+    }
+    return buildCombinedStudentMockRows({
+      scores: filteredMockScores,
+      statusFilter: mockStatusFilter
+    });
+  }, [isCombinedAllDrivesView, filteredMockScores, mockStatusFilter]);
 
   const rankedScores = useMemo(() => {
     let currentRank = 1;
@@ -635,6 +685,26 @@ const Verification = () => {
     };
   }, [effectiveBatchFilter, stats, students, activeStudents, tasks, submissions, scopedStudents, scopedActiveStudents, scopedTasks, scopedSubmissions, scopedMockScores, currentBatchObj]);
 
+  const studentClusterLookup = useMemo(() => {
+    const map = new Map();
+    (students || []).forEach(s => {
+      if (s?._id && (s.clusterId || s.clusterName)) {
+        map.set(s._id.toString(), {
+          clusterId: s.clusterId || null,
+          clusterName: s.clusterName || '',
+          clusterColor: s.clusterColor || 'indigo'
+        });
+      }
+    });
+    return map;
+  }, [students]);
+
+  const scopedClusters = useMemo(() => {
+    const list = clusters || [];
+    if (!effectiveBatchFilter) return list;
+    return list.filter(c => (c.batchId?._id || c.batchId)?.toString() === effectiveBatchFilter.toString());
+  }, [clusters, effectiveBatchFilter]);
+
   // Filtered data helpers
   const filteredStudents = useMemo(() => {
     return students.filter(s => {
@@ -642,9 +712,15 @@ const Verification = () => {
       const sBatchId = (s.batchId?._id || s.batchId)?.toString();
       const matchBatch = !effectiveBatchFilter || sBatchId === effectiveBatchFilter;
       const matchStatus = !statusFilter || (statusFilter === 'active' ? s.isActive : !s.isActive);
-      return matchSearch && matchBatch && matchStatus;
+      const sClusterId = s.clusterId ? s.clusterId.toString() : null;
+      const matchCluster = clusterFilter === 'all'
+        ? true
+        : clusterFilter === 'unassigned'
+          ? (!sClusterId && !s.clusterName)
+          : sClusterId === clusterFilter;
+      return matchSearch && matchBatch && matchStatus && matchCluster;
     });
-  }, [students, searchTerm, effectiveBatchFilter, statusFilter]);
+  }, [students, searchTerm, effectiveBatchFilter, statusFilter, clusterFilter]);
 
   const filteredSubmissions = useMemo(() => {
     return scopedSubmissions.filter(s => {
@@ -802,14 +878,74 @@ const Verification = () => {
   }, [isAuthenticated]);
 
   const openStudentProfile = async (rollNumber) => {
+    if (!rollNumber) return;
+    const normalizedRoll = String(rollNumber).trim().toUpperCase();
+    activeProfileRollRef.current = normalizedRoll;
     setSelectedStudent(rollNumber);
-    setStudentDetails(null);
-    setDetailsLoading(true);
+
+    // 1. Instant hit from client cache (< 45s fresh)
+    const cached = studentProfileCacheRef.current.get(normalizedRoll);
+    if (cached && (Date.now() - cached.cachedAt) < 45000) {
+      setStudentDetails(cached.data);
+      setDetailsLoading(false);
+      return;
+    }
+
+    // 2. Instant optimistic preview from already-loaded Monitoring Center data (avoids blank loading screen)
+    const existingStudent = (students || []).find(
+      s => (s.rollNumber || '').trim().toUpperCase() === normalizedRoll
+    );
+    if (existingStudent) {
+      const studentMockDrives = (mockDriveScores || []).filter(sc => {
+        const sid = sc.studentId?._id ? sc.studentId._id.toString() : sc.studentId?.toString();
+        return sid && existingStudent._id && sid === existingStudent._id.toString();
+      });
+
+      setStudentDetails({
+        profile: {
+          name: existingStudent.name,
+          email: existingStudent.email,
+          phone: existingStudent.phone,
+          profileImage: existingStudent.profileImage,
+          github: existingStudent.github,
+          linkedin: existingStudent.linkedin,
+          portfolio: existingStudent.portfolio,
+          leetcode: existingStudent.leetcode,
+          hackerrank: existingStudent.hackerrank,
+          leetcodeStreak: existingStudent.leetcodeStreak || 0,
+          totalLeetcodeSubmissions: existingStudent.totalLeetcodeSubmissions || 0,
+          clusterId: existingStudent.clusterId || null,
+          clusterName: existingStudent.clusterName || '',
+          clusterColor: existingStudent.clusterColor || 'indigo'
+        },
+        tasks: cached?.data?.tasks || [],
+        quizzes: [],
+        mockDrives: studentMockDrives,
+        attendance: {
+          daysPresent: existingStudent.daysPresent || 0,
+          daysAbsent: existingStudent.daysAbsent || 0,
+          totalSecondsLogged: existingStudent.totalSecondsLogged || 0
+        },
+        _tasksLoading: true
+      });
+      setDetailsLoading(false);
+    } else {
+      setStudentDetails(null);
+      setDetailsLoading(true);
+    }
+
     try {
       const { data: d } = await axios.get(`/public/verify/${encodeURIComponent(rollNumber)}`);
-      setStudentDetails(d);
+      studentProfileCacheRef.current.set(normalizedRoll, { data: d, cachedAt: Date.now() });
+      if (activeProfileRollRef.current === normalizedRoll) {
+        setStudentDetails(d);
+      }
     } catch { /* silent */ }
-    finally { setDetailsLoading(false); }
+    finally {
+      if (activeProfileRollRef.current === normalizedRoll) {
+        setDetailsLoading(false);
+      }
+    }
   };
 
   const exportToExcel = () => {
@@ -823,6 +959,7 @@ const Verification = () => {
         'Email Address': student.email || 'N/A',
         'Phone Number': student.phone || 'N/A',
         'Batch': batch ? batch.batchName : 'N/A',
+        'Cluster': student.clusterName || 'Unassigned',
         'Status': student.isActive ? 'Active' : 'Offline',
         'Attendance (Days Present)': student.daysPresent || 0,
         'Total Logged Time': formatTime(student.totalSeconds),
@@ -1002,14 +1139,16 @@ const Verification = () => {
                         <p className="text-slate-300 text-sm leading-relaxed mb-3">{leave.reason}</p>
                         
                         {leave.attachmentUrl && (
-                          <a 
-                            href={leave.attachmentUrl.startsWith('http') ? leave.attachmentUrl : `${import.meta.env.VITE_API_URL || ''}${leave.attachmentUrl}`} 
-                            target="_blank" 
-                            rel="noreferrer"
+                          <button
+                            type="button"
+                            onClick={() => setPreviewLeaveLetter({
+                              url: leave.attachmentUrl,
+                              title: `Leave Letter — ${leave.studentId?.name || 'Student'}`
+                            })}
                             className="inline-flex items-center gap-1.5 text-[11px] font-bold text-indigo-400 bg-indigo-500/10 border border-indigo-500/20 px-3 py-1.5 rounded-lg hover:bg-indigo-500/20 transition-all cursor-pointer"
                           >
                             <FileText size={12} /> View Attached Letter (PDF)
-                          </a>
+                          </button>
                         )}
                       </div>
 
@@ -1230,7 +1369,15 @@ const Verification = () => {
                           {idx + 1}
                         </td>
                         <td className="py-3 px-4">
-                          <p className="font-bold text-white text-sm">{stName}</p>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <p className="font-bold text-white text-sm">{stName}</p>
+                            {(() => {
+                              const rSid = (r.studentId?._id || r.studentId)?.toString();
+                              const cMeta = rSid ? studentClusterLookup.get(rSid) : null;
+                              const cName = r.clusterNameSnapshot || s.student?.clusterName || cMeta?.clusterName;
+                              return cName ? <ClusterBadge name={cName} color={cMeta?.clusterColor || 'indigo'} size="xs" /> : null;
+                            })()}
+                          </div>
                           <p className="text-[10px] text-slate-400 font-mono">{stRoll}</p>
                         </td>
                         <td className="py-3 px-4">
@@ -1403,6 +1550,39 @@ const Verification = () => {
   };
 
   const exportMockResultsToExcel = () => {
+    if (isCombinedAllDrivesView) {
+      if (!combinedMockSummary.rows || combinedMockSummary.rows.length === 0) return;
+      const dataToExport = combinedMockSummary.rows.map(entry => {
+        const batch = batches.find(b => {
+          const studentBatch = entry.studentId?.batchId;
+          const bIdStr = studentBatch && studentBatch._id ? studentBatch._id.toString() : studentBatch?.toString();
+          return bIdStr && b._id === bIdStr;
+        });
+        const row = {
+          'Rank': entry.rank,
+          'Roll Number': entry.studentId?.rollNumber || 'N/A',
+          'Student Name': entry.studentId?.name || 'N/A',
+          'Batch': batch ? batch.batchName : 'N/A',
+          'Tests Attended': `${entry.attendedCount}/${entry.drivesCount}`
+        };
+        uniqueMockDrives.forEach(d => {
+          const sc = entry.scoresByDriveId[d._id.toString()];
+          row[`${d.title} (${d.maxMarks || 0})`] = sc
+            ? (sc.attended ? `${formatScore(sc.totalMarks)}/${d.maxMarks || 0} (${formatScore(sc.percentage)}%)` : 'Absent')
+            : 'N/A';
+        });
+        row['Combined Total'] = `${formatScore(entry.combinedTotalMarks)}/${entry.combinedMaxMarks}`;
+        row['Overall %'] = `${formatScore(entry.overallPercentage)}%`;
+        row['Status'] = entry.attended ? 'Attended' : 'Absent';
+        return row;
+      });
+      const worksheet = XLSX.utils.json_to_sheet(dataToExport);
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, 'Combined_Mock_Results');
+      XLSX.writeFile(workbook, `Combined_Mock_Test_Results_${new Date().toISOString().split('T')[0]}.xlsx`);
+      return;
+    }
+
     if (!rankedScores || rankedScores.length === 0) return;
     const hasDynamic = dynamicMockRoundHeaders.length > 0;
 
@@ -1451,38 +1631,42 @@ const Verification = () => {
 
   const renderMockDrivesModule = () => {
     const totalDrives = uniqueMockDrives.length;
-    const totalRegistered = rankedScores.length;
-    const totalAttended = rankedScores.filter(s => s.attended).length;
+    const totalRegistered = isCombinedAllDrivesView ? combinedMockSummary.totalStudents : rankedScores.length;
+    const totalAttended = isCombinedAllDrivesView
+      ? combinedMockSummary.totalAttended
+      : rankedScores.filter(s => s.attended).length;
     const attendedScores = rankedScores.filter(s => s.attended && s.percentage !== undefined);
-    const avgPercentage = attendedScores.length > 0 
-      ? Math.round(attendedScores.reduce((sum, s) => sum + s.percentage, 0) / attendedScores.length)
-      : 0;
+    const avgPercentage = isCombinedAllDrivesView
+      ? combinedMockSummary.avgPercentage
+      : (attendedScores.length > 0
+          ? Math.round(attendedScores.reduce((sum, s) => sum + s.percentage, 0) / attendedScores.length)
+          : 0);
     const hasDynamicRounds = dynamicMockRoundHeaders.length > 0;
 
     return (
-      <div className="space-y-6">
-        <div className="flex flex-col xl:flex-row gap-4 items-start xl:items-center justify-between">
-          <div>
-            <h2 className="text-xl font-bold text-white">Mock Test Wise Results</h2>
-            <p className="text-sm text-slate-400">View and analyze students' weekly placement mock drive performances.</p>
+      <div className="space-y-3">
+        <div className="flex flex-col lg:flex-row gap-2 items-start lg:items-center justify-between">
+          <div className="min-w-0">
+            <h2 className="text-lg font-bold text-white leading-tight truncate">Mock Test Wise Results</h2>
+            <p className="text-[11px] text-slate-400 truncate">Weekly placement mock drive performances.</p>
           </div>
-          <div className="flex flex-wrap gap-2 w-full xl:w-auto">
-            <button onClick={exportMockResultsToExcel} className="bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold rounded-lg py-2 px-3.5 transition-colors flex items-center gap-1.5 shadow-md animate-fade-in">
-              <FileText size={16} /> Export Results
+          <div className="flex flex-wrap xl:flex-nowrap items-center gap-1.5 w-full lg:w-auto shrink-0">
+            <button onClick={exportMockResultsToExcel} className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg py-1.5 px-2.5 transition-colors flex items-center gap-1.5 shadow-sm shrink-0">
+              <FileText size={14} /> Export
             </button>
-            <div className="relative flex-1 sm:flex-none sm:w-48">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" size={14} />
-              <input type="text" placeholder="Search student..." className="w-full bg-slate-800 border border-slate-700 text-sm text-white rounded-lg py-2 pl-9 pr-3 focus:outline-none focus:border-indigo-500" value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} />
+            <div className="relative flex-1 sm:flex-none sm:w-36">
+              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500" size={13} />
+              <input type="text" placeholder="Search student..." className="w-full bg-slate-800 border border-slate-700 text-xs text-white rounded-lg py-1.5 pl-8 pr-2.5 focus:outline-none focus:border-indigo-500" value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} />
             </div>
-            <select className="bg-slate-800 border border-slate-700 text-sm text-white rounded-lg py-2 px-3 focus:outline-none focus:border-indigo-500" value={effectiveMockBatchFilter} onChange={(e) => setMockBatchFilter(e.target.value)}>
+            <select className="bg-slate-800 border border-slate-700 text-xs text-white rounded-lg py-1.5 px-2.5 focus:outline-none focus:border-indigo-500 max-w-[155px] truncate" value={effectiveMockBatchFilter} onChange={(e) => setMockBatchFilter(e.target.value)}>
               {batches.length > 1 && <option value="">All Batches</option>}
               {batches.map(b => <option key={b._id} value={b._id}>{b.batchName}</option>)}
             </select>
-            <select className="bg-slate-800 border border-slate-700 text-sm text-white rounded-lg py-2 px-3 focus:outline-none focus:border-indigo-500" value={mockDriveFilter} onChange={(e) => setMockDriveFilter(e.target.value)}>
+            <select className="bg-slate-800 border border-slate-700 text-xs text-white rounded-lg py-1.5 px-2.5 focus:outline-none focus:border-indigo-500 max-w-[140px] truncate" value={mockDriveFilter} onChange={(e) => setMockDriveFilter(e.target.value)}>
               <option value="">All Mock Drives</option>
               {uniqueMockDrives.map(d => <option key={d._id} value={d._id}>{d.title}</option>)}
             </select>
-            <select className="bg-slate-800 border border-slate-700 text-sm text-white rounded-lg py-2 px-3 focus:outline-none focus:border-indigo-500" value={mockStatusFilter} onChange={(e) => setMockStatusFilter(e.target.value)}>
+            <select className="bg-slate-800 border border-slate-700 text-xs text-white rounded-lg py-1.5 px-2.5 focus:outline-none focus:border-indigo-500 shrink-0" value={mockStatusFilter} onChange={(e) => setMockStatusFilter(e.target.value)}>
               <option value="">All Statuses</option>
               <option value="attended">Attended</option>
               <option value="absent">Absent</option>
@@ -1490,22 +1674,136 @@ const Verification = () => {
           </div>
         </div>
 
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
           {[
             { label: 'Mock Test Drives', value: totalDrives, color: 'purple' },
             { label: 'Total Registered', value: totalRegistered, color: 'indigo' },
             { label: 'Total Attended', value: totalAttended, color: 'emerald' },
             { label: 'Average Score', value: `${avgPercentage}%`, color: 'amber' },
           ].map((stat, i) => (
-            <div key={i} className="bg-slate-800 border border-slate-700 rounded-2xl p-4 text-center hover:border-slate-600 transition-colors">
-              <p className="text-slate-400 font-bold text-[10px] uppercase tracking-wider mb-1">{stat.label}</p>
-              <p className={`text-2xl font-black text-${stat.color}-400`}>{stat.value}</p>
+            <div key={i} className="bg-slate-800 border border-slate-700 rounded-xl px-3.5 py-2 flex items-center justify-between hover:border-slate-600 transition-colors">
+              <p className="text-slate-400 font-bold text-[10px] uppercase tracking-wider">{stat.label}</p>
+              <p className={`text-lg font-black text-${stat.color}-400 leading-none`}>{stat.value}</p>
             </div>
           ))}
         </div>
 
         <div className="bg-slate-800 border border-slate-700 rounded-2xl overflow-hidden shadow-lg">
           <div className="overflow-x-auto">
+            {isCombinedAllDrivesView ? (
+              <table className="w-full text-left whitespace-nowrap text-sm">
+                <thead>
+                  <tr className="bg-slate-900 text-[11px] uppercase tracking-wider text-slate-500 font-bold border-b border-slate-700">
+                    <th className="py-3 px-2.5 text-center">Rank</th>
+                    <th className="py-3 px-2.5">Student</th>
+                    <th className="py-3 px-2.5">Batch</th>
+                    <th className="py-3 px-2.5 text-center">Tests</th>
+                    {uniqueMockDrives.map(d => (
+                      <th
+                        key={d._id}
+                        onClick={() => setMockDriveFilter(d._id)}
+                        className="py-3 px-2.5 text-center cursor-pointer hover:text-indigo-400 transition-colors"
+                        title={`Click to view dynamic round headings for ${d.title}`}
+                      >
+                        <div className="truncate max-w-[145px] mx-auto">{d.title}</div>
+                        <div className="text-[10px] font-normal text-slate-400 normal-case">
+                          {d.testType ? `${d.testType} • ` : ''}Max {d.maxMarks || 0}
+                        </div>
+                      </th>
+                    ))}
+                    <th className="py-3 px-2.5 text-center">Combined Total</th>
+                    <th className="py-3 px-2.5 text-center">Overall %</th>
+                    <th className="py-3 px-2.5 text-center">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {combinedMockSummary.rows.length === 0 ? (
+                    <tr>
+                      <td colSpan={uniqueMockDrives.length + 7} className="text-center text-slate-500 py-12">
+                        No mock test scores match the selected filters.
+                      </td>
+                    </tr>
+                  ) : (
+                    combinedMockSummary.rows.map((entry, idx) => {
+                      const studentBatch = batches.find(b => {
+                        const bId = entry.studentId?.batchId;
+                        const bIdStr = bId && bId._id ? bId._id.toString() : bId?.toString();
+                        return bIdStr && b._id === bIdStr;
+                      });
+
+                      return (
+                        <tr
+                          key={entry.studentId?._id || idx}
+                          onClick={() => entry.studentId?.rollNumber && openStudentProfile(entry.studentId.rollNumber)}
+                          title="Click to view student profile"
+                          className="mock-student-row group border-t border-slate-700/50 cursor-pointer transition-all duration-150 ease-out transform-gpu origin-center hover:scale-[1.007] hover:relative hover:z-10 hover:bg-slate-700/35 hover:shadow-md"
+                        >
+                          <td className="py-2.5 px-2.5 text-center font-bold text-slate-400">
+                            {entry.attended ? `#${entry.rank}` : '-'}
+                          </td>
+                          <td className="py-2.5 px-2.5">
+                            <div className="flex items-center gap-2.5 text-left">
+                              <div className="w-8 h-8 rounded-full bg-slate-700 text-indigo-400 flex items-center justify-center font-bold text-sm shrink-0 border border-slate-600 transition-transform duration-150 group-hover:scale-105">
+                                {entry.studentId?.name?.charAt(0) || '?'}
+                              </div>
+                              <div>
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <p className="text-sm font-bold text-white leading-tight group-hover:text-indigo-400 transition-colors">{entry.studentId?.name || 'Unknown student'}</p>
+                                  {(() => {
+                                    const sIdStr = (entry.studentId?._id || entry.studentId)?.toString();
+                                    const cMeta = sIdStr ? studentClusterLookup.get(sIdStr) : null;
+                                    return cMeta?.clusterName ? <ClusterBadge name={cMeta.clusterName} color={cMeta.clusterColor} size="xs" /> : null;
+                                  })()}
+                                </div>
+                                <p className="text-[10px] text-slate-400 font-mono">{entry.studentId?.rollNumber || 'N/A'}</p>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-2.5">
+                            <p className="text-xs text-slate-300 max-w-[115px] truncate">{studentBatch ? studentBatch.batchName : 'N/A'}</p>
+                          </td>
+                          <td className="py-2.5 px-2.5 text-center font-bold text-indigo-400">
+                            {entry.attendedCount}/{entry.drivesCount}
+                          </td>
+                          {uniqueMockDrives.map(d => {
+                            const sc = entry.scoresByDriveId[d._id.toString()];
+                            return (
+                              <td key={d._id} className="py-2.5 px-2.5 text-center">
+                                {!sc ? (
+                                  <span className="text-slate-500">-</span>
+                                ) : sc.attended ? (
+                                  <div>
+                                    <span className="font-bold text-white">{formatScore(sc.totalMarks)}/{d.maxMarks || 0}</span>
+                                    <span className="block text-[10px] font-bold text-emerald-400">{formatScore(sc.percentage)}%</span>
+                                  </div>
+                                ) : (
+                                  <span className="text-xs font-semibold text-rose-400">Absent</span>
+                                )}
+                              </td>
+                            );
+                          })}
+                          <td className="py-2.5 px-2.5 text-center font-bold text-white">
+                            {entry.attended ? `${formatScore(entry.combinedTotalMarks)} / ${entry.combinedMaxMarks}` : '-'}
+                          </td>
+                          <td className="py-2.5 px-2.5 text-center font-black text-emerald-400">
+                            {entry.attended ? `${formatScore(entry.overallPercentage)}%` : '0%'}
+                          </td>
+                          <td className="py-2.5 px-2.5 text-center">
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
+                              entry.attended
+                                ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+                                : 'bg-rose-500/10 text-rose-400 border border-rose-500/20'
+                            }`}>
+                              {entry.attended ? 'Attended' : 'Absent'}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            ) : (
             <table className="w-full text-left whitespace-nowrap text-sm">
               <thead>
                 <tr className="bg-slate-900 text-xs uppercase tracking-wider text-slate-500 font-bold border-b border-slate-700">
@@ -1545,20 +1843,32 @@ const Verification = () => {
                     });
 
                     return (
-                      <tr key={score._id || idx} className="border-t border-slate-700/50 hover:bg-slate-700/20 transition-colors">
-                        <td className="py-3 px-4 text-center font-bold text-slate-400">
+                      <tr
+                        key={score._id || idx}
+                        onClick={() => score.studentId?.rollNumber && openStudentProfile(score.studentId.rollNumber)}
+                        title="Click to view student profile"
+                        className="mock-student-row group border-t border-slate-700/50 cursor-pointer transition-all duration-150 ease-out transform-gpu origin-center hover:scale-[1.007] hover:relative hover:z-10 hover:bg-slate-700/35 hover:shadow-md"
+                      >
+                        <td className="py-2.5 px-3 text-center font-bold text-slate-400">
                           {score.attended ? `#${score.rank}` : '-'}
                         </td>
-                        <td className="py-3 px-4">
-                          <button onClick={() => score.studentId?.rollNumber && openStudentProfile(score.studentId.rollNumber)} className="flex items-center gap-3 hover:text-indigo-400 transition-colors text-left focus:outline-none">
-                            <div className="w-8 h-8 rounded-full bg-slate-700 text-indigo-400 flex items-center justify-center font-bold text-sm shrink-0 border border-slate-600">
+                        <td className="py-2.5 px-3">
+                          <div className="flex items-center gap-2.5 text-left">
+                            <div className="w-8 h-8 rounded-full bg-slate-700 text-indigo-400 flex items-center justify-center font-bold text-sm shrink-0 border border-slate-600 transition-transform duration-150 group-hover:scale-105">
                               {score.studentId?.name?.charAt(0) || '?'}
                             </div>
                             <div>
-                              <p className="text-sm font-bold text-white leading-tight">{score.studentId?.name || 'Unknown student'}</p>
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <p className="text-sm font-bold text-white leading-tight group-hover:text-indigo-400 transition-colors">{score.studentId?.name || 'Unknown student'}</p>
+                                {(() => {
+                                  const sIdStr = (score.studentId?._id || score.studentId)?.toString();
+                                  const cMeta = sIdStr ? studentClusterLookup.get(sIdStr) : null;
+                                  return cMeta?.clusterName ? <ClusterBadge name={cMeta.clusterName} color={cMeta.clusterColor} size="xs" /> : null;
+                                })()}
+                              </div>
                               <p className="text-[10px] text-slate-400 font-mono">{score.studentId?.rollNumber || 'N/A'}</p>
                             </div>
-                          </button>
+                          </div>
                         </td>
                         <td className="py-3 px-4">
                           <p className="text-sm text-slate-300 max-w-[120px] truncate">{studentBatch ? studentBatch.batchName : 'N/A'}</p>
@@ -1629,6 +1939,7 @@ const Verification = () => {
                 )}
               </tbody>
             </table>
+            )}
           </div>
         </div>
       </div>
@@ -2126,7 +2437,16 @@ const Verification = () => {
                     <div key={log._id} className="bg-slate-900 border border-slate-700 p-3 rounded-xl flex items-center gap-3">
                       <div className="w-10 h-10 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center font-bold shrink-0 border border-emerald-500/30 text-sm">{log.studentId?.name?.charAt(0) || '?'}</div>
                       <div className="min-w-0 flex-1">
-                        <p className="text-sm font-bold text-white truncate">{log.studentId?.name}</p>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <p className="text-sm font-bold text-white truncate">{log.studentId?.name}</p>
+                          {(() => {
+                            const sIdStr = (log.studentId?._id || log.studentId)?.toString();
+                            const cMeta = sIdStr ? studentClusterLookup.get(sIdStr) : null;
+                            return cMeta?.clusterName ? (
+                              <ClusterBadge name={cMeta.clusterName} color={cMeta.clusterColor || 'indigo'} size="xs" />
+                            ) : null;
+                          })()}
+                        </div>
                         <p className="text-[10px] text-slate-400 font-mono">{log.studentId?.rollNumber}</p>
                       </div>
                       <div className="text-right shrink-0">
@@ -2197,7 +2517,12 @@ const Verification = () => {
                                   {s.name.charAt(0)}
                                 </div>
                                 <div className="min-w-0">
-                                  <p className="font-bold text-white truncate max-w-[120px]">{s.name}</p>
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <p className="font-bold text-white truncate max-w-[120px]">{s.name}</p>
+                                    {s.clusterName && (
+                                      <ClusterBadge name={s.clusterName} color={s.clusterColor || 'indigo'} size="xs" />
+                                    )}
+                                  </div>
                                   <p className="text-[9px] text-orange-500 font-medium flex items-center gap-0.5">🔥 {s.leetcodeStreak || 0}d</p>
                                 </div>
                               </div>
@@ -2249,6 +2574,13 @@ const Verification = () => {
                 {batches.length > 1 && <option value="">All Batches</option>}
                 {batches.map(b => <option key={b._id} value={b._id}>{b.batchName}</option>)}
               </select>
+              {scopedClusters.length > 0 && (
+                <select className="bg-slate-800 border border-slate-700 text-sm text-white rounded-lg py-2 px-3 focus:outline-none focus:border-indigo-500" value={clusterFilter} onChange={(e) => setClusterFilter(e.target.value)}>
+                  <option value="all">All Clusters</option>
+                  {scopedClusters.map(c => <option key={c._id} value={c._id}>{c.name}</option>)}
+                  <option value="unassigned">Unassigned</option>
+                </select>
+              )}
               <select className="bg-slate-800 border border-slate-700 text-sm text-white rounded-lg py-2 px-3 focus:outline-none focus:border-indigo-500" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
                 <option value="">All Status</option>
                 <option value="active">Active</option>
@@ -2267,8 +2599,11 @@ const Verification = () => {
                       {student.name.charAt(0)}
                     </div>
                     <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <p className="font-bold text-white text-sm truncate">{student.name}</p>
+                        {student.clusterName && (
+                          <ClusterBadge name={student.clusterName} color={student.clusterColor || 'indigo'} size="xs" />
+                        )}
                         {student.isActive && <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0"></div>}
                       </div>
                       <p className="text-xs text-slate-400 font-mono">{student.rollNumber}</p>
@@ -2381,7 +2716,16 @@ const Verification = () => {
                     <div className="flex items-center gap-3 mb-3">
                       <div className="w-10 h-10 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center font-bold border border-emerald-500/30">{log.studentId?.name?.charAt(0) || '?'}</div>
                       <div className="min-w-0 flex-1">
-                        <p className="text-sm font-bold text-white truncate">{log.studentId?.name}</p>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <p className="text-sm font-bold text-white truncate">{log.studentId?.name}</p>
+                          {(() => {
+                            const sIdStr = (log.studentId?._id || log.studentId)?.toString();
+                            const cMeta = sIdStr ? studentClusterLookup.get(sIdStr) : null;
+                            return cMeta?.clusterName ? (
+                              <ClusterBadge name={cMeta.clusterName} color={cMeta.clusterColor || 'indigo'} size="xs" />
+                            ) : null;
+                          })()}
+                        </div>
                         <p className="text-[10px] text-slate-400 font-mono">{log.studentId?.rollNumber}</p>
                       </div>
                     </div>
@@ -2588,7 +2932,16 @@ const Verification = () => {
                                   {(log.name || 'S').charAt(0)}
                                 </div>
                                 <div>
-                                  <p className="text-sm font-bold text-white">{log.name}</p>
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <p className="text-sm font-bold text-white">{log.name}</p>
+                                    {(log.clusterName || meta.clusterName) && (
+                                      <ClusterBadge
+                                        name={log.clusterName || meta.clusterName}
+                                        color={meta.clusterColor || 'indigo'}
+                                        size="xs"
+                                      />
+                                    )}
+                                  </div>
                                   <p className="text-[10px] text-slate-400 font-mono">{log.rollNumber}</p>
                                 </div>
                               </div>
@@ -2813,6 +3166,13 @@ const Verification = () => {
             <h2 className="text-lg font-bold text-white">Submission Monitoring</h2>
             <div className="flex gap-2">
               <div className="relative"><Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" size={14} /><input type="text" placeholder="Search..." className="bg-slate-800 border border-slate-700 text-sm text-white rounded-lg py-2 pl-9 pr-3 w-48 focus:outline-none focus:border-indigo-500" value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} /></div>
+              {scopedClusters.length > 0 && (
+                <select className="bg-slate-800 border border-slate-700 text-sm text-white rounded-lg py-2 px-3 focus:outline-none focus:border-indigo-500" value={clusterFilter} onChange={(e) => setClusterFilter(e.target.value)}>
+                  <option value="all">All Clusters</option>
+                  {scopedClusters.map(c => <option key={c._id} value={c._id}>{c.name}</option>)}
+                  <option value="unassigned">Unassigned</option>
+                </select>
+              )}
               <select className="bg-slate-800 border border-slate-700 text-sm text-white rounded-lg py-2 px-3 focus:outline-none focus:border-indigo-500" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
                 <option value="">All Status</option>
                 <option value="graded">Graded</option>
@@ -2837,7 +3197,14 @@ const Verification = () => {
                   {filteredSubmissions.slice(0, 100).map(sub => (
                     <tr key={sub._id} className="border-t border-slate-700/50 hover:bg-slate-700/20 transition-colors">
                       <td className="py-3 px-4">
-                        <p className="text-sm font-bold text-white">{sub.studentId?.name}</p>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <p className="text-sm font-bold text-white">{sub.studentId?.name}</p>
+                          {(() => {
+                            const sIdStr = (sub.studentId?._id || sub.studentId)?.toString();
+                            const cMeta = sIdStr ? studentClusterLookup.get(sIdStr) : null;
+                            return cMeta?.clusterName ? <ClusterBadge name={cMeta.clusterName} color={cMeta.clusterColor} size="xs" /> : null;
+                          })()}
+                        </div>
                         <p className="text-[10px] text-slate-400 font-mono">{sub.studentId?.rollNumber}</p>
                       </td>
                       <td className="py-3 px-4"><p className="text-sm text-indigo-400 font-medium max-w-[200px] truncate">{sub.taskId?.title}</p><p className="text-[10px] text-slate-500">{sub.taskId?.category}</p></td>
@@ -2897,7 +3264,17 @@ const Verification = () => {
                 <tbody>
                   {submissions.filter(s => s.grade).slice(0, 100).map(sub => (
                     <tr key={sub._id} className="border-t border-slate-700/50 hover:bg-slate-700/20 transition-colors">
-                      <td className="py-3 px-4"><p className="text-sm font-bold text-white">{sub.studentId?.name}</p><p className="text-[10px] text-slate-400 font-mono">{sub.studentId?.rollNumber}</p></td>
+                      <td className="py-3 px-4">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <p className="text-sm font-bold text-white">{sub.studentId?.name}</p>
+                          {(() => {
+                            const sIdStr = (sub.studentId?._id || sub.studentId)?.toString();
+                            const cMeta = sIdStr ? studentClusterLookup.get(sIdStr) : null;
+                            return cMeta?.clusterName ? <ClusterBadge name={cMeta.clusterName} color={cMeta.clusterColor} size="xs" /> : null;
+                          })()}
+                        </div>
+                        <p className="text-[10px] text-slate-400 font-mono">{sub.studentId?.rollNumber}</p>
+                      </td>
                       <td className="py-3 px-4 text-sm text-indigo-400 font-medium max-w-[200px] truncate">{sub.taskId?.title}</td>
                       <td className="py-3 px-4 text-center"><span className="font-bold text-emerald-400 bg-emerald-500/10 px-2 py-1 rounded">{sub.grade.marksObtained}/{sub.taskId?.maxMarks}</span></td>
                       <td className="py-3 px-4 text-xs text-slate-400 max-w-[250px] truncate italic">"{sub.grade.feedback}"</td>
@@ -3134,7 +3511,7 @@ const Verification = () => {
         </header>
 
         {/* Module Content - Scrollable Content Only */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 custom-scrollbar">
+        <div className="flex-1 overflow-y-auto p-3 sm:p-4 lg:px-6 lg:py-4 custom-scrollbar">
           {renderModule()}
         </div>
       </main>
@@ -3159,7 +3536,16 @@ const Verification = () => {
                     )}
                   </div>
                   <div className="text-center sm:text-left flex-1">
-                    <h2 className="text-2xl font-black text-white flex items-center justify-center sm:justify-start gap-2 mb-1">{studentDetails.profile.name} <CheckCircle className="text-emerald-500" size={20} /></h2>
+                    <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 mb-1">
+                      <h2 className="text-2xl font-black text-white flex items-center gap-2">{studentDetails.profile.name} <CheckCircle className="text-emerald-500" size={20} /></h2>
+                      {studentDetails.profile.clusterName && (
+                        <ClusterBadge
+                          name={studentDetails.profile.clusterName}
+                          color={studentDetails.profile.clusterColor || 'indigo'}
+                          size="sm"
+                        />
+                      )}
+                    </div>
                     <p className="text-slate-400 font-mono mb-3">{selectedStudent}</p>
                     <div className="flex flex-wrap justify-center sm:justify-start gap-2">
                       <span className="px-3 py-1 bg-slate-800 text-slate-300 rounded-lg text-xs font-bold border border-slate-700">{formatTime(studentDetails.attendance.totalSecondsLogged)} Logged</span>
@@ -3189,9 +3575,22 @@ const Verification = () => {
                 {/* Tasks, Quizzes, and Mock Drives */}
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                   <div className="bg-slate-800 border border-slate-700 rounded-2xl p-5 flex flex-col h-[350px]">
-                    <h3 className="text-sm font-bold text-white mb-3 flex items-center gap-2"><ClipboardList className="text-indigo-400" size={16} /> Graded Tasks ({studentDetails.tasks.length})</h3>
+                    <h3 className="text-sm font-bold text-white mb-3 flex items-center gap-2">
+                      <ClipboardList className="text-indigo-400" size={16} />
+                      <span>Graded Tasks ({studentDetails._tasksLoading ? '...' : studentDetails.tasks.length})</span>
+                      {studentDetails._tasksLoading && <Loader2 size={14} className="animate-spin text-indigo-400 ml-auto" />}
+                    </h3>
                     <div className="flex-1 overflow-y-auto pr-2 space-y-2 custom-scrollbar">
-                      {studentDetails.tasks.length === 0 ? <p className="text-slate-500 text-sm text-center mt-8">No graded tasks.</p> :
+                      {studentDetails._tasksLoading && studentDetails.tasks.length === 0 ? (
+                        <div className="space-y-2 pt-2">
+                          {[0, 1, 2].map(skeletonIdx => (
+                            <div key={skeletonIdx} className="bg-slate-900 border border-slate-700 p-3 rounded-xl animate-pulse space-y-2">
+                              <div className="h-3.5 w-2/3 bg-slate-700 rounded" />
+                              <div className="h-2.5 w-1/2 bg-slate-700 rounded opacity-60" />
+                            </div>
+                          ))}
+                        </div>
+                      ) : studentDetails.tasks.length === 0 ? <p className="text-slate-500 text-sm text-center mt-8">No graded tasks.</p> :
                         studentDetails.tasks.map((t, i) => (
                           <div key={i} className="bg-slate-900 border border-slate-700 p-3 rounded-xl">
                             <div className="flex justify-between items-start mb-1">
@@ -3216,22 +3615,23 @@ const Verification = () => {
                               <span className="shrink-0 bg-purple-500/20 text-purple-400 px-2 py-0.5 rounded text-[10px] font-bold border border-purple-500/30 ml-2">{m.totalMarks} Marks</span>
                             </div>
                             {m.roundScores && m.roundScores.length > 0 ? (
-                              <div className="flex flex-wrap gap-2 text-[9px] text-slate-400 mt-1.5 border-t border-slate-800/80 pt-1.5">
+                              <div className="flex flex-wrap gap-1.5 text-[10px] text-slate-400 mt-2 border-t border-slate-700/60 pt-2">
                                 {m.roundScores.map((r, rIdx) => (
-                                  <div key={rIdx} className="bg-slate-800/60 px-1.5 py-0.5 rounded">
-                                    {r.name}: <span className="text-white font-semibold">{formatScore(r.score)}{r.maxMarks ? `/${r.maxMarks}` : ''}</span>
+                                  <div key={rIdx} className="bg-slate-800 border border-slate-700/80 px-2 py-0.5 rounded-md">
+                                    <span>{r.name}: </span>
+                                    <span className="text-white font-bold">{formatScore(r.score)}{r.maxMarks ? `/${r.maxMarks}` : ''}</span>
                                   </div>
                                 ))}
                               </div>
                             ) : (
-                              <div className="grid grid-cols-4 gap-1 text-[9px] text-slate-400 mt-1.5 border-t border-slate-800/80 pt-1.5">
+                              <div className="grid grid-cols-4 gap-1 text-[10px] text-slate-400 mt-2 border-t border-slate-700/60 pt-2">
                                 <div>MCQ: <span className="text-white font-semibold">{m.mcq}</span></div>
                                 <div>Coding: <span className="text-white font-semibold">{m.coding}</span></div>
                                 <div>Tech HR: <span className="text-white font-semibold">{m.techHr}</span></div>
                                 <div>HR: <span className="text-white font-semibold">{m.hr}</span></div>
                               </div>
                             )}
-                            <div className="flex justify-between text-[10px] text-slate-500 mt-2 border-t border-slate-800/80 pt-1.5">
+                            <div className="flex justify-between text-[10px] text-slate-500 mt-2 border-t border-slate-700/60 pt-1.5">
                               <span>Pct: {m.percentage}%</span>
                               <span className={`font-semibold ${m.grade === 'Pass' ? 'text-emerald-400' : 'text-rose-400'}`}>{m.grade}</span>
                             </div>
@@ -3255,6 +3655,14 @@ const Verification = () => {
           report={activeMonitorReport}
           onClose={() => setActiveMonitorReport(null)}
           canEditFeedback={false}
+        />
+      )}
+
+      {previewLeaveLetter && (
+        <LeaveLetterModal
+          attachmentUrl={previewLeaveLetter.url}
+          title={previewLeaveLetter.title}
+          onClose={() => setPreviewLeaveLetter(null)}
         />
       )}
     </div>

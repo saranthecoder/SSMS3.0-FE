@@ -12,6 +12,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { useGlobalBatch } from '../../context/GlobalBatchContext';
 import Loader from '../../components/Loader';
+import ClusterBadge from '../../components/ClusterBadge';
 import PerformanceReportViewer from '../../components/PerformanceReportViewer';
 import { sortStudentReports, getNextSortConfig } from '../../utils/reportSorting';
 import {
@@ -57,6 +58,8 @@ const PerformanceReports = () => {
   });
   const activeJobIdRef = useRef(null);
   const [reports, setReports] = useState([]);
+  const [clusters, setClusters] = useState([]);
+  const [clusterFilter, setClusterFilter] = useState('all');
   const [batchAnalytics, setBatchAnalytics] = useState(null);
   const [selectedIds, setSelectedIds] = useState([]);
   const [searchTerm, setSearchTerm] = useState('');
@@ -111,7 +114,12 @@ const PerformanceReports = () => {
       const params = new URLSearchParams();
       if (reportType) params.set('reportType', reportType);
       if (refresh) params.set('refresh', '1');
-      const { data } = await axios.get(`/reports/batch/${activeBatchId}?${params.toString()}`);
+      const [repRes, clusterRes] = await Promise.all([
+        axios.get(`/reports/batch/${activeBatchId}?${params.toString()}`),
+        axios.get(`/clusters?batchId=${activeBatchId}`).catch(() => ({ data: { clusters: [] } }))
+      ]);
+      const data = repRes.data;
+      setClusters(clusterRes.data?.clusters || []);
       const nextReports = Array.isArray(data?.reports) ? data.reports : [];
       const nextAnalytics = data?.batchAnalytics || null;
       setReports(nextReports);
@@ -499,10 +507,16 @@ const PerformanceReports = () => {
       const roll = (r.studentId?.rollNumber || r.dataSnapshot?.student?.rollNumber || '').toLowerCase();
       if (q && !name.includes(q) && !roll.includes(q)) return false;
       if (statusFilter !== 'all' && r.status !== statusFilter) return false;
+      if (clusterFilter === 'unassigned') {
+        if (r.clusterId || r.dataSnapshot?.student?.clusterId) return false;
+      } else if (clusterFilter !== 'all') {
+        const repCId = (r.clusterId?._id || r.clusterId || r.dataSnapshot?.student?.clusterId || '').toString();
+        if (repCId !== clusterFilter) return false;
+      }
       return true;
     });
     return sortStudentReports(filtered, sortConfig);
-  }, [reports, searchTerm, statusFilter, sortConfig]);
+  }, [reports, searchTerm, statusFilter, clusterFilter, sortConfig]);
 
   const currentBatchName = batchesList.find(b => b._id === activeBatchId)?.batchName || 'Selected Batch';
 
@@ -861,6 +875,19 @@ const PerformanceReports = () => {
                     Clear Sort ({sortConfig.key} {sortConfig.direction === 'asc' ? '↑' : '↓'})
                   </button>
                 )}
+                {clusters.length > 0 && (
+                  <select
+                    value={clusterFilter}
+                    onChange={(e) => setClusterFilter(e.target.value)}
+                    className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold"
+                  >
+                    <option value="all">All Clusters</option>
+                    {clusters.map(c => (
+                      <option key={c._id} value={c._id}>{c.name}</option>
+                    ))}
+                    <option value="unassigned">Unassigned</option>
+                  </select>
+                )}
                 <select
                   value={statusFilter}
                   onChange={(e) => setStatusFilter(e.target.value)}
@@ -945,7 +972,12 @@ const PerformanceReports = () => {
                             {idx + 1}
                           </td>
                           <td className="py-2.5 px-3">
-                            <p className="font-bold text-slate-900 dark:text-white">{r.studentId?.name || s.student?.name}</p>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <p className="font-bold text-slate-900 dark:text-white">{r.studentId?.name || s.student?.name}</p>
+                              {(r.clusterNameSnapshot || s.student?.clusterName) && (
+                                <ClusterBadge name={r.clusterNameSnapshot || s.student?.clusterName} />
+                              )}
+                            </div>
                             <p className="text-[10px] text-slate-400 font-mono">{r.studentId?.rollNumber || s.student?.rollNumber}</p>
                           </td>
                           <td className="py-2.5 px-3 text-[11px]">

@@ -44,9 +44,18 @@ export const AuthProvider = ({ children }) => {
     window.location.hostname !== 'localhost' && 
     window.location.hostname !== '127.0.0.1';
 
+  const isLocalBackendUrl = (url = '') => {
+    const lower = String(url).toLowerCase();
+    return lower.includes('localhost') || lower.includes('127.0.0.1');
+  };
+  const isLocalDevTarget = !isOnWebDomain && isLocalBackendUrl(primaryServerConfig.url);
+
   // State for traffic manager
   const [trafficConfig, setTrafficConfig] = useState(() => {
     const primaryServer = getPrimaryEnvServer();
+    if (isLocalDevTarget) {
+      return { policy: 'failover', manualSelectedServerId: null, cpuThreshold: 80, servers: [primaryServer] };
+    }
     try {
       const saved = localStorage.getItem('trafficConfig');
       const parsed = saved ? JSON.parse(saved) : null;
@@ -74,8 +83,18 @@ export const AuthProvider = ({ children }) => {
 
   // Fetch public config (active servers list + policy)
   const refreshTrafficConfig = async () => {
+    const primaryServer = getPrimaryEnvServer();
+    if (isLocalDevTarget) {
+      const localConfig = {
+        policy: 'failover',
+        manualSelectedServerId: null,
+        cpuThreshold: 80,
+        servers: [primaryServer]
+      };
+      setTrafficConfig(localConfig);
+      return;
+    }
     try {
-      const primaryServer = getPrimaryEnvServer();
       const candidates = [
         primaryServer.url,
         import.meta.env.VITE_API_URL1,

@@ -36,6 +36,7 @@ const TaskCreateEdit = () => {
   const { selectedBatchId } = useGlobalBatch();
 
   const [batches, setBatches] = useState([]);
+  const [clusters, setClusters] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [formData, setFormData] = useState({
@@ -44,6 +45,7 @@ const TaskCreateEdit = () => {
     dueDate: '', 
     maxMarks: 100, 
     batchId: '',
+    clusterId: '',
     taskType: 'text',
     category: 'General',
     scheduledAt: '',
@@ -106,6 +108,7 @@ const TaskCreateEdit = () => {
             dueDate: task.dueDate ? formatLocalISO(task.dueDate) : '',
             maxMarks: task.maxMarks,
             batchId: task.batchId?._id || task.batchId,
+            clusterId: task.clusterId?._id || task.clusterId || '',
             taskType: task.taskType || 'text',
             linkUrl: task.linkUrl || '',
             category: task.category || 'General',
@@ -129,6 +132,16 @@ const TaskCreateEdit = () => {
 
     fetchBatchesAndTask();
   }, [id, isEditMode, selectedBatchId]);
+
+  useEffect(() => {
+    if (!formData.batchId) {
+      setClusters([]);
+      return;
+    }
+    axios.get(`/clusters?batchId=${formData.batchId}`)
+      .then(res => setClusters(res.data?.clusters || []))
+      .catch(() => setClusters([]));
+  }, [formData.batchId]);
 
   const handleFileChange = (e) => {
     setSelectedFile(e.target.files[0]);
@@ -361,18 +374,34 @@ const TaskCreateEdit = () => {
             </div>
           </div>
 
-          {/* Select Batch & Task Category */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {/* Select Batch, Target Cluster & Task Category */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
               <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Select Batch Target</label>
               <select 
                 className="input-field py-2.5 px-4 rounded-xl bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 font-medium" 
                 required 
                 value={formData.batchId} 
-                onChange={e => setFormData({...formData, batchId: e.target.value})}
+                onChange={e => setFormData({...formData, batchId: e.target.value, clusterId: ''})}
               >
                 {batches.map(b => <option key={b._id} value={b._id}>{b.batchName}</option>)}
               </select>
+            </div>
+            <div>
+              <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Target Cluster</label>
+              <select 
+                className="input-field py-2.5 px-4 rounded-xl bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 font-medium" 
+                value={formData.clusterId || ''} 
+                onChange={e => setFormData({...formData, clusterId: e.target.value})}
+              >
+                <option value="">Entire Batch (All Clusters)</option>
+                {clusters.map(c => (
+                  <option key={c._id} value={c._id}>{c.name} ({c.studentCount || 0} students)</option>
+                ))}
+              </select>
+              <p className="text-[11px] text-slate-400 mt-1">
+                Assign to all students in the batch or strictly to one cluster sector.
+              </p>
             </div>
             <div>
               <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Task Category (CW/HW)</label>

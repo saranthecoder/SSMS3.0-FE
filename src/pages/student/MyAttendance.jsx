@@ -3,6 +3,7 @@ import { useOutletContext } from 'react-router-dom';
 import axios from 'axios';
 import { Loader2, Calendar, Download, CheckCircle, AlertTriangle, XCircle } from 'lucide-react';
 import SkeletonLoader from '../../components/SkeletonLoader';
+import ClusterBadge from '../../components/ClusterBadge';
 import { useAuth } from '../../context/AuthContext';
 import * as XLSX from 'xlsx';
 
@@ -261,7 +262,12 @@ const MyAttendance = () => {
                   {aggregatedLogs.map((log, idx) => (
                     <tr key={idx} className="border-b-[3px] border-black/20 bg-gradient-to-r hover:from-white/10 hover:to-transparent transition-all group">
                       <td className="p-4 font-bold text-white drop-shadow-sm">
-                        {viewMode === 'Day' ? log.date : log.period}
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span>{viewMode === 'Day' ? log.date : log.period}</span>
+                          {viewMode === 'Day' && log.clusterNameSnapshot && (
+                            <ClusterBadge name={log.clusterNameSnapshot} size="xs" />
+                          )}
+                        </div>
                       </td>
                       {viewMode === 'Day' && (
                         <>

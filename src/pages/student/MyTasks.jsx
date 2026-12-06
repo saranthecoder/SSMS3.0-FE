@@ -6,6 +6,7 @@ import ReactQuill from 'react-quill-new';
 import 'react-quill-new/dist/quill.snow.css';
 import { Loader2, Upload, ExternalLink, Lock, Calendar, FileText as FileTextIcon, UploadCloud, Link as LinkIcon, AlignLeft, Download, CheckCircle, ChevronDown, ChevronUp, Clock, AlertTriangle, X, Award, Eye, Coins, Copy, Check } from 'lucide-react';
 import SkeletonLoader from '../../components/SkeletonLoader';
+import ClusterBadge from '../../components/ClusterBadge';
 import { soundManager } from '../../utils/soundManager';
 import { sanitizeTaskHtml, MAX_TEXT_SUBMISSION_LINES, countSubmissionTextLines, validateSubmissionUrl, partitionStudentTasks } from '../../utils/taskFormatter';
 import GoldCoinIcon, { getGoldCoinHtml } from '../../components/GoldCoinIcon';
@@ -1418,6 +1419,18 @@ const MyTasks = () => {
                   </div>
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-[10px] bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-600 text-slate-600 dark:text-slate-300 px-2.5 py-0.5 rounded-full font-bold uppercase tracking-wider">{task.batchId?.batchName}</span>
+                    {(task.clusterId?.name || task.clusterNameSnapshot) && (
+                      <ClusterBadge
+                        name={task.clusterId?.name || task.clusterNameSnapshot}
+                        color={task.clusterId?.color || 'indigo'}
+                        size="xs"
+                      />
+                    )}
+                    {task.savedFromPreviousCluster && (
+                      <span className="text-[10px] bg-amber-500/15 text-amber-600 dark:text-amber-300 border border-amber-500/25 px-2.5 py-0.5 rounded-full font-bold">
+                        Saved from prior cluster
+                      </span>
+                    )}
                     <TaskCountdownTimer dueDate={task.dueDate} isSubmitted={isSubmitted} submission={submission} />
                   </div>
                   <div className="flex items-center gap-2 flex-wrap mt-1">

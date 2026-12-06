@@ -3,6 +3,7 @@ import axios from 'axios';
 import Swal from 'sweetalert2';
 import { Calendar, CheckCircle, XCircle, Clock, User as UserIcon, RefreshCw, Search, Filter, RotateCcw, Loader2, FileText } from 'lucide-react';
 import SkeletonLoader from '../../components/SkeletonLoader';
+import LeaveLetterModal from '../../components/LeaveLetterModal';
 
 import { useAuth } from '../../context/AuthContext';
 
@@ -15,6 +16,7 @@ const LeaveRequests = () => {
   // Filter States
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedStatus, setSelectedStatus] = useState('all');
+  const [previewAttachment, setPreviewAttachment] = useState(null);
 
   const fetchData = async () => {
     try {
@@ -213,15 +215,17 @@ const LeaveRequests = () => {
                       {leave.reason}
                     </p>
                     {leave.attachmentUrl && (
-                      <div className="ml-2 mt-3 pt-3 border-t border-slate-200/50 dark:border-slate-700/50">
-                        <a 
-                          href={leave.attachmentUrl.startsWith('http') ? leave.attachmentUrl : `${import.meta.env.VITE_API_URL || ''}${leave.attachmentUrl}`} 
-                          target="_blank" 
-                          rel="noreferrer"
+                      <div className="ml-2 mt-3 pt-3 border-t border-slate-200/50 dark:border-slate-700/50 flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setPreviewAttachment({
+                            url: leave.attachmentUrl,
+                            title: `Leave Letter — ${leave.studentId?.name || 'Student'}`
+                          })}
                           className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/20 border border-indigo-100 dark:border-indigo-900/40 px-3 py-2 rounded-xl hover:bg-indigo-100 dark:hover:bg-indigo-900/40 transition-all shadow-sm w-max cursor-pointer"
                         >
                           <FileText size={14} /> View Attached Letter (PDF)
-                        </a>
+                        </button>
                       </div>
                     )}
                   </div>
@@ -269,6 +273,14 @@ const LeaveRequests = () => {
           ))
         )}
       </div>
+
+      {previewAttachment && (
+        <LeaveLetterModal
+          attachmentUrl={previewAttachment.url}
+          title={previewAttachment.title}
+          onClose={() => setPreviewAttachment(null)}
+        />
+      )}
     </div>
   );
 };

@@ -4,6 +4,7 @@ import Swal from 'sweetalert2';
 import { Users, Plus, Edit, Trash2, Loader2, Calendar, UserMinus, X, Download, Clock, RefreshCw, Search, RotateCcw, CheckCircle, Upload, FileSpreadsheet, UserCheck, AlertTriangle, ShieldCheck, BookOpen, Layers, UserPlus, Link2, Lock, Unlock, CalendarCheck } from 'lucide-react';
 import SkeletonLoader from '../../components/SkeletonLoader';
 import Loader from '../../components/Loader';
+import ClusterManagerModal from '../../components/ClusterManagerModal';
 import * as XLSX from 'xlsx';
 
 import { useAuth } from '../../context/AuthContext';
@@ -34,6 +35,7 @@ const BatchManagement = () => {
   const [selectedBatch, setSelectedBatch] = useState(null);
   const [batchStudents, setBatchStudents] = useState([]);
   const [studentsLoading, setStudentsLoading] = useState(false);
+  const [clusterModalBatch, setClusterModalBatch] = useState(null);
 
   // Import / Add Student Modal State
   const [showUploadModal, setShowUploadModal] = useState(false);
@@ -686,109 +688,124 @@ const BatchManagement = () => {
             const isCurrentBatch = selectedBatchId && batch._id.toString() === selectedBatchId.toString();
             const isClosed = (batch.status || '').toLowerCase() === 'completed' || (batch.endDate && new Date(batch.endDate) <= new Date());
             return (
-            <div key={batch._id} className={`glass-panel p-6 card-hover flex flex-col justify-between ${isCurrentBatch ? 'ring-2 ring-indigo-500 shadow-indigo-500/20 shadow-lg' : ''}`}>
-              <div>
-                <div className="flex justify-between items-start mb-3">
-                  <div className="flex items-center gap-2">
-                    <h3 className="font-bold text-lg text-slate-800 dark:text-slate-100">{batch.batchName}</h3>
+            <div key={batch._id} className={`glass-panel p-5 card-hover flex flex-col justify-between gap-3.5 ${isCurrentBatch ? 'ring-2 ring-indigo-500 shadow-indigo-500/20 shadow-lg' : ''}`}>
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3
+                    className="font-extrabold text-base sm:text-lg text-slate-800 dark:text-slate-100 leading-tight truncate min-w-0 flex-1"
+                    title={batch.batchName}
+                  >
+                    {batch.batchName}
+                  </h3>
+                  <div className="flex items-center gap-1.5 shrink-0">
                     {isCurrentBatch && (
-                      <span className="px-2 py-0.5 text-[10px] font-black uppercase tracking-wider bg-indigo-600 text-white rounded-md">
+                      <span className="px-2 py-0.5 text-[10px] font-black uppercase tracking-wider bg-indigo-600 text-white rounded-md whitespace-nowrap shadow-xs">
                         Active Scope
                       </span>
                     )}
+                    <span className={`px-2.5 py-0.5 text-[11px] font-black rounded-full flex items-center gap-1 whitespace-nowrap ${
+                      isClosed
+                        ? 'bg-red-100 dark:bg-red-950/60 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-800/60'
+                        : batch.status === 'Active'
+                        ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                        : 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'
+                    }`}>
+                      {isClosed && <Lock size={11} />}
+                      {isClosed ? 'Closed' : batch.status}
+                    </span>
                   </div>
-                  <span className={`px-2.5 py-1 text-xs font-black rounded-full flex items-center gap-1 ${
-                    isClosed
-                      ? 'bg-red-100 dark:bg-red-950/60 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-800/60'
-                      : batch.status === 'Active'
-                      ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
-                      : 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'
-                  }`}>
-                    {isClosed && <Lock size={12} />}
-                    {isClosed ? 'Closed' : batch.status}
+                </div>
+
+                <p className="text-slate-600 dark:text-slate-300 text-xs sm:text-sm leading-snug line-clamp-2 min-h-[2.35rem]" title={batch.description}>
+                  {batch.description || 'Active training batch.'}
+                </p>
+
+                {/* Assigned Mentor Badge */}
+                <div className="px-3 py-2 bg-indigo-50/70 dark:bg-indigo-950/30 rounded-xl border border-indigo-100 dark:border-indigo-900/40 flex items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <UserCheck size={15} className="text-indigo-500 shrink-0" />
+                    <span className="text-slate-500 dark:text-slate-400 font-medium whitespace-nowrap">Assigned Mentor:</span>
+                  </div>
+                  <span className="font-bold text-indigo-700 dark:text-indigo-300 truncate">
+                    {batch.mentorId?.name || 'Unassigned'}
                   </span>
                 </div>
-              <p className="text-slate-600 dark:text-slate-300 text-sm mb-4 line-clamp-2">{batch.description}</p>
-              
-              {/* Assigned Mentor Badge */}
-              <div className="mb-3 p-2.5 bg-indigo-50/60 dark:bg-indigo-950/30 rounded-xl border border-indigo-100 dark:border-indigo-900/40 flex items-center justify-between text-xs">
-                <div className="flex items-center gap-2">
-                  <UserCheck size={16} className="text-indigo-500" />
-                  <span className="text-slate-500 dark:text-slate-400 font-medium">Assigned Mentor:</span>
-                </div>
-                <span className="font-bold text-indigo-700 dark:text-indigo-300">
-                  {batch.mentorId?.name || 'Unassigned'}
-                </span>
-              </div>
 
-              {/* Attendance Hours Limits Badge */}
-              <div className="mb-4 grid grid-cols-2 gap-2 text-[11px] font-semibold text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-900/40 p-2.5 px-3 rounded-xl border border-slate-100 dark:border-slate-800/60">
-                <div>
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block mb-0.5">On-Site Policy</span>
-                  <span className="text-emerald-600 dark:text-emerald-400 font-bold">≥ {batch.onsiteMinHours !== undefined ? batch.onsiteMinHours : (batch.requiredPresentHours !== undefined ? batch.requiredPresentHours : 8)}h</span>
-                  <span className="text-slate-400 mx-1">/</span>
-                  <span className="text-amber-600 dark:text-amber-400 font-bold">≤ {batch.onsiteMaxHours !== undefined ? batch.onsiteMaxHours : (batch.maxValidHours !== undefined ? batch.maxValidHours : 10)}h</span>
+                {/* Attendance Hours Limits Badge */}
+                <div className="grid grid-cols-2 divide-x divide-slate-200/80 dark:divide-slate-700/60 text-[11px] font-semibold text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-900/40 py-2 px-3 rounded-xl border border-slate-100 dark:border-slate-800/60">
+                  <div className="pr-2">
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block mb-0.5">On-Site Policy</span>
+                    <span className="text-emerald-600 dark:text-emerald-400 font-bold">≥{batch.onsiteMinHours !== undefined ? batch.onsiteMinHours : (batch.requiredPresentHours !== undefined ? batch.requiredPresentHours : 8)}h</span>
+                    <span className="text-slate-400 mx-1">/</span>
+                    <span className="text-amber-600 dark:text-amber-400 font-bold">≤{batch.onsiteMaxHours !== undefined ? batch.onsiteMaxHours : (batch.maxValidHours !== undefined ? batch.maxValidHours : 10)}h</span>
+                  </div>
+                  <div className="pl-3">
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block mb-0.5">WFH Policy</span>
+                    <span className="text-sky-600 dark:text-sky-400 font-bold">≥{batch.wfhMinHours !== undefined ? batch.wfhMinHours : 8}h</span>
+                    <span className="text-slate-400 mx-1">/</span>
+                    <span className="text-amber-600 dark:text-amber-400 font-bold">≤{batch.wfhMaxHours !== undefined ? batch.wfhMaxHours : 10}h</span>
+                  </div>
                 </div>
-                <div>
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block mb-0.5">WFH Policy</span>
-                  <span className="text-sky-600 dark:text-sky-400 font-bold">≥ {batch.wfhMinHours !== undefined ? batch.wfhMinHours : 8}h</span>
-                  <span className="text-slate-400 mx-1">/</span>
-                  <span className="text-amber-600 dark:text-amber-400 font-bold">≤ {batch.wfhMaxHours !== undefined ? batch.wfhMaxHours : 10}h</span>
-                </div>
-              </div>
 
-              <div className="space-y-2 mb-4">
-                <div className="flex items-center gap-2 sm:gap-4 text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-                  <div className="flex items-center gap-1"><Calendar size={15}/> {new Date(batch.startDate).toLocaleDateString()}</div>
-                  <span>to</span>
-                  <div className="flex items-center gap-1">
-                    <Calendar size={15}/> 
-                    <span className={isClosed ? 'text-red-600 dark:text-red-400 font-bold' : ''}>
+                {/* Compact Schedule Strip */}
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400 px-0.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <Calendar size={13} className="text-slate-400 shrink-0" />
+                    <span className="font-medium">{new Date(batch.startDate).toLocaleDateString()}</span>
+                    <span className="text-slate-400">→</span>
+                    <span className={isClosed ? 'text-red-600 dark:text-red-400 font-bold' : 'font-medium'}>
                       {new Date(batch.endDate).toLocaleDateString()}
                     </span>
                     {user?.role === 'admin' && (
                       <button 
                         onClick={() => handleEditCloseDate(batch)} 
                         title="Edit Close Batch Date"
-                        className="p-1 hover:bg-slate-200 dark:hover:bg-slate-800 rounded text-indigo-500 cursor-pointer ml-1"
+                        className="p-0.5 hover:bg-slate-200 dark:hover:bg-slate-800 rounded text-indigo-500 cursor-pointer"
                       >
-                        <Edit size={12} />
+                        <Edit size={11} />
                       </button>
                     )}
                   </div>
+                  {(batch.checkInTime || batch.checkOutTime) && (
+                    <div className="flex items-center gap-1 font-medium text-slate-500 dark:text-slate-400 bg-slate-100/80 dark:bg-slate-800/60 px-2 py-0.5 rounded-md">
+                      <Clock size={12} className="text-slate-400 shrink-0" />
+                      <span>{batch.checkInTime || '--:--'} - {batch.checkOutTime || '--:--'}</span>
+                    </div>
+                  )}
                 </div>
-                {(batch.checkInTime || batch.checkOutTime) && (
-                  <div className="flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400">
-                    <Clock size={16}/> {batch.checkInTime || '--:--'} - {batch.checkOutTime || '--:--'}
-                  </div>
-                )}
               </div>
-            </div>
 
-            <div>
-              <div className="flex gap-2 w-full mb-3">
-                <button 
-                  onClick={() => openStudentsModal(batch)}
-                  className="flex-1 py-2 bg-slate-100 dark:bg-white/10 text-slate-700 dark:text-slate-200 hover:bg-slate-200 rounded-lg text-sm font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                >
-                  <Users size={16} /> Students
-                </button>
-                {user?.role === 'admin' && (
+              <div className="pt-1 border-t border-slate-100 dark:border-slate-800/70">
+                <div className={`flex items-center gap-2 w-full ${user?.role === 'admin' ? 'mb-3' : ''}`}>
                   <button 
-                    onClick={() => handleOpenUploadModal(batch)}
-                    className="flex-1 py-2 bg-indigo-50 dark:bg-indigo-900/20 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 rounded-lg text-sm font-medium flex items-center justify-center gap-1.5 transition-colors border border-indigo-200 dark:border-indigo-800 cursor-pointer"
+                    onClick={() => openStudentsModal(batch)}
+                    className="flex-1 py-2 px-2.5 bg-slate-100 dark:bg-white/10 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-white/15 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
                   >
-                    <Upload size={16} /> Bulk Excel
+                    <Users size={15} /> Students
                   </button>
-                )}
-                <button 
-                  onClick={() => handleDownloadReport(batch._id, batch.batchName)}
-                  className="py-2 px-3 bg-emerald-50 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-100 rounded-lg text-sm font-medium flex items-center justify-center gap-1.5 transition-colors border border-emerald-100 dark:border-emerald-800 cursor-pointer"
-                  title="Download Report"
-                >
-                  <Download size={16} />
-                </button>
-              </div>
+                  <button
+                    onClick={() => setClusterModalBatch(batch)}
+                    className="flex-1 py-2 px-2.5 bg-purple-50 dark:bg-purple-900/20 text-purple-700 dark:text-purple-300 hover:bg-purple-100 dark:hover:bg-purple-900/35 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors border border-purple-200 dark:border-purple-800/60 cursor-pointer whitespace-nowrap"
+                    title="Divide batch into Clusters (Cluster A, Cluster B...)"
+                  >
+                    <Layers size={15} /> Clusters
+                  </button>
+                  {user?.role === 'admin' && (
+                    <button 
+                      onClick={() => handleOpenUploadModal(batch)}
+                      className="flex-1 py-2 px-2.5 bg-indigo-50 dark:bg-indigo-900/20 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors border border-indigo-200 dark:border-indigo-800 cursor-pointer whitespace-nowrap"
+                    >
+                      <Upload size={15} /> Bulk Excel
+                    </button>
+                  )}
+                  <button 
+                    onClick={() => handleDownloadReport(batch._id, batch.batchName)}
+                    className="py-2 px-3 bg-emerald-50 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-100 rounded-lg text-xs sm:text-sm font-medium flex items-center justify-center transition-colors border border-emerald-100 dark:border-emerald-800 cursor-pointer shrink-0"
+                    title="Download Report"
+                  >
+                    <Download size={15} />
+                  </button>
+                </div>
 
               {user?.role === 'admin' && (
                 <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 dark:border-slate-800 pt-3">
@@ -1495,6 +1512,14 @@ const BatchManagement = () => {
           </div>
         </div>
       )}
+      {/* Cluster Division Management Modal */}
+      <ClusterManagerModal
+        isOpen={Boolean(clusterModalBatch)}
+        onClose={() => setClusterModalBatch(null)}
+        batchId={clusterModalBatch?._id}
+        batchName={clusterModalBatch?.batchName}
+        onChanged={fetchBatches}
+      />
     </div>
   );
 };

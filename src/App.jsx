@@ -113,6 +113,7 @@ const PortalDirectory = lazyWithRetry(() => import('./pages/admin/PortalDirector
 const AccessDisciplinaryRecords = lazyWithRetry(() => import('./pages/admin/AccessDisciplinaryRecords'));
 const SyllabusTracker = lazyWithRetry(() => import('./pages/SyllabusTracker'));
 const PerformanceReports = lazyWithRetry(() => import('./pages/admin/PerformanceReports'));
+const ClusterRequests = lazyWithRetry(() => import('./pages/admin/ClusterRequests'));
 const BulkTaskAllocator = lazyWithRetry(() => import('./pages/admin/BulkTaskAllocator'));
 
 // Student Pages
@@ -195,6 +196,9 @@ function App() {
             } />
             <Route path="leaves" element={
               <ProtectedRoute allowedRoles={['admin', 'mentor']}><LeaveRequests /></ProtectedRoute>
+            } />
+            <Route path="cluster-requests" element={
+              <ProtectedRoute allowedRoles={['admin', 'mentor']}><ClusterRequests /></ProtectedRoute>
             } />
             <Route path="mock-drives" element={
               <ProtectedRoute allowedRoles={['admin', 'mentor']}><MockDriveManagement /></ProtectedRoute>

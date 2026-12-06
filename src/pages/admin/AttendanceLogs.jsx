@@ -3,6 +3,7 @@ import axios from 'axios';
 import { Loader2, Calendar, Search, Filter, Download, User as UserIcon, CheckCircle, AlertTriangle, XCircle, RefreshCw, LogOut, Edit } from 'lucide-react';
 import Swal from 'sweetalert2';
 import Loader from '../../components/Loader';
+import ClusterBadge from '../../components/ClusterBadge';
 import * as XLSX from 'xlsx';
 
 import { useAuth } from '../../context/AuthContext';
@@ -11,6 +12,7 @@ const AttendanceLogs = () => {
   const { user, selectedBatchId, batchesList } = useAuth();
   const [logs, setLogs] = useState([]);
   const [allStudents, setAllStudents] = useState([]);
+  const [clusters, setClusters] = useState([]);
   const [loading, setLoading] = useState(true);
   
   // Filter States
@@ -18,6 +20,7 @@ const AttendanceLogs = () => {
   const [viewMode, setViewMode] = useState('Day'); // Day, Week, Month, Year
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
   const [statusFilter, setStatusFilter] = useState('All');
+  const [clusterFilter, setClusterFilter] = useState('all');
 
   const formatTime = (totalSeconds) => {
     if (!totalSeconds) return '0min';
@@ -41,12 +44,15 @@ const AttendanceLogs = () => {
     try {
       setLoading(true);
       const queryBatch = selectedBatchId && selectedBatchId !== 'all' ? selectedBatchId : '';
-      const [logsRes, studentsRes] = await Promise.all([
+      const activeClusterBatch = queryBatch || batchesList[0]?._id || '';
+      const [logsRes, studentsRes, clustersRes] = await Promise.all([
         axios.get(`/attendance/summary${queryBatch ? `?batchId=${queryBatch}` : ''}`),
-        axios.get(`/auth/students${queryBatch ? `?batchId=${queryBatch}` : ''}`)
+        axios.get(`/auth/students${queryBatch ? `?batchId=${queryBatch}` : ''}`),
+        activeClusterBatch ? axios.get(`/clusters?batchId=${activeClusterBatch}`).catch(() => ({ data: { clusters: [] } })) : Promise.resolve({ data: { clusters: [] } })
       ]);
       setLogs(logsRes.data);
       setAllStudents(studentsRes.data);
+      setClusters(clustersRes.data?.clusters || []);
     } catch (error) {
       console.error('Error fetching attendance summary:', error);
     } finally {
@@ -219,9 +225,22 @@ const AttendanceLogs = () => {
 
   const aggregatedLogs = getAggregatedData();
 
+  const studentClusterMap = new Map(
+    (allStudents || []).map(s => [String(s._id), { clusterId: s.clusterId || null, clusterName: s.clusterName || '', clusterColor: s.clusterColor || 'indigo' }])
+  );
+
   const filteredLogs = aggregatedLogs.filter(log => {
     const searchMatch = (log.name || '').toLowerCase().includes(searchTerm.toLowerCase()) || 
                         (log.email || '').toLowerCase().includes(searchTerm.toLowerCase());
+    if (!searchMatch) return false;
+
+    const cMeta = studentClusterMap.get(String(log.studentId)) || {};
+    const effClusterId = log.clusterId || cMeta.clusterId || '';
+    if (clusterFilter === 'unassigned') {
+      if (effClusterId) return false;
+    } else if (clusterFilter !== 'all') {
+      if (String(effClusterId) !== clusterFilter) return false;
+    }
                         
     if (viewMode === 'Day') {
       const logDate = log.date || (log.firstCheckIn ? new Date(log.firstCheckIn).toISOString().split('T')[0] : '');
@@ -233,9 +252,9 @@ const AttendanceLogs = () => {
       if (statusFilter === 'Leave') statusMatch = log.status === 'Leave';
       if (statusFilter === 'Waiting') statusMatch = log.status === 'Waiting';
       
-      return searchMatch && dateMatch && statusMatch;
+      return dateMatch && statusMatch;
     }
-    return searchMatch;
+    return true;
   });
 
   const handleExport = () => {
@@ -469,6 +488,21 @@ const AttendanceLogs = () => {
           <span className="text-slate-800 dark:text-white font-extrabold">{selectedBatchId === 'all' ? 'All Batches' : (batchesList.find(b => b._id === selectedBatchId)?.batchName || 'Active Batch')}</span>
         </div>
 
+        {clusters.length > 0 && (
+          <select
+            className="input-field py-1.5 text-sm w-full sm:w-auto min-w-[140px] font-bold"
+            value={clusterFilter}
+            onChange={(e) => setClusterFilter(e.target.value)}
+            title="Filter by Cluster"
+          >
+            <option value="all">All Clusters</option>
+            {clusters.map(c => (
+              <option key={c._id} value={c._id}>{c.name}</option>
+            ))}
+            <option value="unassigned">Unassigned</option>
+          </select>
+        )}
+
         <select 
           className="input-field py-1.5 text-sm w-full sm:w-auto min-w-[130px] font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800/50"
           value={viewMode}
@@ -664,7 +698,15 @@ const AttendanceLogs = () => {
                             {(log.name || '?').charAt(0)}
                           </div>
                           <div>
-                            <p className="font-bold text-slate-800 dark:text-slate-200">{log.name || 'Unknown Student'}</p>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <p className="font-bold text-slate-800 dark:text-slate-200">{log.name || 'Unknown Student'}</p>
+                              {(log.recordedClusterName || log.clusterName || studentClusterMap.get(String(log.studentId))?.clusterName) && (
+                                <ClusterBadge
+                                  name={log.recordedClusterName || log.clusterName || studentClusterMap.get(String(log.studentId))?.clusterName}
+                                  color={studentClusterMap.get(String(log.studentId))?.clusterColor || 'indigo'}
+                                />
+                              )}
+                            </div>
                             <p className="text-[10px] text-slate-500">{log.email || 'No email'}</p>
                           </div>
                         </div>

@@ -101,6 +101,7 @@ const mapRawRowsToTasks = (rows) => {
     const scheduledAt = formatDatetimeLocalIST(pickCol(row, ['Schedule Date', 'Schedule Release', 'Scheduled At', 'Unlock Date', 'Unlock Time', 'Schedule', 'Start Date']));
     const dueDate = formatDatetimeLocalIST(pickCol(row, ['Deadline', 'Due Date', 'Due', 'End Date', 'Submission Deadline']));
     const requiredLinks = String(pickCol(row, ['Required Links', 'Submission Links', 'Multiple Links Submissions', 'Submissions', 'Required Submissions']) || '').trim();
+    const clusterName = String(pickCol(row, ['Cluster', 'Target Cluster', 'Cluster Name', 'Sector']) || '').trim();
 
     return {
       _localId: `row_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
@@ -113,7 +114,8 @@ const mapRawRowsToTasks = (rows) => {
       maxMarks,
       scheduledAt,
       dueDate,
-      requiredLinks
+      requiredLinks,
+      clusterName
     };
   });
 };
@@ -133,8 +135,21 @@ const BulkTaskAllocator = () => {
   const [parsingSheet, setParsingSheet] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [tasks, setTasks] = useState([]);
+  const [clusters, setClusters] = useState([]);
+  const [defaultClusterId, setDefaultClusterId] = useState('');
   const [editingDescRow, setEditingDescRow] = useState(null);
   const [uploadingRowId, setUploadingRowId] = useState(null);
+
+  useEffect(() => {
+    if (!effectiveBatchId) {
+      setClusters([]);
+      setDefaultClusterId('');
+      return;
+    }
+    axios.get(`/clusters?batchId=${effectiveBatchId}`)
+      .then(res => setClusters(res.data?.clusters || []))
+      .catch(() => setClusters([]));
+  }, [effectiveBatchId]);
 
   // Auto-stagger controls
   const [staggerStart, setStaggerStart] = useState(() => {
@@ -349,7 +364,11 @@ const BulkTaskAllocator = () => {
 
     setSubmitting(true);
     try {
-      const { data } = await axios.post('/tasks/bulk', { batchId: effectiveBatchId, tasks });
+      const { data } = await axios.post('/tasks/bulk', {
+        batchId: effectiveBatchId,
+        clusterId: defaultClusterId || null,
+        tasks
+      });
       await Swal.fire({
         icon: 'success',
         title: 'Bulk Tasks Scheduled!',
@@ -400,6 +419,24 @@ const BulkTaskAllocator = () => {
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Allocating To</span>
             <span className="text-xs font-extrabold text-indigo-700 dark:text-indigo-300 truncate">{effectiveBatchName}</span>
           </div>
+
+          {clusters.length > 0 && (
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                Default Target Cluster (Optional)
+              </label>
+              <select
+                value={defaultClusterId}
+                onChange={(e) => setDefaultClusterId(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-800 dark:text-white cursor-pointer"
+              >
+                <option value="">Entire Batch (All Clusters)</option>
+                {clusters.map(c => (
+                  <option key={c._id} value={c._id}>{c.name} ({c.studentCount || 0} students)</option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div>
             <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1.5">1A. Upload Excel or CSV File</label>

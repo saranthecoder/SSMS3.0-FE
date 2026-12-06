@@ -3,6 +3,7 @@ import axios from 'axios';
 import Swal from 'sweetalert2';
 import { Calendar, FileText, Send, CheckCircle, Clock, XCircle } from 'lucide-react';
 import Loader from '../../components/Loader';
+import LeaveLetterModal from '../../components/LeaveLetterModal';
 
 const LeaveApplication = () => {
   const [leaves, setLeaves] = useState([]);
@@ -19,6 +20,7 @@ const LeaveApplication = () => {
   const [submitting, setSubmitting] = useState(false);
   const [uploadingPdf, setUploadingPdf] = useState(false);
   const [selectedFile, setSelectedFile] = useState(null);
+  const [previewAttachment, setPreviewAttachment] = useState(null);
 
   const handleFileChange = async (e) => {
     const file = e.target.files[0];
@@ -278,14 +280,16 @@ const LeaveApplication = () => {
                         <div>{leave.reason}</div>
                         {leave.attachmentUrl && (
                           <div className="mt-2">
-                            <a 
-                              href={leave.attachmentUrl.startsWith('http') ? leave.attachmentUrl : `${import.meta.env.VITE_API_URL || ''}${leave.attachmentUrl}`} 
-                              target="_blank" 
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/20 border border-indigo-100 dark:border-indigo-900/40 px-2.5 py-1.5 rounded-lg hover:bg-indigo-100 dark:hover:bg-indigo-900/40 transition-colors shadow-sm w-max"
+                            <button
+                              type="button"
+                              onClick={() => setPreviewAttachment({
+                                url: leave.attachmentUrl,
+                                title: `Leave Letter (${leave.startDate || leave.date})`
+                              })}
+                              className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/20 border border-indigo-100 dark:border-indigo-900/40 px-2.5 py-1.5 rounded-lg hover:bg-indigo-100 dark:hover:bg-indigo-900/40 transition-colors shadow-sm w-max cursor-pointer"
                             >
                               <FileText size={14} /> View Attached PDF
-                            </a>
+                            </button>
                           </div>
                         )}
                         {leave.adminResponse && (
@@ -306,6 +310,14 @@ const LeaveApplication = () => {
           </div>
         </div>
       </div>
+
+      {previewAttachment && (
+        <LeaveLetterModal
+          attachmentUrl={previewAttachment.url}
+          title={previewAttachment.title}
+          onClose={() => setPreviewAttachment(null)}
+        />
+      )}
     </div>
   );
 };
