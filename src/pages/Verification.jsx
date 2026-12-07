@@ -3147,11 +3147,32 @@ const Verification = () => {
                         <div className="w-full bg-slate-700 rounded-full h-1.5 mb-3">
                           <div className="bg-indigo-500 h-1.5 rounded-full transition-all" style={{ width: `${Math.min(completionPct, 100)}%` }}></div>
                         </div>
-                        <div className="flex justify-between text-[10px] text-slate-500">
-                          <span>{isScheduled ? 'Release Schedule' : 'Deadline'}</span>
-                          <span className="font-medium text-slate-400">
-                            {new Date(isScheduled ? problem.scheduledAt : problem.deadline).toLocaleString()}
-                          </span>
+                        <div className="space-y-1 text-[10px] text-slate-500">
+                          {isScheduled ? (
+                            <>
+                              <div className="flex justify-between">
+                                <span>Release Schedule</span>
+                                <span className="font-medium text-slate-400">{new Date(problem.scheduledAt).toLocaleString()}</span>
+                              </div>
+                              <div className="flex justify-between">
+                                <span>Coins & XP Cutoff</span>
+                                <span className="font-medium text-amber-400">{new Date(problem.rewardDeadline || problem.deadline).toLocaleString()}</span>
+                              </div>
+                            </>
+                          ) : (
+                            <>
+                              {problem.rewardDeadline && new Date(problem.rewardDeadline).getTime() < new Date(problem.deadline).getTime() && (
+                                <div className="flex justify-between">
+                                  <span>Coins & XP Cutoff</span>
+                                  <span className="font-medium text-amber-400">{new Date(problem.rewardDeadline).toLocaleString()}</span>
+                                </div>
+                              )}
+                              <div className="flex justify-between">
+                                <span>24h Streak / Close</span>
+                                <span className="font-medium text-slate-400">{new Date(problem.deadline).toLocaleString()}</span>
+                              </div>
+                            </>
+                          )}
                         </div>
                       </div>
                     </div>

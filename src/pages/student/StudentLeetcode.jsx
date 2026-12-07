@@ -71,20 +71,44 @@ const StudentLeetcode = () => {
     setSubmitting(true);
     try {
       const { data } = await axios.post(`/leetcode/${problemId}/submit`, { solutionLink: linkToSubmit });
-      Swal.fire('Success', 'Solution submitted! Streak updated. 🔥', 'success');
-      
+      if (data.rewardEarned === false) {
+        Swal.fire(
+          'Submitted (Streak Maintained)',
+          'Solution saved! Your streak is maintained, though the Coins & XP deadline had passed.',
+          'info'
+        );
+      } else {
+        Swal.fire(
+          'Success',
+          `Solution submitted! +${data.coinsEarned ?? 40} coins, +${data.xpEarned ?? 100} XP & streak updated.`,
+          'success'
+        );
+      }
+
       // Update local state context
       if (data.user) {
         updateUser({
           ...user,
           leetcodeStreak: data.user.leetcodeStreak,
-          totalLeetcodeSubmissions: data.user.totalLeetcodeSubmissions
+          totalLeetcodeSubmissions: data.user.totalLeetcodeSubmissions,
+          ...(data.user.coins !== undefined ? { coins: data.user.coins } : {}),
+          ...(data.user.xp !== undefined ? { xp: data.user.xp } : {}),
+          ...(data.user.level !== undefined ? { level: data.user.level } : {})
         });
       }
-      
+
       // Update local state
-      setHistory(prev => prev.map(p => 
-        p._id === problemId ? { ...p, isSubmitted: true, solutionLink: linkToSubmit } : p
+      setHistory(prev => prev.map(p =>
+        p._id === problemId
+          ? {
+              ...p,
+              isSubmitted: true,
+              solutionLink: linkToSubmit,
+              rewardEligible: Boolean(data.rewardEarned),
+              coinsAwarded: data.coinsEarned ?? 0,
+              xpAwarded: data.xpEarned ?? 0
+            }
+          : p
       ));
       setActiveLinks(prev => ({...prev, [problemId]: ''}));
     } catch (error) {
@@ -192,7 +216,12 @@ const StudentLeetcode = () => {
               </h3>
               {history.filter(p => !p.isSubmitted && new Date(p.deadline) >= new Date() && !p.isLocked).length > 0 ? (
                 <div className="space-y-4">
-                  {history.filter(p => !p.isSubmitted && new Date(p.deadline) >= new Date() && !p.isLocked).map(problem => (
+                  {history.filter(p => !p.isSubmitted && new Date(p.deadline) >= new Date() && !p.isLocked).map(problem => {
+                    const effectiveRewardDeadline = problem.rewardDeadline || problem.deadline;
+                    const isRewardOpen = new Date() <= new Date(effectiveRewardDeadline);
+                    const hasSeparateRewardWindow = new Date(effectiveRewardDeadline).getTime() < new Date(problem.deadline).getTime();
+
+                    return (
                     <div 
                       key={problem._id} 
                       className="p-5 rounded-2xl border transition-all bg-slate-900 border-slate-800 shadow-xl shadow-orange-500/10"
@@ -213,6 +242,17 @@ const StudentLeetcode = () => {
                             <span className="bg-orange-500/20 text-orange-400 text-[10px] px-2 py-0.5 rounded font-black uppercase tracking-wider border border-orange-500/30">
                               Active
                             </span>
+                            {hasSeparateRewardWindow && (
+                              isRewardOpen ? (
+                                <span className="bg-amber-500/15 text-amber-300 text-[10px] px-2 py-0.5 rounded font-bold border border-amber-500/30">
+                                  Coins & XP Open
+                                </span>
+                              ) : (
+                                <span className="bg-slate-800 text-slate-400 text-[10px] px-2 py-0.5 rounded font-bold border border-slate-700">
+                                  Streak Only (Coins/XP Ended)
+                                </span>
+                              )
+                            )}
                           </div>
                           <a 
                             href={problem.problemLink} 
@@ -222,9 +262,17 @@ const StudentLeetcode = () => {
                           >
                             View Problem on LeetCode <ExternalLink size={14} />
                           </a>
-                          <div className="text-xs mt-2 font-medium flex items-center gap-1 text-slate-400">
-                            <Clock size={14} /> 
-                            Deadline: {new Date(problem.deadline).toLocaleString()}
+                          <div className="mt-2 space-y-1 text-xs font-medium text-slate-400">
+                            {hasSeparateRewardWindow && (
+                              <div className={`flex items-center gap-1.5 ${isRewardOpen ? 'text-amber-300' : 'text-slate-500 line-through'}`}>
+                                <Clock size={13} />
+                                Coins & XP (+40/+100) Cutoff: {format12HourDateTime(effectiveRewardDeadline)}
+                              </div>
+                            )}
+                            <div className="flex items-center gap-1.5">
+                              <Clock size={14} />
+                              24h Streak & Submission Close: {format12HourDateTime(problem.deadline)}
+                            </div>
                           </div>
                         </div>
 
@@ -248,7 +296,8 @@ const StudentLeetcode = () => {
                         </div>
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               ) : (
                 <div className="bg-slate-50 dark:bg-slate-800/30 rounded-xl p-6 text-center border border-dashed border-slate-200 dark:border-slate-700">
@@ -267,6 +316,8 @@ const StudentLeetcode = () => {
                 <div className="space-y-4 opacity-80 hover:opacity-100 transition-opacity duration-300">
                   {history.filter(p => (p.isSubmitted || new Date(p.deadline) < new Date()) && !p.isLocked).map(problem => {
                     const isExpired = new Date(problem.deadline) < new Date();
+                    const effectiveRewardDeadline = problem.rewardDeadline || problem.deadline;
+                    const hasSeparateRewardWindow = new Date(effectiveRewardDeadline).getTime() < new Date(problem.deadline).getTime();
                     return (
                       <div key={problem._id} className="p-5 rounded-2xl border transition-all bg-white dark:bg-slate-800/50 border-slate-200 dark:border-slate-700/50">
                         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -287,6 +338,16 @@ const StudentLeetcode = () => {
                                   Saved from prior cluster
                                 </span>
                               )}
+                              {problem.isSubmitted && problem.rewardEligible === false && (
+                                <span className="bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-300 text-[10px] px-2 py-0.5 rounded font-bold uppercase tracking-wider">
+                                  Streak Only
+                                </span>
+                              )}
+                              {problem.isSubmitted && (problem.coinsAwarded > 0 || problem.xpAwarded > 0) && (
+                                <span className="bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300 text-[10px] px-2 py-0.5 rounded font-bold">
+                                  +{problem.coinsAwarded} Coins • +{problem.xpAwarded} XP
+                                </span>
+                              )}
                               {isExpired && !problem.isSubmitted && (
                                 <span className="bg-rose-100 text-rose-600 dark:bg-rose-900/30 dark:text-rose-400 text-[10px] px-2 py-0.5 rounded font-black uppercase tracking-wider">
                                   Missed
@@ -303,9 +364,17 @@ const StudentLeetcode = () => {
                                 View Problem on LeetCode <ExternalLink size={14} />
                               </a>
                             )}
-                            <div className="text-xs mt-2 font-medium flex items-center gap-1 text-slate-500">
-                              <Clock size={14} /> 
-                              Deadline: {new Date(problem.deadline).toLocaleString()}
+                            <div className="mt-2 space-y-0.5 text-xs font-medium text-slate-500">
+                              {hasSeparateRewardWindow && (
+                                <div className="flex items-center gap-1 text-amber-600 dark:text-amber-400">
+                                  <Clock size={13} />
+                                  Coins & XP Cutoff: {format12HourDateTime(effectiveRewardDeadline)}
+                                </div>
+                              )}
+                              <div className="flex items-center gap-1">
+                                <Clock size={14} />
+                                24h Streak / Close: {format12HourDateTime(problem.deadline)}
+                              </div>
                             </div>
                           </div>
 

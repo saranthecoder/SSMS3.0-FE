@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import axios from 'axios';
 import Swal from 'sweetalert2';
-import { Plus, Code, Link as LinkIcon, Loader2, RefreshCw, Search, Clock, Edit, Trash2, CheckCircle, Layers } from 'lucide-react';
+import { Plus, Code, Link as LinkIcon, Loader2, RefreshCw, Search, Clock, Edit, Trash2, CheckCircle, Layers, Coins } from 'lucide-react';
 import Loader from '../../components/Loader';
 import ClusterBadge from '../../components/ClusterBadge';
 
@@ -29,7 +29,8 @@ const AdminLeetcode = () => {
     problemLink: '',
     batchId: '',
     clusterId: '',
-    scheduledAt: ''
+    scheduledAt: '',
+    rewardDeadline: ''
   });
   const [pastProblems, setPastProblems] = useState([]);
   const [searchTerm, setSearchTerm] = useState('');
@@ -82,6 +83,13 @@ const AdminLeetcode = () => {
   }, [socket, formData.batchId, fetchBatchData]);
 
 
+  const setQuickRewardPreset = (hours) => {
+    const baseTime = formData.scheduledAt ? new Date(formData.scheduledAt) : new Date();
+    if (isNaN(baseTime.getTime())) return;
+    const target = new Date(baseTime.getTime() + hours * 60 * 60 * 1000);
+    setFormData(prev => ({ ...prev, rewardDeadline: formatLocalISO(target) }));
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setSubmitting(true);
@@ -89,7 +97,8 @@ const AdminLeetcode = () => {
       const payload = {
         ...formData,
         clusterId: formData.clusterId || null,
-        scheduledAt: formData.scheduledAt ? new Date(formData.scheduledAt).toISOString() : null
+        scheduledAt: formData.scheduledAt ? new Date(formData.scheduledAt).toISOString() : null,
+        rewardDeadline: formData.rewardDeadline ? new Date(formData.rewardDeadline).toISOString() : null
       };
       await axios.post('/leetcode', payload);
       const isScheduled = !!formData.scheduledAt;
@@ -97,10 +106,10 @@ const AdminLeetcode = () => {
         'Success',
         isScheduled
           ? 'LeetCode problem scheduled successfully.'
-          : 'LeetCode problem allocated successfully. Deadline set to 24 hours from now.',
+          : 'LeetCode problem allocated successfully. 24-hour streak & submission window active.',
         'success'
       );
-      setFormData({ ...formData, title: '', problemLink: '', scheduledAt: '' });
+      setFormData({ ...formData, title: '', problemLink: '', scheduledAt: '', rewardDeadline: '' });
       fetchBatchData(formData.batchId);
     } catch (error) {
       Swal.fire('Error', error.response?.data?.message || 'Could not allocate problem.', 'error');
@@ -137,9 +146,10 @@ const AdminLeetcode = () => {
       `<option value="" ${!currentCId ? 'selected' : ''}>Entire Batch (All Clusters)</option>`,
       ...clusters.map(c => `<option value="${c._id}" ${currentCId === c._id ? 'selected' : ''}>${c.name}</option>`)
     ].join('');
+    const hasCustomRewardDeadline = problem.rewardDeadline && new Date(problem.rewardDeadline).getTime() < new Date(problem.deadline).getTime();
 
     const { value: formValues } = await Swal.fire({
-      title: 'Edit Challenge Target & Schedule',
+      title: 'Edit Challenge Target & Deadlines',
       html: `
         <div class="text-left space-y-3">
           <div>
@@ -150,6 +160,11 @@ const AdminLeetcode = () => {
             <label class="block text-xs font-bold text-slate-500 uppercase mb-1">Release Schedule (Optional)</label>
             <input type="datetime-local" id="swal-scheduled-at" class="swal2-input !m-0 !w-full" value="${problem.scheduledAt ? formatLocalISO(problem.scheduledAt) : ''}">
           </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-500 uppercase mb-1">Coins & XP Deadline (Optional)</label>
+            <input type="datetime-local" id="swal-reward-deadline" class="swal2-input !m-0 !w-full" value="${hasCustomRewardDeadline ? formatLocalISO(problem.rewardDeadline) : ''}">
+            <p class="text-[11px] text-slate-400 mt-1">Leave empty to keep Coins & XP open until the 24h streak/submission close.</p>
+          </div>
         </div>
       `,
       focusConfirm: false,
@@ -159,21 +174,23 @@ const AdminLeetcode = () => {
       cancelButtonColor: '#64748b',
       preConfirm: () => ({
         clusterId: document.getElementById('swal-cluster-id').value,
-        scheduledAt: document.getElementById('swal-scheduled-at').value
+        scheduledAt: document.getElementById('swal-scheduled-at').value,
+        rewardDeadline: document.getElementById('swal-reward-deadline').value
       })
     });
 
     if (formValues) {
       try {
         const updatePayload = {
-          clusterId: formValues.clusterId || null
+          clusterId: formValues.clusterId || null,
+          rewardDeadline: formValues.rewardDeadline ? new Date(formValues.rewardDeadline).toISOString() : null
         };
         if (formValues.scheduledAt) {
           updatePayload.scheduledAt = new Date(formValues.scheduledAt).toISOString();
         }
         await axios.put(`/leetcode/${problem._id}`, updatePayload);
         fetchBatchData(formData.batchId);
-        Swal.fire('Updated!', 'Challenge cluster target and schedule updated.', 'success');
+        Swal.fire('Updated!', 'Challenge cluster target and deadlines updated.', 'success');
       } catch (error) {
         Swal.fire('Error', error.response?.data?.message || 'Could not update challenge.', 'error');
       }
@@ -282,6 +299,41 @@ const AdminLeetcode = () => {
                   Leave empty to release immediately. If scheduled, students won't see this challenge until the set time.
                 </p>
               </div>
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="text-sm font-medium text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                    <Coins size={14} className="text-amber-500" /> Coins & XP Deadline (Optional)
+                  </label>
+                  <div className="flex items-center gap-1">
+                    {[2, 6, 12].map(hrs => (
+                      <button
+                        key={hrs}
+                        type="button"
+                        onClick={() => setQuickRewardPreset(hrs)}
+                        className="px-2 py-0.5 text-[10px] font-bold rounded-md bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/50 hover:bg-amber-100 cursor-pointer"
+                      >
+                        +{hrs}h
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => setFormData({ ...formData, rewardDeadline: '' })}
+                      className="px-2 py-0.5 text-[10px] font-bold rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 cursor-pointer"
+                    >
+                      24h
+                    </button>
+                  </div>
+                </div>
+                <input
+                  type="datetime-local"
+                  className="input-field"
+                  value={formData.rewardDeadline || ''}
+                  onChange={e => setFormData({ ...formData, rewardDeadline: e.target.value })}
+                />
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                  Earn +40 coins & +100 XP before this cutoff. After this (up to 24h), submissions still keep streaks without coins/XP. Defaults to 24h if blank.
+                </p>
+              </div>
               
               <div className="pt-2">
                 <button type="submit" disabled={submitting} className="btn-primary w-full flex justify-center items-center gap-2">
@@ -290,7 +342,7 @@ const AdminLeetcode = () => {
                 </button>
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-2 text-center">
-                Problem will automatically expire in 24 hours.
+                Streak & submission window closes automatically in 24 hours.
               </p>
             </form>
           </div>
@@ -363,13 +415,43 @@ const AdminLeetcode = () => {
                               </a>
                             </div>
                             <div className="flex items-center gap-4 shrink-0 justify-between sm:justify-end w-full sm:w-auto">
-                              <div className="text-left sm:text-right">
-                                <p className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">
-                                  {isScheduled ? 'Release Schedule' : 'Deadline'}
-                                </p>
-                                <p className="text-xs font-bold text-slate-700 dark:text-slate-300 mt-0.5">
-                                  {new Date(isScheduled ? p.scheduledAt : p.deadline).toLocaleString()}
-                                </p>
+                              <div className="text-left sm:text-right space-y-0.5">
+                                {isScheduled ? (
+                                  <>
+                                    <p className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">
+                                      Release Schedule
+                                    </p>
+                                    <p className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                                      {new Date(p.scheduledAt).toLocaleString()}
+                                    </p>
+                                    {p.rewardDeadline && new Date(p.rewardDeadline).getTime() < new Date(p.deadline).getTime() && (
+                                      <p className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+                                        Coins/XP cutoff: {new Date(p.rewardDeadline).toLocaleString()}
+                                      </p>
+                                    )}
+                                  </>
+                                ) : (
+                                  <>
+                                    {p.rewardDeadline && new Date(p.rewardDeadline).getTime() < new Date(p.deadline).getTime() && (
+                                      <div>
+                                        <p className="text-[10px] font-bold text-amber-500 uppercase tracking-wider">
+                                          Coins & XP Cutoff
+                                        </p>
+                                        <p className="text-xs font-bold text-amber-600 dark:text-amber-400">
+                                          {new Date(p.rewardDeadline).toLocaleString()}
+                                        </p>
+                                      </div>
+                                    )}
+                                    <div>
+                                      <p className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">
+                                        24h Streak / Close
+                                      </p>
+                                      <p className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                                        {new Date(p.deadline).toLocaleString()}
+                                      </p>
+                                    </div>
+                                  </>
+                                )}
                               </div>
                               <div className="flex items-center gap-1 ml-auto sm:ml-0">
                                 {isScheduled && (

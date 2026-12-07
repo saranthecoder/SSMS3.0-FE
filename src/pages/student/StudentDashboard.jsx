@@ -312,16 +312,41 @@ const StudentDashboard = () => {
     setSubmittingLeetcode(true);
     try {
       const { data } = await axios.post(`/leetcode/${problemId}/submit`, { solutionLink: linkToSubmit });
-      Swal.fire('Success', 'LeetCode solution submitted! Streak updated.', 'success');
+      if (data.rewardEarned === false) {
+        Swal.fire(
+          'Submitted (Streak Maintained)',
+          'Solution saved! Your streak is maintained, though the Coins & XP deadline had passed.',
+          'info'
+        );
+      } else {
+        Swal.fire(
+          'Success',
+          `LeetCode solution submitted! +${data.coinsEarned ?? 40} coins, +${data.xpEarned ?? 100} XP & streak updated.`,
+          'success'
+        );
+      }
       if (data?.user && updateUser) {
         updateUser({
           ...user,
           leetcodeStreak: data.user.leetcodeStreak,
-          totalLeetcodeSubmissions: data.user.totalLeetcodeSubmissions
+          totalLeetcodeSubmissions: data.user.totalLeetcodeSubmissions,
+          ...(data.user.coins !== undefined ? { coins: data.user.coins } : {}),
+          ...(data.user.xp !== undefined ? { xp: data.user.xp } : {}),
+          ...(data.user.level !== undefined ? { level: data.user.level } : {})
         });
       }
       // Update UI state and refresh live coins/streak/rank
-      setActiveLeetcode(prev => prev.map(p => p._id === problemId ? { ...p, isSubmitted: true } : p));
+      setActiveLeetcode(prev => prev.map(p => (
+        p._id === problemId
+          ? {
+              ...p,
+              isSubmitted: true,
+              rewardEligible: Boolean(data.rewardEarned),
+              coinsAwarded: data.coinsEarned ?? 0,
+              xpAwarded: data.xpEarned ?? 0
+            }
+          : p
+      )));
       setLeetcodeLinks(prev => ({ ...prev, [problemId]: '' }));
       if (fetchCounts) fetchCounts();
       fetchAnalytics();
@@ -1392,19 +1417,24 @@ const StudentDashboard = () => {
               );
             }
 
-            // Calculate remaining time
+            // Calculate remaining times for reward cutoff & 24h close
             const now = new Date();
             const deadline = new Date(problem.deadline);
+            const rewardDeadline = new Date(problem.rewardDeadline || problem.deadline);
+            const hasSeparateRewardWindow = rewardDeadline.getTime() < deadline.getTime();
+            const isRewardOpen = now <= rewardDeadline;
             const diffHours = Math.max(0, Math.floor((deadline - now) / (1000 * 60 * 60)));
             const diffMins = Math.max(0, Math.floor(((deadline - now) % (1000 * 60 * 60)) / (1000 * 60)));
-            
+            const rewHours = Math.max(0, Math.floor((rewardDeadline - now) / (1000 * 60 * 60)));
+            const rewMins = Math.max(0, Math.floor(((rewardDeadline - now) % (1000 * 60 * 60)) / (1000 * 60)));
+
             return (
               <div key={problem._id} className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-orange-500 to-red-600 p-6 text-white border-t border-white/40 border-b-[3px] border-black/20 shadow-lg shadow-orange-500/40 hover:-translate-y-1 active:translate-y-1 active:border-b-0 transition-all group">
                 <div className="absolute top-0 right-0 w-32 h-32 bg-white/20 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none"></div>
                 
                 <div className="relative z-10 flex flex-col h-full justify-between">
                   <div>
-                    <div className="flex justify-between items-start mb-2">
+                    <div className="flex justify-between items-start gap-2 mb-2">
                       <h3 className="font-bold text-lg text-white flex items-center gap-2 flex-wrap drop-shadow-sm">
                         <svg className="text-white drop-shadow-sm" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>
                         Daily LeetCode Challenge
@@ -1417,12 +1447,30 @@ const StudentDashboard = () => {
                         )}
                       </h3>
                       {!problem.isSubmitted && (
-                        <div className="bg-white/20 text-white text-xs font-bold px-2 py-1 rounded border border-white/30 flex items-center gap-1 shadow-[inset_0_1px_2px_rgba(255,255,255,0.4)]">
-                          <Clock size={12} /> {diffHours}h {diffMins}m left
+                        <div className="flex flex-col items-end gap-1 shrink-0">
+                          {hasSeparateRewardWindow && (
+                            <div className={`text-[11px] font-bold px-2 py-0.5 rounded border flex items-center gap-1 ${
+                              isRewardOpen
+                                ? 'bg-amber-300/25 text-amber-100 border-amber-200/40'
+                                : 'bg-black/25 text-white/75 border-white/20'
+                            }`}>
+                              <Clock size={11} />
+                              {isRewardOpen
+                                ? `Coins & XP: ${rewHours}h ${rewMins}m`
+                                : 'Coins & XP Ended'}
+                            </div>
+                          )}
+                          <div className="bg-white/20 text-white text-xs font-bold px-2 py-1 rounded border border-white/30 flex items-center gap-1 shadow-[inset_0_1px_2px_rgba(255,255,255,0.4)]">
+                            <Clock size={12} /> Streak Close: {diffHours}h {diffMins}m
+                          </div>
                         </div>
                       )}
                     </div>
-                    <p className="text-orange-100 text-sm mb-4 drop-shadow-sm">Complete today's problem to maintain your streak!</p>
+                    <p className="text-orange-100 text-sm mb-4 drop-shadow-sm">
+                      {hasSeparateRewardWindow && !isRewardOpen && !problem.isSubmitted
+                        ? 'Coins & XP window ended — submit before 24h close to keep your streak!'
+                        : "Complete today's problem on time for +40 coins, +100 XP & streak!"}
+                    </p>
                     <a href={problem.problemLink} target="_blank" rel="noreferrer" className="text-xl font-bold text-white hover:text-orange-200 transition-colors hover:underline mb-6 block drop-shadow-sm">
                       {problem.title}
                     </a>
@@ -1431,7 +1479,9 @@ const StudentDashboard = () => {
                   {problem.isSubmitted ? (
                     <div className="bg-white/20 border border-white/30 shadow-inner rounded-xl p-3 flex items-center gap-3 text-white font-bold">
                       <CheckCircle size={20} />
-                      Challenge Completed! Streak Maintained.
+                      {problem.rewardEligible === false
+                        ? 'Submitted! Streak Maintained (after Coins & XP cutoff).'
+                        : 'Challenge Completed! Streak & Rewards Maintained.'}
                     </div>
                   ) : (
                     <div className="flex gap-3 items-center">

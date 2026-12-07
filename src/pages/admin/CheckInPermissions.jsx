@@ -22,6 +22,8 @@ const CheckInPermissions = () => {
   const [todayAttendances, setTodayAttendances] = useState([]);
   const [selectedStudents, setSelectedStudents] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [hasLoadedBatchData, setHasLoadedBatchData] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [grantingAccess, setGrantingAccess] = useState(false);
   const [savingWorkload, setSavingWorkload] = useState(false);
   const [isWorkloadLocked, setIsWorkloadLocked] = useState(true);
@@ -76,11 +78,17 @@ const CheckInPermissions = () => {
       const [batchesRes] = await Promise.all([
         axios.get('/batches')
       ]);
-      setBatches(batchesRes.data);
+      const fetchedBatches = Array.isArray(batchesRes.data) ? batchesRes.data : [];
+      setBatches(fetchedBatches);
+      // Keep loading=true until initial batch settings & students finish when batches exist
+      if (fetchedBatches.length === 0) {
+        setLoading(false);
+        setHasLoadedBatchData(true);
+      }
     } catch (error) {
       console.error('Error fetching batches:', error);
-    } finally {
       setLoading(false);
+      setHasLoadedBatchData(true);
     }
   };
 
@@ -172,6 +180,7 @@ const CheckInPermissions = () => {
       console.error('Error fetching students and access grants:', error);
     } finally {
       setLoading(false);
+      setHasLoadedBatchData(true);
     }
   };
 
@@ -539,6 +548,7 @@ const CheckInPermissions = () => {
   const refreshAccessGrants = async () => {
     if (!effectiveBatchId) return;
     try {
+      setRefreshing(true);
       const [studentsRes, accessRes] = await Promise.all([
         axios.get(`/auth/students?batchId=${effectiveBatchId}`).catch(() => ({ data: allStudents })),
         axios.get(`/checkin-access/today?batchId=${effectiveBatchId}&clusterId=${selectedClusterKey}`).catch(() => ({ data: [] }))
@@ -567,6 +577,8 @@ const CheckInPermissions = () => {
       applyWorkloadFromMap(selectedClusterKey, wlMap);
     } catch (err) {
       console.error('Error refreshing access grants:', err);
+    } finally {
+      setRefreshing(false);
     }
   };
 
@@ -660,6 +672,27 @@ const CheckInPermissions = () => {
     return { present, absent, inProgress, onSite, wfh, none, leave: todayLeaves.length };
   }, [allStudents, accessGrants, todayLeaves, todayAttendances]);
 
+  const { clusterCountFallbackMap, unassignedCount } = useMemo(() => {
+    const map = new Map();
+    let unassigned = 0;
+    for (const st of allStudents) {
+      if (st.clusterId) {
+        map.set(st.clusterId, (map.get(st.clusterId) || 0) + 1);
+      } else {
+        unassigned += 1;
+      }
+    }
+    return { clusterCountFallbackMap: map, unassignedCount: unassigned };
+  }, [allStudents]);
+
+  const getClusterStudentCount = (cluster) => {
+    if (!cluster) return 0;
+    if (typeof cluster.studentCount === 'number' && cluster.studentCount > 0) {
+      return cluster.studentCount;
+    }
+    return clusterCountFallbackMap.get(cluster._id) ?? cluster.studentCount ?? 0;
+  };
+
   // Filter students based on search and access filter
   const selectedIdSet = new Set(selectedStudents);
   const sortSelectedToTop = selectAllPrevTasksCompleted || selectPresentYesterday;
@@ -734,7 +767,9 @@ const CheckInPermissions = () => {
     return 0;
   });
 
-  if (loading && batches.length === 0) return <Loader />;
+  if (!hasLoadedBatchData || (loading && batches.length === 0)) {
+    return <Loader text="Loading settings..." />;
+  }
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-12">
@@ -751,9 +786,11 @@ const CheckInPermissions = () => {
         </div>
         <button
           onClick={refreshAccessGrants}
-          className="flex items-center gap-1.5 px-3.5 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-xl text-xs font-bold transition-all self-start md:self-auto cursor-pointer"
+          disabled={refreshing || loading}
+          className="flex items-center gap-1.5 px-3.5 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-xl text-xs font-bold transition-all self-start md:self-auto cursor-pointer disabled:opacity-60"
         >
-          <RefreshCw size={14} /> Refresh
+          <RefreshCw size={14} className={refreshing || loading ? 'animate-spin' : ''} />
+          {refreshing || loading ? 'Loading Settings...' : 'Refresh'}
         </button>
       </div>
 
@@ -765,11 +802,16 @@ const CheckInPermissions = () => {
               <Layers size={22} />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-lg font-black tracking-tight text-white">Daily Workload Record</h2>
                 <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
                   Today's Benchmark
                 </span>
+                {(loading || refreshing) && (
+                  <span className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-400/30">
+                    <Loader2 size={11} className="animate-spin" /> Loading settings...
+                  </span>
+                )}
               </div>
               <p className="text-xs text-slate-400 mt-0.5">
                 Set minimum and maximum hours allocated today. Stored in student dashboard for exact workload cross-verification.
@@ -793,7 +835,7 @@ const CheckInPermissions = () => {
 
             <button
               onClick={handleSaveWorkload}
-              disabled={isWorkloadLocked || savingWorkload || grantingAccess}
+              disabled={isWorkloadLocked || savingWorkload || grantingAccess || loading}
               className="px-5 py-2.5 text-xs font-black bg-emerald-500 hover:bg-emerald-600 text-white rounded-xl shadow-lg shadow-emerald-500/25 transition-all cursor-pointer flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed hover:shadow-xl hover:-translate-y-0.5 active:translate-y-0 disabled:hover:translate-y-0"
               title={isWorkloadLocked ? 'Unlock workload settings first to save changes' : 'Save Daily Workload Record'}
             >
@@ -845,7 +887,7 @@ const CheckInPermissions = () => {
                   }`}
                 >
                   <span>{cl.name}</span>
-                  <span className="text-[10px] opacity-80">({cl.studentCount || 0})</span>
+                  <span className="text-[10px] opacity-80">({getClusterStudentCount(cl)})</span>
                   {clWl ? (
                     <span className="text-[9px] font-black px-1.5 py-0.2 rounded bg-black/30 text-emerald-300">
                       {clWl.onsiteAllocated ? `OS ${clWl.onsiteMinHours}h` : 'No OS'} • {clWl.wfhAllocated ? `WFH ${clWl.wfhMinHours}h` : 'No WFH'}
@@ -1129,9 +1171,9 @@ const CheckInPermissions = () => {
                 >
                   <option value="all">All Clusters ({allStudents.length})</option>
                   {clusters.map(c => (
-                    <option key={c._id} value={c._id}>{c.name} ({c.studentCount || 0})</option>
+                    <option key={c._id} value={c._id}>{c.name} ({getClusterStudentCount(c)})</option>
                   ))}
-                  <option value="unassigned">Unassigned</option>
+                  <option value="unassigned">Unassigned ({unassignedCount})</option>
                 </select>
               )}
               <span className="text-xs font-bold text-slate-400 uppercase tracking-wider hidden sm:inline">Sort:</span>
@@ -1389,7 +1431,11 @@ const CheckInPermissions = () => {
         </div>
 
         {/* Student Grid list with Workload Verification */}
-        {filteredStudents.length === 0 ? (
+        {loading ? (
+          <div className="py-12 bg-slate-50 dark:bg-slate-900/10 rounded-3xl border border-dashed border-slate-200 dark:border-slate-800">
+            <Loader text="Loading settings & students..." />
+          </div>
+        ) : filteredStudents.length === 0 ? (
           <div className="text-center py-12 bg-slate-50 dark:bg-slate-900/10 rounded-3xl border border-dashed border-slate-200 dark:border-slate-800">
             <Users className="w-10 h-10 text-slate-400 mx-auto mb-3" />
             <p className="font-bold text-slate-800 dark:text-slate-200">No Students Found</p>
