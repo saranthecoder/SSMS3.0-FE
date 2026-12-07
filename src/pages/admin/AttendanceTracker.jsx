@@ -5,6 +5,11 @@ import SkeletonLoader from '../../components/SkeletonLoader';
 import ClusterBadge from '../../components/ClusterBadge';
 import { Check, Clock, X, XCircle, Filter, ArrowUpDown, ArrowUp, ArrowDown, RefreshCw, Calendar, AlertTriangle } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import {
+  buildDateTargetMaps,
+  resolveDateMetaForCluster,
+  computeDayWorkloadDetail
+} from '../../utils/attendanceTargetResolver';
 
 const AttendanceTracker = () => {
   const { user, selectedBatchId, batchesList, socket } = useAuth();
@@ -106,100 +111,29 @@ const AttendanceTracker = () => {
     return `${m}m`;
   };
 
-  // Determine each date's target On-Site / WFH min workload from logs on that date
-  const dateTargetsMap = useMemo(() => {
+  const studentClusterMap = useMemo(() => {
     const map = {};
-    attendanceData.forEach(r => {
-      if (!r.date) return;
-      if (!map[r.date]) {
-        map[r.date] = {
-          onsiteMinHours: r.onsiteMinHours || 2,
-          wfhMinHours: r.wfhMinHours || 3,
-          onsiteAllocated: Boolean(r.onsiteAllocated || r.onsiteSeconds > 0),
-          wfhAllocated: Boolean(r.wfhAllocated || r.wfhSeconds > 0)
-        };
-      } else {
-        if (r.onsiteAllocated) map[r.date].onsiteAllocated = true;
-        if (r.wfhAllocated) map[r.date].wfhAllocated = true;
-        if (r.onsiteMinHours && r.onsiteMinHours > map[r.date].onsiteMinHours) map[r.date].onsiteMinHours = r.onsiteMinHours;
-        if (r.wfhMinHours && r.wfhMinHours > map[r.date].wfhMinHours) map[r.date].wfhMinHours = r.wfhMinHours;
-      }
+    students.forEach(s => {
+      if (s && s._id) map[s._id.toString()] = s.clusterId || 'batch';
     });
     return map;
+  }, [students]);
+
+  // Determine each cluster & date's target On-Site / WFH min workload without mixing clusters
+  const { clusterDateTargetsMap, dateTargetsMap } = useMemo(() => {
+    return buildDateTargetMaps(attendanceData);
   }, [attendanceData]);
 
   // Compute detailed On-Site & WFH workload completion + overall day status
   const getDayWorkloadDetail = (studentId, dateStr) => {
     const record = attendanceMap[studentId]?.[dateStr];
-    const dateMeta = dateTargetsMap[dateStr] || { onsiteMinHours: 2, wfhMinHours: 3, onsiteAllocated: true, wfhAllocated: false };
-
-    if (!record) {
-      return {
-        hasRecord: false,
-        status: 'Absent',
-        onsiteAllocated: dateMeta.onsiteAllocated,
-        wfhAllocated: dateMeta.wfhAllocated,
-        onsiteSeconds: 0,
-        wfhSeconds: 0,
-        onsiteMinHours: dateMeta.onsiteMinHours,
-        wfhMinHours: dateMeta.wfhMinHours,
-        onsiteMet: !dateMeta.onsiteAllocated,
-        wfhMet: !dateMeta.wfhAllocated,
-        bothMet: false
-      };
-    }
-
-    const onsiteAlloc = Boolean(record.onsiteAllocated || dateMeta.onsiteAllocated || (record.onsiteSeconds || 0) > 0);
-    const wfhAlloc = Boolean(record.wfhAllocated || dateMeta.wfhAllocated || (record.wfhSeconds || 0) > 0);
-    const onsiteMin = Math.max(record.onsiteMinHours || 0, dateMeta.onsiteMinHours || 0) || 2;
-    const wfhMin = Math.max(record.wfhMinHours || 0, dateMeta.wfhMinHours || 0) || 3;
-    const onsiteSecs = record.onsiteSeconds || 0;
-    const wfhSecs = record.wfhSeconds || 0;
-
-    // Fallback for legacy logs where neither allocation flag is explicitly stored
-    const effOnsiteAlloc = onsiteAlloc || (!wfhAlloc && record.accessType !== 'wfh');
-    const effWfhAlloc = wfhAlloc || (!onsiteAlloc && record.accessType === 'wfh');
-
-    const onsiteMet = !effOnsiteAlloc || onsiteSecs >= (onsiteMin * 3600);
-    const wfhMet = !effWfhAlloc || wfhSecs >= (wfhMin * 3600);
-    const bothMet = onsiteMet && wfhMet;
-
-    let status = 'Absent';
-    const onsiteMax = record.onsiteMaxHours || record.maxValidHours || 10;
-    const wfhMax = record.wfhMaxHours || record.maxValidHours || 10;
-    const isOvertime = (onsiteSecs / 3600) > onsiteMax || (wfhSecs / 3600) > wfhMax;
-
-    if (record.manualOverride && !record.isActive && record.status && record.status !== 'In Progress') {
-      status = record.status;
-    } else if (record.status === 'Leave' || (record.isLeave && (record.leaveHours || 0) === 0)) {
-      status = 'Leave';
-    } else if (record.status === 'Invalid' || isOvertime) {
-      status = 'Invalid';
-    } else if (bothMet && (onsiteSecs > 0 || wfhSecs > 0 || (record.leaveHours || 0) > 0)) {
-      status = 'Present';
-    } else if (record.isActive) {
-      status = 'In Progress';
-    } else if (record.status === 'Present' && bothMet) {
-      status = 'Present';
-    } else {
-      status = 'Absent';
-    }
-
-    return {
-      hasRecord: true,
-      status,
-      manualOverride: Boolean(record.manualOverride),
-      onsiteAllocated: effOnsiteAlloc,
-      wfhAllocated: effWfhAlloc,
-      onsiteSeconds: onsiteSecs,
-      wfhSeconds: wfhSecs,
-      onsiteMinHours: onsiteMin,
-      wfhMinHours: wfhMin,
-      onsiteMet,
-      wfhMet,
-      bothMet,
-      isActive: Boolean(record.isActive)
-    };
+    return computeDayWorkloadDetail({
+      record,
+      studentClusterId: studentClusterMap[studentId?.toString()] || 'batch',
+      dateStr,
+      clusterDateTargetsMap,
+      dateTargetsMap
+    });
   };
 
   // Helper to determine cell attendance status
@@ -243,7 +177,7 @@ const AttendanceTracker = () => {
       summary[date] = { present, total, pct };
     });
     return summary;
-  }, [uniqueAttendanceDates, students, attendanceMap, dateTargetsMap]);
+  }, [uniqueAttendanceDates, students, attendanceMap, clusterDateTargetsMap, dateTargetsMap, studentClusterMap]);
 
   // Overall Attendance % calculation (excludes today)
   const getAttendanceOverallPercentage = (studentId) => {
@@ -801,7 +735,9 @@ const AttendanceTracker = () => {
                     </div>
                   </th>
                   {uniqueAttendanceDates.map(date => {
-                    const dateMeta = dateTargetsMap[date];
+                    const dateMeta = filterCluster !== 'all'
+                      ? resolveDateMetaForCluster({ dateStr: date, clusterId: filterCluster, clusterDateTargetsMap, dateTargetsMap })
+                      : dateTargetsMap[date];
                     const daySummary = dateOverallSummaryMap[date];
                     return (
                       <th 
