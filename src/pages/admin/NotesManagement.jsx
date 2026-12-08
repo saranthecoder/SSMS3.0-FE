@@ -314,13 +314,17 @@ const NotesManagement = () => {
                 key={note._id} 
                 className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 p-6 rounded-3xl shadow-sm hover:shadow-xl hover:-translate-y-1 transition-all duration-300 flex flex-col justify-between group relative overflow-hidden text-left"
               >
-                <div>
+                <div className="min-w-0">
                   {/* Top Badges */}
-                  <div className="flex justify-between items-center gap-2 mb-4">
-                    <span className="text-[10px] font-black uppercase px-2.5 py-1 bg-slate-100 dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded-xl flex items-center gap-1.5 shrink-0">
-                      <Layers size={11} className="text-emerald-500" /> {note.batchId ? (note.batchId.batchName || note.batchId.name) : '🌐 Global Notes'}
+                  <div className="flex items-center justify-between gap-2 mb-4 min-w-0">
+                    <span
+                      title={note.batchId ? (note.batchId.batchName || note.batchId.name) : 'Global Notes'}
+                      className="min-w-0 text-[10px] font-black uppercase px-2.5 py-1 bg-slate-100 dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded-xl inline-flex items-center gap-1.5"
+                    >
+                      <Layers size={11} className="text-emerald-500 shrink-0" />
+                      <span className="truncate">{note.batchId ? (note.batchId.batchName || note.batchId.name) : '🌐 Global Notes'}</span>
                     </span>
-                    <span className={`text-[10px] font-black uppercase px-2.5 py-1 rounded-xl border ${resType.color} shrink-0`}>
+                    <span className={`text-[10px] font-black uppercase px-2.5 py-1 rounded-xl border ${resType.color} shrink-0 whitespace-nowrap`}>
                       {resType.name}
                     </span>
                   </div>
@@ -342,9 +346,12 @@ const NotesManagement = () => {
 
                   {/* Details Footer */}
                   <div className="space-y-1.5 text-[11px] font-bold text-slate-500 dark:text-slate-400 pt-3 border-t border-slate-100 dark:border-slate-800/80">
-                    <div className="flex justify-between items-center">
-                      <span className="flex items-center gap-1.5"><User size={13} className="text-slate-400" /> By: <strong className="text-slate-800 dark:text-slate-200">{note.uploadedBy?.name || 'Admin'}</strong></span>
-                      <span className="flex items-center gap-1 text-[10px] text-slate-400"><Calendar size={12} /> {formatDate(note.createdAt)}</span>
+                    <div className="flex justify-between items-center gap-2 min-w-0">
+                      <span className="flex items-center gap-1.5 min-w-0 truncate">
+                        <User size={13} className="text-slate-400 shrink-0" />
+                        <span className="truncate">By: <strong className="text-slate-800 dark:text-slate-200">{note.uploadedBy?.name || 'Admin'}</strong></span>
+                      </span>
+                      <span className="flex items-center gap-1 text-[10px] text-slate-400 shrink-0 whitespace-nowrap"><Calendar size={12} /> {formatDate(note.createdAt)}</span>
                     </div>
                   </div>
                 </div>
