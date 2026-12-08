@@ -131,9 +131,26 @@ const CheckInPermissions = () => {
     }
   };
 
-  const handleSelectWorkloadCluster = (nextKey) => {
+  const handleSelectWorkloadCluster = (nextKey, syncFilter = true) => {
     setSelectedClusterKey(nextKey);
     applyWorkloadFromMap(nextKey, workloadsByCluster);
+    if (syncFilter) {
+      const nextFilter = nextKey === 'batch' ? 'all' : nextKey;
+      setClusterFilter(nextFilter);
+      setSelectAllPrevTasksCompleted(false);
+      setSelectPresentYesterday(false);
+      setSelectedStudents([]);
+    }
+  };
+
+  const handleClusterFilterChange = (nextFilter) => {
+    setClusterFilter(nextFilter);
+    setSelectAllPrevTasksCompleted(false);
+    setSelectPresentYesterday(false);
+    setSelectedStudents([]);
+    const nextWorkloadKey = (nextFilter === 'all' || nextFilter === 'unassigned') ? 'batch' : nextFilter;
+    setSelectedClusterKey(nextWorkloadKey);
+    applyWorkloadFromMap(nextWorkloadKey, workloadsByCluster);
   };
 
   const fetchBatchStudentsAndAccess = async (targetBatchId) => {
@@ -175,6 +192,9 @@ const CheckInPermissions = () => {
         ? 'batch'
         : selectedClusterKey;
       if (activeKey !== selectedClusterKey) setSelectedClusterKey(activeKey);
+      if (clusterFilter !== 'all' && clusterFilter !== 'unassigned' && !batchClusters.some(c => c._id === clusterFilter)) {
+        setClusterFilter('all');
+      }
       applyWorkloadFromMap(activeKey, wlMap);
     } catch (error) {
       console.error('Error fetching students and access grants:', error);
@@ -341,6 +361,7 @@ const CheckInPermissions = () => {
       const { data } = await axios.post('/checkin-access/activate-workload', {
         batchId: effectiveBatchId,
         clusterId: selectedClusterKey === 'batch' ? null : selectedClusterKey,
+        respectClusterWorkloads: selectedClusterKey === 'batch',
         studentIds: selectedStudents,
         onsiteAllocated: dailyWorkload.onsiteAllocated,
         onsiteMinHours: Number(dailyWorkload.onsiteMinHours) || 4,
@@ -398,6 +419,8 @@ const CheckInPermissions = () => {
         studentIds: selectedStudents,
         accessType,
         batchId: effectiveBatchId,
+        clusterId: selectedClusterKey === 'batch' ? null : selectedClusterKey,
+        respectClusterWorkloads: selectedClusterKey === 'batch',
         workHours: effMin,
         minHours: effMin,
         maxHours: effMax,
@@ -516,6 +539,8 @@ const CheckInPermissions = () => {
         studentIds: targetStudents,
         accessType,
         batchId: effectiveBatchId,
+        clusterId: selectedClusterKey === 'batch' ? null : selectedClusterKey,
+        respectClusterWorkloads: selectedClusterKey === 'batch',
         workHours: effMin,
         minHours: effMin,
         maxHours: effMax,
@@ -640,6 +665,16 @@ const CheckInPermissions = () => {
     return true;
   };
 
+  const clusterScopedStudents = useMemo(() => {
+    if (clusterFilter === 'unassigned') {
+      return allStudents.filter(s => !s.clusterId);
+    }
+    if (clusterFilter !== 'all') {
+      return allStudents.filter(s => (s.clusterId || '') === clusterFilter);
+    }
+    return allStudents;
+  }, [allStudents, clusterFilter]);
+
   const statusCounts = useMemo(() => {
     let present = 0;
     let absent = 0;
@@ -647,8 +682,9 @@ const CheckInPermissions = () => {
     let onSite = 0;
     let wfh = 0;
     let none = 0;
+    let leaveCount = 0;
 
-    allStudents.forEach(student => {
+    clusterScopedStudents.forEach(student => {
       const att = getStudentAttendance(student._id);
       const leave = getStudentLeave(student._id);
       const access = getStudentAccess(student._id);
@@ -659,7 +695,7 @@ const CheckInPermissions = () => {
       else none++;
 
       if (leave) {
-        // on leave
+        leaveCount++;
       } else if (att) {
         if (att.status === 'Present') present++;
         else if (att.isActive || att.status === 'In Progress') inProgress++;
@@ -669,8 +705,42 @@ const CheckInPermissions = () => {
       }
     });
 
-    return { present, absent, inProgress, onSite, wfh, none, leave: todayLeaves.length };
-  }, [allStudents, accessGrants, todayLeaves, todayAttendances]);
+    return { total: clusterScopedStudents.length, present, absent, inProgress, onSite, wfh, none, leave: leaveCount };
+  }, [clusterScopedStudents, accessGrants, todayLeaves, todayAttendances]);
+
+  const scopedEligibilitySummary = useMemo(() => {
+    let completedAllPrevTasksCount = 0;
+    let presentYesterdayCount = 0;
+    let minPrevTasks = Infinity;
+    let maxPrevTasks = 0;
+
+    for (const student of clusterScopedStudents) {
+      const info = eligibilityByStudent[student._id];
+      if (!info) continue;
+      if (info.completedAllPrevTasks) completedAllPrevTasksCount += 1;
+      if (info.presentYesterday) presentYesterdayCount += 1;
+      const tot = Number(info.totalPrevTasks || 0);
+      if (tot < minPrevTasks) minPrevTasks = tot;
+      if (tot > maxPrevTasks) maxPrevTasks = tot;
+    }
+
+    if (minPrevTasks === Infinity) minPrevTasks = Number(eligibilitySummary.totalPrevTasks || 0);
+    if (clusterScopedStudents.length === 0) maxPrevTasks = 0;
+
+    let prevTasksSubtitle = 'No previous tasks assigned';
+    if (maxPrevTasks > 0) {
+      prevTasksSubtitle = minPrevTasks === maxPrevTasks
+        ? `Students who submitted all ${minPrevTasks} cluster previous task(s)`
+        : `Students who submitted all cluster previous tasks (${minPrevTasks}–${maxPrevTasks} by cluster)`;
+    }
+
+    return {
+      completedAllPrevTasksCount,
+      presentYesterdayCount,
+      prevTasksSubtitle,
+      yesterdayDateStr: eligibilitySummary.yesterdayDateStr
+    };
+  }, [clusterScopedStudents, eligibilityByStudent, eligibilitySummary]);
 
   const { clusterCountFallbackMap, unassignedCount } = useMemo(() => {
     const map = new Map();
@@ -1166,7 +1236,7 @@ const CheckInPermissions = () => {
                 <select
                   className="bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2.5 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
                   value={clusterFilter}
-                  onChange={(e) => setClusterFilter(e.target.value)}
+                  onChange={(e) => handleClusterFilterChange(e.target.value)}
                   title="Filter students by Cluster"
                 >
                   <option value="all">All Clusters ({allStudents.length})</option>
@@ -1200,7 +1270,7 @@ const CheckInPermissions = () => {
             <div className="flex items-center gap-1.5 p-1 bg-slate-100/80 dark:bg-slate-800/80 rounded-xl border border-slate-200/60 dark:border-slate-700/80 shrink-0">
               <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400 px-2 select-none">Status:</span>
               {[
-                { id: 'all', label: `All (${allStudents.length})` },
+                { id: 'all', label: `All (${statusCounts.total})` },
                 { id: 'absent', label: `Absent (${statusCounts.absent})`, isAbsent: true },
                 { id: 'present', label: `Present (${statusCounts.present})`, isPresent: true },
                 { id: 'in-progress', label: `In Progress (${statusCounts.inProgress})`, isInProgress: true },
@@ -1245,7 +1315,7 @@ const CheckInPermissions = () => {
               {[
                 { id: 'on-site', label: `On-Site (${statusCounts.onSite})`, icon: Building2 },
                 { id: 'wfh', label: `WFH (${statusCounts.wfh})`, icon: Home },
-                { id: 'leave', label: `On Leave (${todayLeaves.length})`, icon: Calendar },
+                { id: 'leave', label: `On Leave (${statusCounts.leave})`, icon: Calendar },
                 { id: 'none', label: `No Access (${statusCounts.none})`, icon: ShieldCheck }
               ].map(tab => {
                 const isActive = accessFilter === tab.id;
@@ -1308,12 +1378,12 @@ const CheckInPermissions = () => {
                     <span className="truncate">Completed All Previous Class Tasks</span>
                   </p>
                   <p className="text-[10px] text-slate-500 dark:text-slate-400">
-                    Students who submitted all {eligibilitySummary.totalPrevTasks || 0} previous task(s)
+                    {scopedEligibilitySummary.prevTasksSubtitle}
                   </p>
                 </div>
               </div>
               <span className="text-xs font-black px-2 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 shrink-0">
-                {eligibilitySummary.completedAllPrevTasksCount || 0}
+                {scopedEligibilitySummary.completedAllPrevTasksCount}
               </span>
             </label>
 
@@ -1339,12 +1409,12 @@ const CheckInPermissions = () => {
                     <span className="truncate">Present Students Yesterday</span>
                   </p>
                   <p className="text-[10px] text-slate-500 dark:text-slate-400">
-                    Marked Present on {eligibilitySummary.yesterdayDateStr || 'yesterday'}
+                    Marked Present on {scopedEligibilitySummary.yesterdayDateStr || 'yesterday'}
                   </p>
                 </div>
               </div>
               <span className="text-xs font-black px-2 py-0.5 rounded-lg bg-sky-500/15 text-sky-600 dark:text-sky-400 shrink-0">
-                {eligibilitySummary.presentYesterdayCount || 0}
+                {scopedEligibilitySummary.presentYesterdayCount}
               </span>
             </label>
           </div>

@@ -42,6 +42,10 @@ const getReportSortValue = (r, key) => {
     }
     case 'grade':
       return s.grades?.evaluatedAvailable ? Number(s.grades?.averagePercentage ?? 0) : -1;
+    case 'mockDrives':
+      return s.mockDrives?.evaluatedAvailable
+        ? [Number(s.mockDrives?.averagePercentage ?? 0), Number(s.mockDrives?.totalMarksObtained ?? 0)]
+        : [-1, -1];
     case 'hours':
       return Number(s.workingHours?.onsite?.totalHours ?? 0) + Number(s.workingHours?.wfh?.totalHours ?? 0);
     case 'leetcode': {

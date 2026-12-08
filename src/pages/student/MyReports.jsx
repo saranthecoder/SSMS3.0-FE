@@ -11,6 +11,7 @@ const MyReports = () => {
   const [loading, setLoading] = useState(true);
   const [filterType, setFilterType] = useState('all'); // all, weekly, monthly, cumulative
   const [selectedReport, setSelectedReport] = useState(null);
+  const [loadingReportDetails, setLoadingReportDetails] = useState(false);
 
   const fetchMyReports = async () => {
     setLoading(true);
@@ -30,11 +31,19 @@ const MyReports = () => {
   }, [filterType]);
 
   const handleOpenReport = async (rep) => {
-    try {
-      const { data } = await axios.get(`/reports/${rep._id}`);
-      setSelectedReport(data);
-    } catch (err) {
-      setSelectedReport(rep);
+    setSelectedReport(rep);
+    if (rep?._id && !Array.isArray(rep?.dataSnapshot?.tasks?.details)) {
+      setLoadingReportDetails(true);
+      try {
+        const { data } = await axios.get(`/reports/${rep._id}`);
+        if (data?._id) {
+          setSelectedReport(curr => (curr?._id === data._id ? data : curr));
+        }
+      } catch {
+        // fallback renders available summary
+      } finally {
+        setLoadingReportDetails(false);
+      }
     }
   };
 
@@ -91,6 +100,7 @@ const MyReports = () => {
             const att = snap.attendance || {};
             const tasks = snap.tasks || {};
             const grades = snap.grades || {};
+            const md = snap.mockDrives || {};
 
             return (
               <div
@@ -138,6 +148,21 @@ const MyReports = () => {
                         {grades.evaluatedAvailable ? `${grades.averagePercentage}%` : 'Not Eval'}
                       </span>
                     </div>
+                    <div className="col-span-2 p-2.5 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/60 dark:border-indigo-800/40 flex items-center justify-between">
+                      <div>
+                        <span className="text-[10px] uppercase font-bold text-indigo-500 dark:text-indigo-400 block">Mock Drives Marks</span>
+                        <span className="text-sm font-black text-slate-900 dark:text-white">
+                          {md.evaluatedAvailable
+                            ? `${md.totalMarksObtained}/${md.totalMaxMarks} (${md.averagePercentage}%)`
+                            : (md.totalDrives > 0 ? `Absent (0/${md.totalDrives})` : 'No Drives in Period')}
+                        </span>
+                      </div>
+                      {md.totalDrives > 0 && (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-700/60">
+                          {md.attendedCount ?? 0}/{md.totalDrives} attended
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
 
@@ -165,8 +190,12 @@ const MyReports = () => {
       {selectedReport && (
         <PerformanceReportViewer
           report={selectedReport}
-          onClose={() => setSelectedReport(null)}
+          onClose={() => {
+            setSelectedReport(null);
+            setLoadingReportDetails(false);
+          }}
           canEditFeedback={false}
+          loadingDetails={loadingReportDetails}
         />
       )}
     </div>

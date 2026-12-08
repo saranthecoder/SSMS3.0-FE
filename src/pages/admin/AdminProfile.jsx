@@ -4,8 +4,9 @@ import Swal from 'sweetalert2';
 import { useAuth } from '../../context/AuthContext';
 import Loader from '../../components/Loader';
 import { 
-  User as UserIcon, Mail, Phone, Lock, Save, Loader2, Camera 
+  User as UserIcon, Mail, Phone, Lock, Save, Loader2, Camera, CalendarRange, RotateCcw
 } from 'lucide-react';
+import { getISTDateStr, previewWeekAndDay } from '../../utils/taskSequence';
 
 import ImageCropModal from '../../components/ImageCropModal';
 
@@ -23,6 +24,15 @@ const AdminProfile = () => {
     phone: '',
     password: '',
   });
+  const [tomorrowDate] = useState(() => new Date(Date.now() + 24 * 60 * 60 * 1000));
+  const [seqConfig, setSeqConfig] = useState(() => ({
+    anchorWeek: 1,
+    anchorDay: 1,
+    anchorDateStr: getISTDateStr(),
+    daysPerWeek: 6,
+    autoAdvanceDaily: true
+  }));
+  const [seqDirty, setSeqDirty] = useState(false);
 
   useEffect(() => {
     const fetchProfile = async () => {
@@ -35,6 +45,19 @@ const AdminProfile = () => {
           password: '',
         });
         setProfileImage(data.equippedAvatar || data.profileImage || '');
+        if (data.resolvedTaskSequence || data.taskSequenceConfig) {
+          const resolved = data.resolvedTaskSequence;
+          const rawCfg = data.taskSequenceConfig || {};
+          // Display today's active Week/Day as editable values anchored to today IST once saved
+          setSeqConfig({
+            anchorWeek: resolved?.week ?? rawCfg.anchorWeek ?? 1,
+            anchorDay: resolved?.day ?? rawCfg.anchorDay ?? 1,
+            anchorDateStr: resolved?.dateStr || rawCfg.anchorDateStr || getISTDateStr(),
+            daysPerWeek: rawCfg.daysPerWeek || 6,
+            autoAdvanceDaily: rawCfg.autoAdvanceDaily !== false
+          });
+          setSeqDirty(false);
+        }
       } catch (error) {
         console.error('Error fetching profile:', error);
         Swal.fire('Error', 'Failed to load profile data', 'error');
@@ -105,17 +128,45 @@ const AdminProfile = () => {
     e.preventDefault();
     setSaving(true);
     
-    const updateData = { ...formData };
+    const todayIST = getISTDateStr();
+    const updateData = {
+      ...formData,
+      taskSequenceConfig: {
+        anchorWeek: Math.max(1, Number(seqConfig.anchorWeek) || 1),
+        anchorDay: Math.max(1, Math.min(Number(seqConfig.daysPerWeek) || 6, Number(seqConfig.anchorDay) || 1)),
+        anchorDateStr: seqDirty ? todayIST : (seqConfig.anchorDateStr || todayIST),
+        daysPerWeek: Number(seqConfig.daysPerWeek) || 6,
+        autoAdvanceDaily: Boolean(seqConfig.autoAdvanceDaily)
+      }
+    };
     if (!updateData.password) {
       delete updateData.password;
     }
 
     try {
-      await axios.put('/auth/profile', updateData);
+      const { data } = await axios.put('/auth/profile', updateData);
+      if (data?.resolvedTaskSequence || data?.taskSequenceConfig) {
+        setSeqConfig({
+          anchorWeek: data.resolvedTaskSequence?.week ?? updateData.taskSequenceConfig.anchorWeek,
+          anchorDay: data.resolvedTaskSequence?.day ?? updateData.taskSequenceConfig.anchorDay,
+          anchorDateStr: data.resolvedTaskSequence?.dateStr ?? todayIST,
+          daysPerWeek: data.taskSequenceConfig?.daysPerWeek ?? updateData.taskSequenceConfig.daysPerWeek,
+          autoAdvanceDaily: data.taskSequenceConfig?.autoAdvanceDaily !== false
+        });
+        setSeqDirty(false);
+      }
+      if (updateUser && authUser) {
+        updateUser({
+          ...authUser,
+          name: data.name || authUser.name,
+          taskSequenceConfig: data.taskSequenceConfig,
+          resolvedTaskSequence: data.resolvedTaskSequence
+        });
+      }
       Swal.fire({
         icon: 'success',
         title: 'Profile Updated',
-        text: 'Your admin profile has been successfully updated.',
+        text: 'Your profile & task Week/Day sequence settings have been updated.',
         background: document.documentElement.classList.contains('dark') ? '#000000' : '#ffffff',
         color: document.documentElement.classList.contains('dark') ? '#ffffff' : '#000000',
         confirmButtonColor: '#0ea5e9'
@@ -167,8 +218,12 @@ const AdminProfile = () => {
           </label>
         </div>
         <div>
-          <h1 className="text-3xl font-bold text-slate-900 dark:text-white">Admin Profile</h1>
-          <p className="text-slate-600 dark:text-slate-400">Manage your administrative account and security settings</p>
+          <h1 className="text-3xl font-bold text-slate-900 dark:text-white">
+            {authUser?.role === 'mentor' ? 'Mentor Profile' : 'Admin Profile'}
+          </h1>
+          <p className="text-slate-600 dark:text-slate-400">
+            Manage your account, academic Week/Day task numbering setup, and security settings
+          </p>
         </div>
       </div>
 
@@ -218,6 +273,139 @@ const AdminProfile = () => {
                   placeholder="+1 (234) 567-8900"
                   className="input-field pl-10"
                 />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Academic Week & Day Sequence Setup */}
+        <div className="pt-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4 border-b border-slate-200 dark:border-white/10 pb-2 mt-6">
+            <div>
+              <h2 className="text-xl font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-2">
+                <CalendarRange className="text-indigo-500" size={20} />
+                Task Sequence Setup (Week &amp; Day)
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Controls automatic sequential task titles like <code className="font-mono font-bold text-indigo-600 dark:text-indigo-400">W{seqConfig.anchorWeek}D{seqConfig.anchorDay}T1</code> (common) and <code className="font-mono font-bold text-emerald-600 dark:text-emerald-400">W{seqConfig.anchorWeek}D{seqConfig.anchorDay}T1C_A</code> (cluster).
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setSeqConfig(prev => ({
+                  ...prev,
+                  anchorWeek: 1,
+                  anchorDay: 1,
+                  anchorDateStr: getISTDateStr()
+                }));
+                setSeqDirty(true);
+              }}
+              className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5 cursor-pointer"
+            >
+              <RotateCcw size={13} /> Reset to W1D1
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium text-slate-700 dark:text-slate-300">Current Week</label>
+              <input
+                type="number"
+                min="1"
+                value={seqConfig.anchorWeek}
+                onChange={(e) => {
+                  setSeqConfig({ ...seqConfig, anchorWeek: Math.max(1, Number(e.target.value) || 1), anchorDateStr: getISTDateStr() });
+                  setSeqDirty(true);
+                }}
+                className="input-field font-bold"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium text-slate-700 dark:text-slate-300">Current Day</label>
+              <input
+                type="number"
+                min="1"
+                max={seqConfig.daysPerWeek || 6}
+                value={seqConfig.anchorDay}
+                onChange={(e) => {
+                  const maxD = Number(seqConfig.daysPerWeek) || 6;
+                  setSeqConfig({
+                    ...seqConfig,
+                    anchorDay: Math.max(1, Math.min(maxD, Number(e.target.value) || 1)),
+                    anchorDateStr: getISTDateStr()
+                  });
+                  setSeqDirty(true);
+                }}
+                className="input-field font-bold"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium text-slate-700 dark:text-slate-300">Training Days / Week</label>
+              <select
+                value={seqConfig.daysPerWeek}
+                onChange={(e) => {
+                  const nextDpw = Number(e.target.value) || 6;
+                  setSeqConfig(prev => ({
+                    ...prev,
+                    daysPerWeek: nextDpw,
+                    anchorDay: Math.min(nextDpw, prev.anchorDay || 1),
+                    anchorDateStr: getISTDateStr()
+                  }));
+                  setSeqDirty(true);
+                }}
+                className="input-field font-semibold cursor-pointer"
+              >
+                <option value={6}>6 Days/Week (Mon–Sat, Skips Sunday)</option>
+                <option value={5}>5 Days/Week (Mon–Fri, Skips Weekends)</option>
+                <option value={7}>7 Days/Week (Every Day)</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/80 dark:border-indigo-800/50">
+            <label className="flex items-start gap-3 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={seqConfig.autoAdvanceDaily}
+                onChange={(e) => {
+                  setSeqConfig({ ...seqConfig, autoAdvanceDaily: e.target.checked, anchorDateStr: getISTDateStr() });
+                  setSeqDirty(true);
+                }}
+                className="mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 h-4 w-4 cursor-pointer"
+              />
+              <div>
+                <span className="text-sm font-bold text-slate-800 dark:text-slate-100 block">
+                  Auto-Update Week &amp; Day Every Day
+                </span>
+                <span className="text-xs text-slate-500 dark:text-slate-400">
+                  {seqConfig.autoAdvanceDaily
+                    ? 'Enabled: Day advances automatically each training day and rolls over to next Week cleanly.'
+                    : 'Disabled: Week & Day stay pinned until you update them manually here.'}
+                </span>
+              </div>
+            </label>
+
+            <div className="text-xs shrink-0 space-y-1 bg-white dark:bg-slate-900/80 px-3.5 py-2.5 rounded-xl border border-indigo-200/60 dark:border-indigo-700/50">
+              <div className="flex items-center justify-between gap-4">
+                <span className="text-slate-500 dark:text-slate-400 font-semibold">Today&apos;s Prefix:</span>
+                <span className="font-mono font-black text-indigo-600 dark:text-indigo-400">
+                  W{seqConfig.anchorWeek}D{seqConfig.anchorDay}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-4">
+                <span className="text-slate-500 dark:text-slate-400 font-semibold">Next Training Day:</span>
+                <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                  {previewWeekAndDay({
+                    ...seqConfig,
+                    anchorDateStr: seqDirty ? getISTDateStr() : seqConfig.anchorDateStr
+                  }, tomorrowDate).prefix}
+                </span>
+              </div>
+              <div className="text-[10px] text-slate-400 pt-0.5 border-t border-slate-100 dark:border-slate-800">
+                Common: <b>W{seqConfig.anchorWeek}D{seqConfig.anchorDay}T1</b> • Cluster A: <b>W{seqConfig.anchorWeek}D{seqConfig.anchorDay}T1C_A</b>
               </div>
             </div>
           </div>

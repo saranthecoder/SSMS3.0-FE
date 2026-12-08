@@ -4,10 +4,11 @@ import axios from 'axios';
 import Swal from 'sweetalert2';
 import ReactQuill from 'react-quill-new';
 import 'react-quill-new/dist/quill.snow.css';
-import { BookOpen, Loader2, UploadCloud, FileText as FileTextIcon, Link as LinkIcon, Save, X, ArrowLeft } from 'lucide-react';
+import { BookOpen, Loader2, UploadCloud, FileText as FileTextIcon, Link as LinkIcon, Save, X, ArrowLeft, RefreshCw, CalendarRange } from 'lucide-react';
 import Loader from '../../components/Loader';
 import { useAuth } from '../../context/AuthContext';
 import { useGlobalBatch } from '../../context/GlobalBatchContext';
+import { buildSequentialTaskTitle, parseSequentialTaskTitle } from '../../utils/taskSequence';
 
 const formatLocalISO = (dateStr) => {
   if (!dateStr) return '';
@@ -53,6 +54,9 @@ const TaskCreateEdit = () => {
   });
   const [selectedFile, setSelectedFile] = useState(null);
   const [requiredLinks, setRequiredLinks] = useState([]);
+  const [seqInfo, setSeqInfo] = useState(null);
+  const [seqOverride, setSeqOverride] = useState({ week: '', day: '' });
+  const [titleManuallyEdited, setTitleManuallyEdited] = useState(false);
 
   const addRequiredLink = () => {
     setRequiredLinks([...requiredLinks, { label: '', isMandatory: true }]);
@@ -142,6 +146,47 @@ const TaskCreateEdit = () => {
       .then(res => setClusters(res.data?.clusters || []))
       .catch(() => setClusters([]));
   }, [formData.batchId]);
+
+  useEffect(() => {
+    if (isEditMode || !formData.batchId) return;
+    let active = true;
+    const params = new URLSearchParams({ batchId: formData.batchId });
+    if (seqOverride.week) params.set('week', seqOverride.week);
+    if (seqOverride.day) params.set('day', seqOverride.day);
+    axios.get(`/tasks/sequence-info?${params.toString()}`)
+      .then(res => {
+        if (!active) return;
+        const info = res.data;
+        setSeqInfo(info);
+        if (!seqOverride.week && !seqOverride.day && info) {
+          setSeqOverride({ week: String(info.week || 1), day: String(info.day || 1) });
+        }
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [isEditMode, formData.batchId, seqOverride.week, seqOverride.day]);
+
+  const suggestedSeqTitle = (() => {
+    if (!seqInfo) return '';
+    const w = seqOverride.week || seqInfo.week || 1;
+    const d = seqOverride.day || seqInfo.day || 1;
+    const streamKey = formData.clusterId || 'common';
+    const nextNum = seqInfo.nextNumbers?.[streamKey] || 1;
+    const selectedCluster = clusters.find(c => String(c._id) === String(formData.clusterId));
+    return buildSequentialTaskTitle({
+      week: w,
+      day: d,
+      taskNumber: nextNum,
+      clusterName: selectedCluster?.name || ''
+    });
+  })();
+
+  useEffect(() => {
+    if (isEditMode || !suggestedSeqTitle) return;
+    if (!titleManuallyEdited) {
+      setFormData(prev => (prev.title === suggestedSeqTitle ? prev : { ...prev, title: suggestedSeqTitle }));
+    }
+  }, [isEditMode, suggestedSeqTitle, titleManuallyEdited]);
 
   const handleFileChange = (e) => {
     setSelectedFile(e.target.files[0]);
@@ -250,14 +295,66 @@ const TaskCreateEdit = () => {
         <form onSubmit={handleSubmit} className="space-y-6">
           {/* Title */}
           <div>
-            <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Task Title</label>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+              <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300">Task Title</label>
+              {!isEditMode && seqInfo && (
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 font-bold border border-indigo-200/70 dark:border-indigo-800/50">
+                    <CalendarRange size={12} /> Profile: {seqInfo.autoPrefix}
+                  </span>
+                  <label className="inline-flex items-center gap-1 font-bold text-slate-600 dark:text-slate-300">
+                    <span>W</span>
+                    <input
+                      type="number"
+                      min="1"
+                      value={seqOverride.week}
+                      onChange={(e) => {
+                        setTitleManuallyEdited(false);
+                        setSeqOverride(prev => ({ ...prev, week: e.target.value }));
+                      }}
+                      className="w-12 px-1.5 py-0.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-center font-mono text-xs"
+                    />
+                  </label>
+                  <label className="inline-flex items-center gap-1 font-bold text-slate-600 dark:text-slate-300">
+                    <span>D</span>
+                    <input
+                      type="number"
+                      min="1"
+                      max="7"
+                      value={seqOverride.day}
+                      onChange={(e) => {
+                        setTitleManuallyEdited(false);
+                        setSeqOverride(prev => ({ ...prev, day: e.target.value }));
+                      }}
+                      className="w-12 px-1.5 py-0.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-center font-mono text-xs"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTitleManuallyEdited(false);
+                      if (suggestedSeqTitle) {
+                        setFormData(prev => ({ ...prev, title: suggestedSeqTitle }));
+                      }
+                    }}
+                    className="px-2 py-0.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold flex items-center gap-1 cursor-pointer"
+                    title="Apply sequential title based on Week, Day & Cluster"
+                  >
+                    <RefreshCw size={11} /> Use {suggestedSeqTitle || 'Seq'}
+                  </button>
+                </div>
+              )}
+            </div>
             <input 
               required 
               type="text" 
               className="input-field py-2.5 px-4 text-base rounded-xl font-medium shadow-sm bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700" 
-              placeholder="Enter a descriptive task title"
+              placeholder="e.g. W3D2T1 or W3D2T1C_A"
               value={formData.title} 
-              onChange={e => setFormData({...formData, title: e.target.value})} 
+              onChange={e => {
+                setTitleManuallyEdited(true);
+                setFormData({...formData, title: e.target.value});
+              }} 
             />
           </div>
 

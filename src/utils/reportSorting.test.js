@@ -16,6 +16,7 @@ const sampleReports = [
       attendance: { attendancePercentage: 75 },
       tasks: { completed: 8, assigned: 10, completionPercentage: 80 },
       grades: { evaluatedAvailable: false, averagePercentage: null },
+      mockDrives: { evaluatedAvailable: false, totalDrives: 1, attendedCount: 0, averagePercentage: null },
       workingHours: { onsite: { totalHours: 10 }, wfh: { totalHours: 5 } },
       leetcode: { totalSolved: 4, totalAssigned: 10 },
       consistency: { overallScore: 68 }
@@ -34,6 +35,7 @@ const sampleReports = [
       attendance: { attendancePercentage: 100 },
       tasks: { completed: 10, assigned: 10, completionPercentage: 100 },
       grades: { evaluatedAvailable: true, averagePercentage: 95.5 },
+      mockDrives: { evaluatedAvailable: true, totalMarksObtained: 450, totalMaxMarks: 500, averagePercentage: 90 },
       workingHours: { onsite: { totalHours: 20 }, wfh: { totalHours: 12 } },
       leetcode: { totalSolved: 10, totalAssigned: 10 },
       consistency: { overallScore: 96 }
@@ -52,6 +54,7 @@ const sampleReports = [
       attendance: { attendancePercentage: 88.9 },
       tasks: { completed: 9, assigned: 10, completionPercentage: 90 },
       grades: { evaluatedAvailable: true, averagePercentage: 82.0 },
+      mockDrives: { evaluatedAvailable: true, totalMarksObtained: 350, totalMaxMarks: 500, averagePercentage: 70 },
       workingHours: { onsite: { totalHours: 14 }, wfh: { totalHours: 8 } },
       leetcode: { totalSolved: 7, totalAssigned: 10 },
       consistency: { overallScore: 84 }
@@ -79,6 +82,11 @@ test('sortStudentReports sorts text, numeric, grade (with Not Eval), hours, leet
 
   assert.deepEqual(
     sortStudentReports(sampleReports, { key: 'grade', direction: 'desc' }).map(r => r._id),
+    ['r2', 'r3', 'r1']
+  );
+
+  assert.deepEqual(
+    sortStudentReports(sampleReports, { key: 'mockDrives', direction: 'desc' }).map(r => r._id),
     ['r2', 'r3', 'r1']
   );
 

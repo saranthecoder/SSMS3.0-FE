@@ -8,9 +8,16 @@ import 'react-quill-new/dist/quill.snow.css';
 import {
   FileSpreadsheet, Upload, Link2, Download, CalendarClock, Play,
   Trash2, CheckCircle2, AlertTriangle, ArrowLeft, Plus, Sparkles,
-  Edit3, UploadCloud, X, FileText
+  Edit3, UploadCloud, X, FileText, RefreshCw, CalendarRange
 } from 'lucide-react';
 import { useGlobalBatch } from '../../context/GlobalBatchContext';
+import {
+  assignSequentialTitlesToRows,
+  buildSequentialTaskTitle,
+  getNextNumberForRowStream,
+  parseSequentialTaskTitle,
+  resolveRowClusterMeta
+} from '../../utils/taskSequence';
 
 const formatDatetimeLocalIST = (input) => {
   if (!input) return '';
@@ -139,17 +146,62 @@ const BulkTaskAllocator = () => {
   const [defaultClusterId, setDefaultClusterId] = useState('');
   const [editingDescRow, setEditingDescRow] = useState(null);
   const [uploadingRowId, setUploadingRowId] = useState(null);
+  const [seqInfo, setSeqInfo] = useState(null);
+  const [seqWeek, setSeqWeek] = useState('');
+  const [seqDay, setSeqDay] = useState('');
+  const [autoSequenceOnImport, setAutoSequenceOnImport] = useState(true);
 
   useEffect(() => {
     if (!effectiveBatchId) {
       setClusters([]);
       setDefaultClusterId('');
+      setSeqInfo(null);
       return;
     }
     axios.get(`/clusters?batchId=${effectiveBatchId}`)
       .then(res => setClusters(res.data?.clusters || []))
       .catch(() => setClusters([]));
   }, [effectiveBatchId]);
+
+  useEffect(() => {
+    if (!effectiveBatchId) return;
+    let active = true;
+    const params = new URLSearchParams({ batchId: effectiveBatchId });
+    if (seqWeek) params.set('week', seqWeek);
+    if (seqDay) params.set('day', seqDay);
+    axios.get(`/tasks/sequence-info?${params.toString()}`)
+      .then(res => {
+        if (!active) return;
+        const info = res.data;
+        setSeqInfo(info);
+        if (!seqWeek && info?.week) setSeqWeek(String(info.week));
+        if (!seqDay && info?.day) setSeqDay(String(info.day));
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [effectiveBatchId, seqWeek, seqDay]);
+
+  const activeWeekNum = Math.max(1, Number(seqWeek) || Number(seqInfo?.week) || 1);
+  const activeDayNum = Math.max(1, Number(seqDay) || Number(seqInfo?.day) || 1);
+  const dbNextNumbers = seqInfo?.nextNumbers || {};
+
+  const applySequentialTitlesToImported = (rawMapped, forceAuto = autoSequenceOnImport) => {
+    const withDescBackup = rawMapped.map(row => {
+      if (forceAuto && row.title && !parseSequentialTaskTitle(row.title) && !stripHtml(row.description)) {
+        return { ...row, description: row.title };
+      }
+      return row;
+    });
+    return assignSequentialTitlesToRows({
+      rows: withDescBackup,
+      week: activeWeekNum,
+      day: activeDayNum,
+      dbNextNumbers,
+      clusters,
+      defaultClusterId,
+      onlyEmpty: !forceAuto
+    });
+  };
 
   // Auto-stagger controls
   const [staggerStart, setStaggerStart] = useState(() => {
@@ -228,9 +280,9 @@ const BulkTaskAllocator = () => {
         if (!rawRows || rawRows.length === 0) {
           return Swal.fire('Empty File', 'No task rows found in the uploaded file.', 'warning');
         }
-        const mapped = mapRawRowsToTasks(rawRows);
+        const mapped = applySequentialTitlesToImported(mapRawRowsToTasks(rawRows));
         setTasks(mapped);
-        Swal.fire({ icon: 'success', title: `Parsed ${mapped.length} Tasks`, text: 'Review or adjust schedules below before allocating.', timer: 1800, showConfirmButton: false });
+        Swal.fire({ icon: 'success', title: `Parsed ${mapped.length} Tasks`, text: 'Review or adjust titles & schedules below before allocating.', timer: 1800, showConfirmButton: false });
       } catch (err) {
         console.error(err);
         Swal.fire('Parse Error', 'Could not read Excel/CSV file. Please verify the file format.', 'error');
@@ -247,9 +299,9 @@ const BulkTaskAllocator = () => {
     setParsingSheet(true);
     try {
       const { data } = await axios.post('/tasks/parse-gsheet', { sheetUrl: sheetUrl.trim() });
-      const mapped = mapRawRowsToTasks(data.rows || []);
+      const mapped = applySequentialTitlesToImported(mapRawRowsToTasks(data.rows || []));
       setTasks(mapped);
-      Swal.fire({ icon: 'success', title: `Imported ${mapped.length} Tasks`, text: 'Review schedules & deadlines below before allocating.', timer: 1800, showConfirmButton: false });
+      Swal.fire({ icon: 'success', title: `Imported ${mapped.length} Tasks`, text: 'Review titles, schedules & deadlines below before allocating.', timer: 1800, showConfirmButton: false });
     } catch (err) {
       Swal.fire('Google Sheet Error', err.response?.data?.message || 'Could not import Google Sheet.', 'error');
     } finally {
@@ -287,7 +339,72 @@ const BulkTaskAllocator = () => {
   };
 
   const updateTaskRow = (localId, field, value) => {
-    setTasks(prev => prev.map(t => t._localId === localId ? { ...t, [field]: value } : t));
+    setTasks(prev => {
+      if (field === 'clusterId') {
+        const otherRows = prev.filter(r => r._localId !== localId);
+        return prev.map(t => {
+          if (t._localId !== localId) return t;
+          const updatedRow = { ...t, clusterId: value, clusterName: '' };
+          if (!updatedRow.title.trim() || parseSequentialTaskTitle(updatedRow.title)) {
+            const meta = resolveRowClusterMeta(updatedRow, clusters, defaultClusterId);
+            const nextNum = getNextNumberForRowStream({
+              rows: otherRows,
+              streamKey: meta.streamKey,
+              week: activeWeekNum,
+              day: activeDayNum,
+              dbNextNumbers,
+              clusters,
+              defaultClusterId
+            });
+            updatedRow.title = buildSequentialTaskTitle({
+              week: activeWeekNum,
+              day: activeDayNum,
+              taskNumber: nextNum,
+              clusterName: meta.clusterName
+            });
+          }
+          return updatedRow;
+        });
+      }
+      return prev.map(t => t._localId === localId ? { ...t, [field]: value } : t);
+    });
+  };
+
+  const handleDefaultClusterChange = (nextClusterId) => {
+    setDefaultClusterId(nextClusterId);
+    setTasks(prev => {
+      if (prev.length === 0) return prev;
+      // Re-sequence rows that inherit the default cluster and currently use sequence/empty titles
+      const normalized = prev.map(r => (r.clusterId ? r : { ...r, clusterName: '' }));
+      const updated = assignSequentialTitlesToRows({
+        rows: normalized,
+        week: activeWeekNum,
+        day: activeDayNum,
+        dbNextNumbers,
+        clusters,
+        defaultClusterId: nextClusterId,
+        onlyEmpty: false
+      });
+      return prev.map((orig, idx) => {
+        if (orig.clusterId || (orig.title.trim() && !parseSequentialTaskTitle(orig.title))) {
+          return orig;
+        }
+        return { ...orig, title: updated[idx].title };
+      });
+    });
+  };
+
+  const handleAutoSequenceAll = () => {
+    if (tasks.length === 0) return;
+    setTasks(prev => assignSequentialTitlesToRows({
+      rows: prev,
+      week: activeWeekNum,
+      day: activeDayNum,
+      dbNextNumbers,
+      clusters,
+      defaultClusterId,
+      onlyEmpty: false
+    }));
   };
 
   const removeTaskRow = (localId) => {
@@ -313,22 +430,42 @@ const BulkTaskAllocator = () => {
   };
 
   const addEmptyRow = () => {
-    setTasks(prev => [
-      ...prev,
-      {
-        _localId: `row_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        title: '',
-        description: '',
-        category: 'General',
-        taskType: 'text',
-        linkUrl: '',
-        fileUrl: '',
-        maxMarks: 10,
-        scheduledAt: staggerStart,
-        dueDate: '',
-        requiredLinks: ''
-      }
-    ]);
+    setTasks(prev => {
+      const dummyRow = { clusterId: '', clusterName: '' };
+      const meta = resolveRowClusterMeta(dummyRow, clusters, defaultClusterId);
+      const nextNum = getNextNumberForRowStream({
+        rows: prev,
+        streamKey: meta.streamKey,
+        week: activeWeekNum,
+        day: activeDayNum,
+        dbNextNumbers,
+        clusters,
+        defaultClusterId
+      });
+      const autoTitle = buildSequentialTaskTitle({
+        week: activeWeekNum,
+        day: activeDayNum,
+        taskNumber: nextNum,
+        clusterName: meta.clusterName
+      });
+      return [
+        ...prev,
+        {
+          _localId: `row_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          title: autoTitle,
+          description: '',
+          category: 'General',
+          taskType: 'text',
+          linkUrl: '',
+          fileUrl: '',
+          maxMarks: 10,
+          scheduledAt: staggerStart,
+          dueDate: '',
+          requiredLinks: '',
+          clusterId: ''
+        }
+      ];
+    });
   };
 
   const validationStats = useMemo(() => {
@@ -427,7 +564,7 @@ const BulkTaskAllocator = () => {
               </label>
               <select
                 value={defaultClusterId}
-                onChange={(e) => setDefaultClusterId(e.target.value)}
+                onChange={(e) => handleDefaultClusterChange(e.target.value)}
                 className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-800 dark:text-white cursor-pointer"
               >
                 <option value="">Entire Batch (All Clusters)</option>
@@ -546,7 +683,66 @@ const BulkTaskAllocator = () => {
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Week & Day Sequence Setup Controls */}
+            <div className="flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs">
+              <CalendarRange size={13} className="text-indigo-500 shrink-0" />
+              <span className="font-bold text-slate-500 dark:text-slate-400">
+                {seqInfo?.autoPrefix ? `Profile: ${seqInfo.autoPrefix}` : 'Seq:'}
+              </span>
+              <label className="inline-flex items-center gap-1 font-bold text-slate-700 dark:text-slate-200">
+                <span>W</span>
+                <input
+                  type="number"
+                  min="1"
+                  value={seqWeek || activeWeekNum}
+                  onChange={(e) => setSeqWeek(e.target.value)}
+                  className="w-11 px-1 py-0.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-center font-mono text-xs"
+                />
+              </label>
+              <label className="inline-flex items-center gap-1 font-bold text-slate-700 dark:text-slate-200">
+                <span>D</span>
+                <input
+                  type="number"
+                  min="1"
+                  max="7"
+                  value={seqDay || activeDayNum}
+                  onChange={(e) => setSeqDay(e.target.value)}
+                  className="w-11 px-1 py-0.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-center font-mono text-xs"
+                />
+              </label>
+              {seqInfo?.autoPrefix && (`W${activeWeekNum}D${activeDayNum}` !== seqInfo.autoPrefix) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSeqWeek(String(seqInfo.autoWeek));
+                    setSeqDay(String(seqInfo.autoDay));
+                  }}
+                  className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                >
+                  Reset
+                </button>
+              )}
+              <label className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-600 dark:text-slate-300 cursor-pointer border-l border-slate-200 dark:border-slate-700 pl-2">
+                <input
+                  type="checkbox"
+                  checked={autoSequenceOnImport}
+                  onChange={(e) => setAutoSequenceOnImport(e.target.checked)}
+                  className="rounded text-indigo-600 cursor-pointer h-3.5 w-3.5"
+                />
+                Auto on Import
+              </label>
+            </div>
+            {tasks.length > 0 && (
+              <button
+                type="button"
+                onClick={handleAutoSequenceAll}
+                className="px-3 py-1.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 border border-indigo-200 dark:border-indigo-700 text-xs font-bold text-indigo-700 dark:text-indigo-300 flex items-center gap-1 cursor-pointer"
+                title="Re-generate all row titles in W#D#T# sequence (with C_A/C_B suffix for clusters)"
+              >
+                <RefreshCw size={13} /> Auto-Sequence ({`W${activeWeekNum}D${activeDayNum}`})
+              </button>
+            )}
             <button
               onClick={addEmptyRow}
               className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1 cursor-pointer"
@@ -576,9 +772,9 @@ const BulkTaskAllocator = () => {
                 key={t._localId}
                 className="rounded-2xl border border-slate-200 dark:border-slate-700/80 bg-white/70 dark:bg-slate-900/60 p-4 space-y-3 hover:border-indigo-300 dark:hover:border-indigo-700/70 transition-colors"
               >
-                {/* Row 1: Index, Title, Category, Type, Marks, Remove */}
+                {/* Row 1: Index, Title, Target Cluster, Category, Type, Marks, Remove */}
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-                  <div className="md:col-span-6">
+                  <div className={clusters.length > 0 ? 'md:col-span-4' : 'md:col-span-6'}>
                     <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
                       #{seqNum} Task Title *
                     </label>
@@ -586,12 +782,32 @@ const BulkTaskAllocator = () => {
                       type="text"
                       value={t.title}
                       onChange={(e) => updateTaskRow(t._localId, 'title', e.target.value)}
-                      placeholder="Enter a descriptive task title..."
+                      placeholder={`e.g. W${activeWeekNum}D${activeDayNum}T1`}
                       className={`w-full px-3 py-2 rounded-xl border text-xs font-semibold bg-white dark:bg-slate-900 ${
                         !t.title.trim() ? 'border-rose-400' : 'border-slate-200 dark:border-slate-700'
                       }`}
                     />
                   </div>
+                  {clusters.length > 0 && (
+                    <div className="md:col-span-2">
+                      <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">Cluster</label>
+                      <select
+                        value={t.clusterId || (t.clusterName ? (clusters.find(c => c.name.trim().toLowerCase() === t.clusterName.trim().toLowerCase())?._id || '') : '')}
+                        onChange={(e) => updateTaskRow(t._localId, 'clusterId', e.target.value)}
+                        className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold cursor-pointer"
+                      >
+                        <option value="">
+                          {defaultClusterId
+                            ? `Default (${clusters.find(c => c._id === defaultClusterId)?.name || 'Cluster'})`
+                            : 'Common (All)'}
+                        </option>
+                        {defaultClusterId && <option value="common">Common (All)</option>}
+                        {clusters.map(c => (
+                          <option key={c._id} value={c._id}>{c.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                   <div className="md:col-span-2">
                     <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">Category</label>
                     <select

@@ -15,6 +15,7 @@ export const exportStudentReportPDF = (report) => {
   const wh = snap.workingHours || {};
   const tasks = snap.tasks || {};
   const grades = snap.grades || {};
+  const md = snap.mockDrives || {};
   const lc = snap.leetcode || {};
   const lb = snap.leaderboard || {};
   const cons = snap.consistency || {};
@@ -36,13 +37,18 @@ export const exportStudentReportPDF = (report) => {
   doc.text(`Generated: ${new Date(report.generatedAt || Date.now()).toLocaleDateString('en-GB')}   |   Version: v${report.version || 1}`, 40, 72);
 
   // Student Metadata
+  const clusterLabel = report.clusterNameSnapshot || student.clusterName || report.clusterName || '';
   doc.setTextColor(15, 23, 42);
   doc.setFontSize(11);
   doc.setFont('helvetica', 'bold');
   doc.text(`Student: ${student.name || 'N/A'} (${student.rollNumber || 'N/A'})`, 40, 114);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(10);
-  doc.text(`Batch: ${batch.batchName || 'N/A'}   |   Joined: ${student.joiningDate || report.joiningDate || 'N/A'}`, 40, 130);
+  doc.text(
+    `Batch: ${batch.batchName || 'N/A'}${clusterLabel ? `   |   Cluster: ${clusterLabel}` : ''}   |   Joined: ${student.joiningDate || report.joiningDate || 'N/A'}`,
+    40,
+    130
+  );
   doc.text(`Overall Consistency Score: ${cons.overallScore ?? 0}%   |   Leaderboard: #${lb.periodRank || lb.currentRank || 'N/A'} (${lb.rankLabel || 'Snapshot'})`, 40, 146);
 
   // KPI Summary Table
@@ -71,6 +77,15 @@ export const exportStudentReportPDF = (report) => {
         grades.evaluatedAvailable ? `Assessments: ${grades.totalAssessments}, High: ${grades.highestPercentage}%, Trend: ${grades.trendLabel}` : 'No graded assessments in period'
       ],
       [
+        'Mock Drives',
+        md.evaluatedAvailable
+          ? `${md.totalMarksObtained}/${md.totalMaxMarks} (${md.averagePercentage}%)`
+          : (md.totalDrives > 0 ? `Absent (0/${md.totalDrives})` : 'No Drives in Period'),
+        md.totalDrives > 0
+          ? `Attended: ${md.attendedCount ?? 0}/${md.totalDrives}${md.highestPercentage !== null && md.highestPercentage !== undefined ? `, Best: ${md.highestPercentage}%` : ''}`
+          : 'No mock drives conducted in period'
+      ],
+      [
         'LeetCode',
         `${lc.totalSolved ?? 0} / ${lc.totalAssigned ?? 0} Solved`,
         `Active Days: ${lc.activeProblemSolvingDays ?? 0}, Longest Streak: ${lc.longestStreak ?? 0}d`
@@ -96,6 +111,28 @@ export const exportStudentReportPDF = (report) => {
       ]),
       theme: 'striped',
       headStyles: { fillColor: [30, 41, 59], textColor: 255, fontSize: 8.5 },
+      bodyStyles: { fontSize: 8 }
+    });
+  }
+
+  // Mock Drive Marks Table
+  if (Array.isArray(md.details) && md.details.length > 0) {
+    autoTable(doc, {
+      startY: doc.lastAutoTable.finalY + 14,
+      head: [['Mock Drive', 'Date', 'Status', 'Marks Obtained', '% Score', 'Grade', 'Round Scores']],
+      body: md.details.map(d => [
+        d.title,
+        d.date,
+        d.attended ? 'Attended' : 'Absent',
+        d.attended ? `${d.marksObtained} / ${d.maxMarks}` : `0 / ${d.maxMarks}`,
+        d.percentage !== null && d.percentage !== undefined ? `${d.percentage}%` : '—',
+        d.grade || '—',
+        Array.isArray(d.roundScores) && d.roundScores.length > 0
+          ? d.roundScores.map(r => `${r.name}: ${r.score}${r.maxMarks ? `/${r.maxMarks}` : ''}`).join(', ')
+          : '—'
+      ]),
+      theme: 'striped',
+      headStyles: { fillColor: [67, 56, 202], textColor: 255, fontSize: 8.5 },
       bodyStyles: { fontSize: 8 }
     });
   }
@@ -147,16 +184,22 @@ export const exportBatchSummaryPDF = (batchName, periodLabel, reports, batchAnal
 
   autoTable(doc, {
     startY: 88,
-    head: [['S.No.', 'Roll No', 'Student Name', 'Attendance %', 'Task Comp %', 'Avg Grade', 'OS Hours', 'WFH Hours', 'LeetCode', 'Score %', 'Status']],
+    head: [['S.No.', 'Roll No', 'Student Name', 'Cluster', 'Attendance %', 'Task Comp %', 'Avg Grade', 'Mock Drives', 'OS Hours', 'WFH Hours', 'LeetCode', 'Score %', 'Status']],
     body: reports.map((r, idx) => {
       const s = r.dataSnapshot || {};
+      const md = s.mockDrives || {};
+      const clusterName = r.clusterNameSnapshot || s.student?.clusterName || 'Unassigned';
       return [
         idx + 1,
         r.studentId?.rollNumber || s.student?.rollNumber || '—',
         r.studentId?.name || s.student?.name || '—',
+        clusterName,
         `${s.attendance?.attendancePercentage ?? 0}%`,
         `${s.tasks?.completionPercentage ?? 0}%`,
         s.grades?.evaluatedAvailable ? `${s.grades.averagePercentage}%` : 'Not Evaluated',
+        md.evaluatedAvailable
+          ? `${md.totalMarksObtained}/${md.totalMaxMarks} (${md.averagePercentage}%)`
+          : (md.totalDrives > 0 ? `Absent (0/${md.totalDrives})` : '—'),
         `${s.workingHours?.onsite?.totalHours ?? 0}h`,
         `${s.workingHours?.wfh?.totalHours ?? 0}h`,
         `${s.leetcode?.totalSolved ?? 0}/${s.leetcode?.totalAssigned ?? 0}`,
@@ -176,10 +219,12 @@ export const exportBatchSummaryPDF = (batchName, periodLabel, reports, batchAnal
 export const exportBatchReportsExcel = (batchName, periodLabel, reports, format = 'xlsx') => {
   const rows = reports.map((r, idx) => {
     const s = r.dataSnapshot || {};
+    const md = s.mockDrives || {};
     return {
       'S.No.': idx + 1,
       'Roll Number': r.studentId?.rollNumber || s.student?.rollNumber || '',
       'Student Name': r.studentId?.name || s.student?.name || '',
+      'Cluster': r.clusterNameSnapshot || s.student?.clusterName || 'Unassigned',
       'Report Type': r.reportType,
       'Start Date': r.startDate,
       'End Date': r.endDate,
@@ -191,6 +236,10 @@ export const exportBatchReportsExcel = (batchName, periodLabel, reports, format 
       'Tasks Overdue': s.tasks?.overdue ?? 0,
       'Task Completion %': s.tasks?.completionPercentage ?? 0,
       'Avg Grade %': s.grades?.evaluatedAvailable ? s.grades.averagePercentage : 'Not Evaluated',
+      'Mock Drives Attended': md.totalDrives > 0 ? `${md.attendedCount ?? 0}/${md.totalDrives}` : '0/0',
+      'Mock Drive Marks': md.evaluatedAvailable ? md.totalMarksObtained : (md.totalDrives > 0 ? 0 : 'N/A'),
+      'Mock Drive Max Marks': md.evaluatedAvailable ? md.totalMaxMarks : (md.periodTotalMaxMarks || 'N/A'),
+      'Mock Drive Avg %': md.evaluatedAvailable ? md.averagePercentage : (md.totalDrives > 0 ? 'Absent' : 'N/A'),
       'On-Site Hours': s.workingHours?.onsite?.totalHours ?? 0,
       'WFH Hours': s.workingHours?.wfh?.totalHours ?? 0,
       'Total Working Hours': s.workingHours?.total?.totalHours ?? 0,
