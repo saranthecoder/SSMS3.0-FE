@@ -711,6 +711,29 @@ export const AuthProvider = ({ children }) => {
     localStorage.setItem('user', JSON.stringify(userData));
   };
 
+  const refreshUser = useCallback(async () => {
+    const storedUser = localStorage.getItem('user');
+    const targetId = user?._id || (() => {
+      try { return JSON.parse(storedUser || '{}')?._id; } catch { return null; }
+    })();
+    if (!targetId) return null;
+    try {
+      const { data } = await axios.get('/auth/profile', {
+        headers: { 'x-user-id': targetId },
+        timeout: 6000
+      });
+      setUser(data);
+      localStorage.setItem('user', JSON.stringify(data));
+      return data;
+    } catch (err) {
+      if (err.response?.status === 401) {
+        setUser(null);
+        localStorage.removeItem('user');
+      }
+      return null;
+    }
+  }, [user?._id]);
+
   return (
     <AuthContext.Provider value={{ 
       user, 
@@ -718,7 +741,8 @@ export const AuthProvider = ({ children }) => {
       login, 
       register, 
       logout, 
-      updateUser, 
+      updateUser,
+      refreshUser,
       socket, 
       trafficConfig, 
       refreshTrafficConfig,

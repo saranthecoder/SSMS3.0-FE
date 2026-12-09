@@ -7,7 +7,8 @@ import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, PieChart, 
 import { 
   Users, BookOpen, CheckCircle, Clock, FileText, User as UserIcon, UserPlus, 
   MessageCircle, Code, Gamepad2, Calendar, ChevronRight, RefreshCw, Activity, 
-  TrendingUp, ShieldCheck, Lock, Globe, Briefcase, Trophy, Network, LayoutTemplate, 
+  TrendingUp, ShieldCheck, ShieldAlert, FileWarning, Ban, Coins, Scale,
+  Lock, Globe, Briefcase, Trophy, Network, LayoutTemplate, 
   X, Copy, Check, ExternalLink, GraduationCap, UserCheck, Share2 
 } from 'lucide-react';
 import SkeletonLoader from '../../components/SkeletonLoader';
@@ -49,6 +50,19 @@ const AdminDashboard = () => {
   };
 
   const [stats, setStats] = useState(null);
+  const [disciplinaryOverview, setDisciplinaryOverview] = useState({
+    stats: {
+      pendingAppeals: 0,
+      blockedCount: 0,
+      warningBlockCount: 0,
+      absenceBlockCount: 0,
+      activeWarningsCount: 0,
+      totalWarningsIssued: 0,
+      totalCoinsPenalized: 0
+    },
+    appeals: [],
+    blockedStudents: []
+  });
   const [trafficServers, setTrafficServers] = useState([]);
   const [trafficPolicy, setTrafficPolicy] = useState('failover');
   const [loading, setLoading] = useState(true);
@@ -59,12 +73,21 @@ const AdminDashboard = () => {
     if (!loading) setIsChartLoading(true);
     try {
       const url = `/analytics/dashboard?timeframe=${timeframe}&batchId=${selectedBatchId}${isRefresh ? '&refresh=true' : ''}`;
-      const [dashRes, serversRes, configRes] = await Promise.all([
+      const disciplinaryUrl = `/disciplinary/overview${selectedBatchId && selectedBatchId !== 'all' ? `?batchId=${selectedBatchId}` : ''}`;
+      const [dashRes, disciplinaryRes, serversRes, configRes] = await Promise.all([
         axios.get(url),
+        axios.get(disciplinaryUrl).catch(() => ({ data: null })),
         user?.role === 'admin' ? axios.get('/traffic/servers').catch(() => ({ data: [] })) : Promise.resolve({ data: [] }),
         user?.role === 'admin' ? axios.get('/traffic/config').catch(() => ({ data: { policy: 'failover' } })) : Promise.resolve({ data: { policy: 'failover' } })
       ]);
       setStats(dashRes.data);
+      if (disciplinaryRes?.data) {
+        setDisciplinaryOverview({
+          stats: disciplinaryRes.data.stats || {},
+          appeals: Array.isArray(disciplinaryRes.data.appeals) ? disciplinaryRes.data.appeals : [],
+          blockedStudents: Array.isArray(disciplinaryRes.data.blockedStudents) ? disciplinaryRes.data.blockedStudents : []
+        });
+      }
       if (user?.role === 'admin') {
         setTrafficServers(serversRes.data || []);
         setTrafficPolicy(configRes.data?.policy || 'failover');
@@ -223,6 +246,144 @@ const AdminDashboard = () => {
             </div>
           </div>
         </div>
+
+        {/* Disciplinary & Appeals Summary Card */}
+        {(() => {
+          const dStats = disciplinaryOverview?.stats || {};
+          const pendingAppeals = (disciplinaryOverview?.appeals || []).filter(a => a.status === 'pending');
+          const blockedList = disciplinaryOverview?.blockedStudents || [];
+          return (
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-4 sm:p-5 shadow-sm space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-amber-500/10 text-amber-500 border border-amber-500/20 flex items-center justify-center shrink-0">
+                    <ShieldAlert size={18} />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-black text-slate-800 dark:text-white uppercase tracking-wider">
+                      Disciplinary & Appeals Summary
+                    </h3>
+                    <p className="text-[11px] text-slate-400 font-medium">
+                      Live overview of pending unlock letters, blocked student panels, and warning penalties
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Link
+                    to="/rules-regulations"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-[11px] font-bold bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60 hover:bg-indigo-100 transition-colors"
+                  >
+                    <Scale size={13} /> Rules
+                  </Link>
+                  <Link
+                    to="/access-logs"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-[11px] font-black bg-amber-500 hover:bg-amber-600 text-white shadow-xs transition-colors"
+                  >
+                    Manage Disciplinary <ChevronRight size={13} />
+                  </Link>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <Link
+                  to="/access-logs"
+                  className="p-3 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/20 border border-indigo-200/70 dark:border-indigo-900/40 hover:border-indigo-400 transition-colors flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-indigo-600 dark:text-indigo-400">
+                      <FileText size={13} />
+                      <span className="text-[10px] font-black uppercase tracking-wider truncate">Pending Letters</span>
+                    </div>
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate mt-0.5">Awaiting review</p>
+                  </div>
+                  <span className="text-xl font-black text-indigo-700 dark:text-indigo-300 shrink-0">
+                    {dStats.pendingAppeals || 0}
+                  </span>
+                </Link>
+
+                <Link
+                  to="/access-logs"
+                  className="p-3 rounded-2xl bg-rose-50/70 dark:bg-rose-950/20 border border-rose-200/70 dark:border-rose-900/40 hover:border-rose-400 transition-colors flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-rose-600 dark:text-rose-400">
+                      <Ban size={13} />
+                      <span className="text-[10px] font-black uppercase tracking-wider truncate">Blocked Panels</span>
+                    </div>
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                      {dStats.absenceBlockCount || 0} absence • {dStats.warningBlockCount || 0} warn
+                    </p>
+                  </div>
+                  <span className="text-xl font-black text-rose-600 dark:text-rose-400 shrink-0">
+                    {dStats.blockedCount || 0}
+                  </span>
+                </Link>
+
+                <Link
+                  to="/access-logs"
+                  className="p-3 rounded-2xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-900/40 hover:border-amber-400 transition-colors flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-amber-600 dark:text-amber-400">
+                      <FileWarning size={13} />
+                      <span className="text-[10px] font-black uppercase tracking-wider truncate">Warning Cards</span>
+                    </div>
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                      {dStats.activeWarningsCount || 0} active cycle
+                    </p>
+                  </div>
+                  <span className="text-xl font-black text-amber-600 dark:text-amber-400 shrink-0">
+                    {dStats.totalWarningsIssued || 0}
+                  </span>
+                </Link>
+
+                <Link
+                  to="/access-logs"
+                  className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 hover:border-slate-400 transition-colors flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-rose-500">
+                      <Coins size={13} />
+                      <span className="text-[10px] font-black uppercase tracking-wider truncate">Coins Penalized</span>
+                    </div>
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate mt-0.5">50% per warning</p>
+                  </div>
+                  <span className="text-xl font-black text-slate-800 dark:text-white shrink-0">
+                    -{dStats.totalCoinsPenalized || 0}
+                  </span>
+                </Link>
+              </div>
+
+              {(pendingAppeals.length > 0 || blockedList.length > 0) ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-amber-50/80 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-900/40 text-xs">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-amber-700 dark:text-amber-300 shrink-0">
+                      Attention Needed:
+                    </span>
+                    {pendingAppeals.slice(0, 2).map(a => (
+                      <span key={a._id} className="px-2 py-0.5 rounded-lg bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 truncate max-w-[220px]">
+                        Letter: {a.studentName}
+                      </span>
+                    ))}
+                    {blockedList.slice(0, 3).map(b => (
+                      <span key={b._id} className="px-2 py-0.5 rounded-lg bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-800 text-[11px] font-bold text-rose-700 dark:text-rose-300 truncate max-w-[220px]">
+                        Blocked: {b.name}
+                      </span>
+                    ))}
+                  </div>
+                  <Link to="/access-logs" className="text-[11px] font-black text-amber-700 dark:text-amber-300 hover:underline shrink-0">
+                    Review &amp; Act →
+                  </Link>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2 px-3 py-2 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200/70 dark:border-emerald-900/40 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                  <ShieldCheck size={14} className="shrink-0" />
+                  <span>All student panels clear — 0 pending letters and 0 blocked panels in scope.</span>
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* Row 1: Academic Center (Asymmetric 8:4 Grid) */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">

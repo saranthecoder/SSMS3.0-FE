@@ -111,6 +111,7 @@ const NotesManagement = lazyWithRetry(() => import('./pages/admin/NotesManagemen
 const MentorManagement = lazyWithRetry(() => import('./pages/admin/MentorManagement'));
 const PortalDirectory = lazyWithRetry(() => import('./pages/admin/PortalDirectory'));
 const AccessDisciplinaryRecords = lazyWithRetry(() => import('./pages/admin/AccessDisciplinaryRecords'));
+const RulesRegulations = lazyWithRetry(() => import('./pages/RulesRegulations'));
 const SyllabusTracker = lazyWithRetry(() => import('./pages/SyllabusTracker'));
 const PerformanceReports = lazyWithRetry(() => import('./pages/admin/PerformanceReports'));
 const ClusterRequests = lazyWithRetry(() => import('./pages/admin/ClusterRequests'));
@@ -217,6 +218,9 @@ function App() {
             } />
             <Route path="access-logs" element={
               <ProtectedRoute allowedRoles={['admin', 'mentor']}><AccessDisciplinaryRecords /></ProtectedRoute>
+            } />
+            <Route path="rules-regulations" element={
+              <ProtectedRoute allowedRoles={['student', 'admin', 'mentor']}><RulesRegulations /></ProtectedRoute>
             } />
             <Route path="syllabus-tracker" element={
               <ProtectedRoute allowedRoles={['admin', 'mentor']}><SyllabusTracker /></ProtectedRoute>

@@ -3,7 +3,7 @@ import { useOutletContext, Link } from 'react-router-dom';
 import axios from 'axios';
 import { useAuth } from '../../context/AuthContext';
 import Swal from 'sweetalert2';
-import { BookOpen, CheckCircle, CheckCircle2, Clock, Target, Play, Square, Bell, User as UserIcon, CreditCard, ChevronRight, TrendingUp, TrendingDown, Award, Trophy, Users, MessageCircle, FileText, Gamepad2, Code, Calendar, Loader2, ClipboardCheck, Briefcase, Flame, Coins, Sparkles, X, Lock, Building2, Home, AlertTriangle, Crown, Camera, Palette } from 'lucide-react';
+import { BookOpen, CheckCircle, CheckCircle2, Clock, Target, Play, Square, Bell, User as UserIcon, CreditCard, ChevronRight, TrendingUp, TrendingDown, Award, Trophy, Users, MessageCircle, FileText, Gamepad2, Code, Calendar, Loader2, ClipboardCheck, Briefcase, Flame, Coins, Sparkles, X, Lock, Building2, Home, AlertTriangle, Crown, Camera, Palette, ShieldCheck } from 'lucide-react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, AreaChart, Area, PieChart, Pie, Cell } from 'recharts';
 import SkeletonLoader from '../../components/SkeletonLoader';
 import ClusterBadge from '../../components/ClusterBadge';
@@ -1034,6 +1034,16 @@ const StudentDashboard = () => {
                     {isCheckingIn ? <Loader2 size={16} className="animate-spin" /> : <Square size={16} fill="currentColor" />} 
                     Check Out
                   </button>
+                ) : checkInAccess?.tempAccess?.active && checkInAccess?.tempAccess?.withoutCheckIn ? (
+                  <div className="flex flex-col items-end">
+                    <span className="text-[11px] font-bold text-sky-100 mb-1.5 max-w-[240px] text-right">
+                      {checkInAccess.tempAccess.reason || `Temporary panel access granted for ${checkInAccess.tempAccess.dateStr}`}
+                    </span>
+                    <span className="bg-sky-500/30 text-white px-5 py-2.5 rounded-xl text-xs font-black flex items-center gap-2 border border-sky-200/40 shadow-sm">
+                      <ShieldCheck size={15} />
+                      Temp Access Today (No Check-In)
+                    </span>
+                  </div>
                 ) : activeLeaveStatus?.isOnLeave ? (
                   <div className="flex flex-col items-end">
                     <span className="text-xs font-bold text-amber-200 mb-2 max-w-[180px] text-right">

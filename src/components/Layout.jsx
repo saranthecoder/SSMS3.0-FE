@@ -6,7 +6,7 @@ import {
   LayoutDashboard, Users, BookOpen, FileText, CheckCircle,
   LogOut, Menu, X, User as UserIcon, Sun, Moon, Clock, Gamepad2, MessageCircle, Bell, BellOff, Code, Trophy, Calendar, Monitor,
   Briefcase, ChevronDown, ChevronRight, Palette, Network, ShieldCheck, ShieldAlert, Activity, Sparkles, Lock, UserCheck, ArrowLeftRight,
-  AlertTriangle, Share2, Building2, BarChart3, Volume2, Play, RotateCcw, Layers
+  AlertTriangle, Share2, Building2, BarChart3, Volume2, Play, RotateCcw, Layers, Scale
 } from 'lucide-react';
 import { io } from 'socket.io-client';
 import Swal from 'sweetalert2';
@@ -119,7 +119,7 @@ const formatNotifTime = (time) => {
 };
 
 const Layout = () => {
-  const { user, logout, socket, customPanelName: authPanelName, customPanelSubheading: authPanelSubheading } = useAuth();
+  const { user, logout, refreshUser, socket, customPanelName: authPanelName, customPanelSubheading: authPanelSubheading } = useAuth();
   const { selectedBatchId, selectedBatchName, selectedBatch, batchesList, openBatchModal, isBatchClosed: contextIsBatchClosed } = useGlobalBatch();
   const activeBatch = selectedBatch || batchesList.find(b => b._id === selectedBatchId) || batchesList[0];
   const isBatchClosed = contextIsBatchClosed || (activeBatch 
@@ -726,6 +726,7 @@ const Layout = () => {
   const [chatCount, setChatCount] = useState(0);
   const [friendRequestsCount, setFriendRequestsCount] = useState(0);
   const [leavesCount, setLeavesCount] = useState(0);
+  const [disciplinaryAppealsCount, setDisciplinaryAppealsCount] = useState(0);
   const [joinsCount, setJoinsCount] = useState(0);
   const [clusterRequestsCount, setClusterRequestsCount] = useState(0);
   const [onlineStudentsCount, setOnlineStudentsCount] = useState(0);
@@ -1062,8 +1063,9 @@ const Layout = () => {
     if (location.pathname.startsWith('/reviews')) updateSeen('reviews', pendingCount);
     if (location.pathname.startsWith('/enrollments')) updateSeen('joins', joinsCount);
     if (location.pathname.startsWith('/leaves')) updateSeen('leaves', leavesCount);
+    if (location.pathname.startsWith('/access-logs')) updateSeen('disciplinaryAppeals', disciplinaryAppealsCount);
     if (location.pathname.startsWith('/cluster-requests')) updateSeen('clusterRequests', clusterRequestsCount);
-  }, [location.pathname, pendingCount, chatCount, joinsCount, leavesCount, clusterRequestsCount, seenCounts]);
+  }, [location.pathname, pendingCount, chatCount, joinsCount, leavesCount, disciplinaryAppealsCount, clusterRequestsCount, seenCounts]);
 
   // Global Click Sound & Particle Effect Listener
   useEffect(() => {
@@ -1400,6 +1402,7 @@ const Layout = () => {
 
         setPendingCount(data.pendingReviews || 0);
         setLeavesCount(data.pendingLeavesCount || 0);
+        setDisciplinaryAppealsCount(data.pendingDisciplinaryAppealsCount || 0);
         setJoinsCount(data.joinRequestsCount || 0);
         setClusterRequestsCount(data.pendingClusterRequestsCount || 0);
         setChatCount(data.recentChats || 0);
@@ -1620,13 +1623,32 @@ const Layout = () => {
         const isSuspension = data.action === 'suspend';
         const untilStr = data.suspendedUntil ? new Date(data.suspendedUntil).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '';
 
+        if (!isSuspension) {
+          // Disciplinary block -> transition directly into locked letter submission portal
+          refreshUser?.();
+          Swal.fire({
+            icon: 'error',
+            title: '⛔ Student Panel Blocked',
+            html: `
+              <div class="text-left text-sm space-y-2">
+                <p class="text-slate-700 dark:text-slate-300">Your panel access has been <strong>blocked</strong>${data.byName ? ` by ${data.byName}` : ''}.</p>
+                ${data.reason ? `<div class="p-3 bg-red-500/10 border border-red-500/20 rounded-xl text-red-600 dark:text-red-400 font-medium"><strong>Reason:</strong> ${data.reason}</div>` : ''}
+                <p class="text-xs text-slate-500">Upload and submit your explanation letter for mentor approval to reopen your panel.</p>
+              </div>
+            `,
+            confirmButtonColor: '#ef4444',
+            confirmButtonText: 'Open Letter Portal'
+          });
+          return;
+        }
+
         Swal.fire({
-          icon: isSuspension ? 'warning' : 'error',
-          title: isSuspension ? '⏳ Panel Access Suspended' : '⛔ Panel Access Blocked',
+          icon: 'warning',
+          title: '⏳ Panel Access Suspended',
           html: `
             <div class="text-left text-sm space-y-2.5">
-              <p class="text-slate-700 dark:text-slate-300">Your access to the student management panel has been <strong>${isSuspension ? 'temporarily suspended' : 'blocked'}</strong> by your ${data.by || 'mentor'}.</p>
-              ${isSuspension && untilStr ? `
+              <p class="text-slate-700 dark:text-slate-300">You are temporarily suspended from accessing the student management panel by your ${data.by || 'mentor'}.</p>
+              ${untilStr ? `
                 <div class="p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl space-y-1">
                   <p class="text-[11px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">Suspension Lifts At:</p>
                   <p class="text-xs font-mono font-black text-amber-900 dark:text-amber-200">${untilStr}</p>
@@ -1640,7 +1662,7 @@ const Layout = () => {
               <p class="text-xs text-slate-500">You will be logged out of the session now.</p>
             </div>
           `,
-          confirmButtonColor: isSuspension ? '#f59e0b' : '#ef4444',
+          confirmButtonColor: '#f59e0b',
           confirmButtonText: 'Log Out',
           allowOutsideClick: false,
           allowEscapeKey: false
@@ -1650,8 +1672,26 @@ const Layout = () => {
         });
       };
 
+      const handleWarningCardIssued = (data) => {
+        playNotifSound('alert_warning');
+        refreshUser?.();
+        fetchCounts?.();
+        showGlossyNotification({
+          typeLabel: 'Disciplinary Warning',
+          title: `Warning Card #${data?.cardNumber || ''} Issued`,
+          subtitle: `${data?.coinsDeducted ?? 0} Coins Deducted (50% Penalty)`,
+          text: `${data?.reason || 'Conduct violation'} • Remaining balance: ${data?.coinsAfter ?? 0} coins.`,
+          iconLetter: '⚠️',
+          gradient: 'linear-gradient(135deg, #f59e0b, #dc2626)',
+          confirmButtonText: 'View Standing',
+          onConfirm: () => navigate('/student/disciplinary')
+        });
+      };
+
       const handleAccessRestored = (data) => {
         playNotifSound('task_graded');
+        refreshUser?.();
+        fetchCounts?.();
         showGlossyNotification({
           typeLabel: 'Access Restored',
           title: 'Panel Access Restored',
@@ -1666,15 +1706,40 @@ const Layout = () => {
 
       socket.on('force-checkout', handleForceCheckout);
       socket.on('account-access-restricted', handleAccessRestricted);
+      socket.on('warning-card-issued', handleWarningCardIssued);
       socket.on('account-access-restored', handleAccessRestored);
 
         return () => {
         socket.off('force-checkout', handleForceCheckout);
         socket.off('account-access-restricted', handleAccessRestricted);
+        socket.off('warning-card-issued', handleWarningCardIssued);
         socket.off('account-access-restored', handleAccessRestored);
       };
     }
-  }, [socket, user, logout, navigate, showGlossyNotification]);
+
+    if (socket && (user?.role === 'mentor' || user?.role === 'admin')) {
+      const handleAppealSubmitted = (data) => {
+        playNotifSound('alert_warning');
+        setDisciplinaryAppealsCount(prev => prev + 1);
+        fetchCounts?.();
+        showGlossyNotification({
+          typeLabel: 'Disciplinary Appeal',
+          title: `${data?.studentName || 'Student'} Submitted Letter`,
+          subtitle: data?.batchName || 'Panel Unblock Request',
+          text: 'Explanation letter uploaded and awaiting your review to reopen panel.',
+          iconLetter: '📄',
+          gradient: 'linear-gradient(135deg, #f59e0b, #ef4444)',
+          confirmButtonText: 'Review Letter',
+          onConfirm: () => navigate('/access-logs')
+        });
+      };
+
+      socket.on('disciplinary-appeal-submitted', handleAppealSubmitted);
+      return () => {
+        socket.off('disciplinary-appeal-submitted', handleAppealSubmitted);
+      };
+    }
+  }, [socket, user, logout, navigate, refreshUser, fetchCounts, showGlossyNotification]);
 
   // Real-time Messaging, Announcements & Social Notifications (WhatsApp-style Top-Right Popup)
   useEffect(() => {
@@ -1864,12 +1929,29 @@ const Layout = () => {
     const handleCheckInAccessUpdated = () => {
       syncAttendanceSession();
     };
+    const handleTempAccessUpdated = (payload) => {
+      refreshUser?.();
+      syncAttendanceSession();
+      if (payload?.active) {
+        playNotifSound('success');
+        showGlossyNotification({
+          typeLabel: 'Temporary Panel Access',
+          title: `1-Day Access Granted (${payload.tempAccessDateStr || 'Today'})`,
+          subtitle: payload.tempAccessWithoutCheckIn ? 'Tasks enabled without Check-In' : 'Temporary exemption active',
+          text: payload.reason || 'Granted by admin/mentor for today.',
+          iconLetter: '🔓',
+          gradient: 'linear-gradient(135deg, #0284c7, #4f46e5)',
+          route: '/student/tasks'
+        });
+      }
+    };
     socket.on('checkin-access-updated', handleCheckInAccessUpdated);
     socket.on('checkin_access_updated', handleCheckInAccessUpdated);
     socket.on('daily-workload-updated', handleCheckInAccessUpdated);
     socket.on('attendance_policy_updated', handleCheckInAccessUpdated);
     socket.on('attendance_updated', handleCheckInAccessUpdated);
     socket.on('clusters_updated', handleCheckInAccessUpdated);
+    socket.on('temp-access-updated', handleTempAccessUpdated);
 
     const handleClusterRequestSync = () => {
       if (user?.role === 'admin' || user?.role === 'mentor') {
@@ -1899,6 +1981,7 @@ const Layout = () => {
       socket.off('attendance_policy_updated', handleCheckInAccessUpdated);
       socket.off('attendance_updated', handleCheckInAccessUpdated);
       socket.off('clusters_updated', handleCheckInAccessUpdated);
+      socket.off('temp-access-updated', handleTempAccessUpdated);
     };
   }, [socket, user, location.pathname, navigate, fetchCounts, syncAttendanceSession]);
 
@@ -2066,7 +2149,8 @@ const Layout = () => {
         { name: 'Leave Requests', path: '/leaves', icon: <Calendar size={20} />, badge: getBadge('leaves', leavesCount) },
         { name: 'Batch Chat', path: '/chat', icon: <MessageCircle size={20} />, badge: getBadge('chats', chatCount) },
         { name: 'Activity Logs', path: '/activity-logs', icon: <Activity size={20} /> },
-        { name: 'Access & Suspensions', path: '/access-logs', icon: <ShieldAlert size={20} /> },
+        { name: 'Disciplinary & Appeals', path: '/access-logs', icon: <ShieldAlert size={20} />, badge: getBadge('disciplinaryAppeals', disciplinaryAppealsCount) },
+        { name: 'Rules & Regulations', path: '/rules-regulations', icon: <Scale size={20} /> },
       ]
     },
     {
@@ -2082,6 +2166,7 @@ const Layout = () => {
       label: 'Overview',
       links: [
         { name: 'Dashboard', path: '/', icon: <LayoutDashboard size={20} /> },
+        { name: 'Disciplinary & Appeals', path: '/access-logs', icon: <ShieldAlert size={20} />, badge: getBadge('disciplinaryAppeals', disciplinaryAppealsCount) },
       ]
     },
     {
@@ -2117,7 +2202,7 @@ const Layout = () => {
         { name: 'Leave Requests', path: '/leaves', icon: <Calendar size={20} />, badge: getBadge('leaves', leavesCount) },
         { name: 'Batch Chat', path: '/chat', icon: <MessageCircle size={20} />, badge: getBadge('chats', chatCount) },
         { name: 'Activity Logs', path: '/activity-logs', icon: <Activity size={20} /> },
-        { name: 'Access & Suspensions', path: '/access-logs', icon: <ShieldAlert size={20} /> },
+        { name: 'Rules & Regulations', path: '/rules-regulations', icon: <Scale size={20} /> },
       ]
     },
     {
@@ -2169,6 +2254,7 @@ const Layout = () => {
         { name: 'Login Activity', path: '/student/attendance', icon: <Clock size={20} /> },
         { name: 'Leave Application', path: '/student/leaves', icon: <Calendar size={20} /> },
         { name: 'Disciplinary Records', path: '/student/disciplinary', icon: <ShieldAlert size={20} /> },
+        { name: 'Rules & Regulations', path: '/rules-regulations', icon: <Scale size={20} /> },
         { name: 'My Profile', path: '/student/profile', icon: <UserIcon size={20} /> },
       ]
     }
@@ -3147,6 +3233,29 @@ const Layout = () => {
                   )}
                 </div>
               )}
+              {user?.role === 'student' && (() => {
+                const istToday = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+                const hasTemp = Boolean(user?.tempAccessDateStr && String(user.tempAccessDateStr).slice(0, 10) === istToday);
+                if (!hasTemp) return null;
+                return (
+                  <div className="mb-3 px-3.5 py-2.5 rounded-2xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-xs">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-8 h-8 rounded-xl bg-sky-500/20 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
+                        <ShieldCheck size={16} />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="font-extrabold text-xs text-slate-900 dark:text-white truncate">
+                          Temporary 1-Day Panel Access Active ({istToday}){user?.tempAccessWithoutCheckIn ? ' — No Check-In Required' : ''}
+                        </p>
+                        <p className="text-[11px] text-sky-700 dark:text-sky-300 font-medium truncate">
+                          {user?.tempAccessReason || 'Emergency leave exception granted for completing tasks from home today.'}
+                          {user?.isBlocked ? ' • Underlying block resumes after today unless resolved.' : ''}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
               <Outlet context={{ 
                 sessionActive, startSession, endSession, sessionSeconds, onsiteSeconds, wfhSeconds, currentAccessType, checkInAccess, attendanceLimits, syncAttendanceSession, formatTime, isCheckingIn, activeLeaveStatus, isSyncing, attendanceSynced,
                 themeColor, activeTheme: themes.find(t => t.name === themeColor) || themes[0],

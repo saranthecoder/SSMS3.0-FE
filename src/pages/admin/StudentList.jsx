@@ -4,12 +4,13 @@ import Swal from 'sweetalert2';
 import { 
   Mail, Phone, GitBranch, Briefcase, Globe, Code, Terminal, Search, 
   User as UserIcon, RefreshCw, Key, Edit, ShieldAlert, Ban, Clock, 
-  CheckCircle2, AlertTriangle, ShieldCheck, UserX, Unlock, Layers
+  CheckCircle2, AlertTriangle, ShieldCheck, UserX, Unlock, Layers, FileWarning
 } from 'lucide-react';
 import Loader from '../../components/Loader';
 import AccessHistoryModal from '../../components/AccessHistoryModal';
 import ClusterBadge from '../../components/ClusterBadge';
 import ClusterManagerModal from '../../components/ClusterManagerModal';
+import IssueWarningModal from '../../components/IssueWarningModal';
 
 import { useAuth } from '../../context/AuthContext';
 import { useGlobalBatch } from '../../context/GlobalBatchContext';
@@ -26,6 +27,8 @@ const StudentList = () => {
   const [clusterModalOpen, setClusterModalOpen] = useState(false);
   const [historyModalOpen, setHistoryModalOpen] = useState(false);
   const [historyStudent, setHistoryStudent] = useState(null);
+  const [warningModalOpen, setWarningModalOpen] = useState(false);
+  const [warningPreselectId, setWarningPreselectId] = useState('');
 
   const activeClusterBatch = (selectedBatchId && selectedBatchId !== 'all')
     ? batchesList.find(b => b._id === selectedBatchId)
@@ -247,11 +250,19 @@ const StudentList = () => {
     }
   };
 
+  // ─── Issue Warning Card (-50% Coins, Auto-Block if > 3 Warnings) ───
+  const handleIssueWarning = (student) => {
+    setWarningPreselectId(student?._id || '');
+    setWarningModalOpen(true);
+  };
+
   // ─── Mentor Access Control: Block, Suspend (Hours/Days) & Restore ───
   const handleManageAccess = async (student) => {
     const isSuspended = isStudentSuspended(student);
     const isBlocked = isStudentBlocked(student);
     const isRestricted = isSuspended || isBlocked;
+    const todayISTStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    const hasTempAccess = Boolean(student.tempAccessDateStr && student.tempAccessDateStr >= todayISTStr);
 
     const remainingStr = isSuspended ? formatRemainingSuspension(student.suspendedUntil) : '';
     const untilDateStr = isSuspended ? new Date(student.suspendedUntil).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '';
@@ -308,10 +319,23 @@ const StudentList = () => {
             <div>
               <label class="block font-bold text-slate-700 dark:text-slate-300 mb-1">Select Access Action</label>
               <select id="swal-access-action" class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 text-xs text-slate-800 dark:text-white focus:outline-none focus:border-indigo-500">
-                <option value="suspend" selected>⏳ Suspend for Hours / Days (Temporary)</option>
+                <option value="temp_access" ${isRestricted ? 'selected' : ''}>🔓 Grant Temporary 1-Day Access (No Check-In)</option>
+                ${hasTempAccess ? `<option value="revoke_temp_access">🚫 Revoke Temporary 1-Day Access (${student.tempAccessDateStr})</option>` : ''}
+                <option value="suspend" ${!isRestricted ? 'selected' : ''}>⏳ Suspend for Hours / Days (Temporary)</option>
                 <option value="block">⛔ Block Access Indefinitely</option>
-                ${isRestricted ? `<option value="restore">✅ Restore Access (Unblock / Lift Suspension)</option>` : ''}
+                ${isRestricted ? `<option value="restore">✅ Restore Access Permanently (Unblock / Lift Suspension)</option>` : ''}
               </select>
+            </div>
+
+            <div id="swal-temp-wrapper" class="${isRestricted ? '' : 'hidden'} space-y-2 p-2.5 rounded-xl bg-sky-50 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-800/60">
+              <div>
+                <label class="block font-bold text-sky-800 dark:text-sky-300 mb-1">Specific Date (IST)</label>
+                <input id="swal-temp-date" type="date" value="${hasTempAccess ? student.tempAccessDateStr : todayISTStr}" min="${todayISTStr}" class="w-full bg-white dark:bg-slate-900 border border-sky-300 dark:border-sky-700 rounded-xl p-2 text-xs text-slate-800 dark:text-white" />
+              </div>
+              <label class="flex items-center gap-2 font-bold text-sky-900 dark:text-sky-200 cursor-pointer">
+                <input id="swal-temp-nocheckin" type="checkbox" ${student.tempAccessDateStr ? (student.tempAccessWithoutCheckIn ? 'checked' : '') : 'checked'} class="w-4 h-4 accent-sky-600 rounded" />
+                <span>Use panel & submit tasks without Check-In</span>
+              </label>
             </div>
 
             <div id="swal-duration-wrapper" class="space-y-1">
@@ -349,6 +373,7 @@ const StudentList = () => {
       color: document.documentElement.classList.contains('dark') ? '#f1f5f9' : '#0f172a',
       didOpen: () => {
         const actionSelect = document.getElementById('swal-access-action');
+        const tempWrapper = document.getElementById('swal-temp-wrapper');
         const durationWrapper = document.getElementById('swal-duration-wrapper');
         const customWrapper = document.getElementById('swal-custom-wrapper');
         const durationSelect = document.getElementById('swal-access-duration');
@@ -356,7 +381,13 @@ const StudentList = () => {
 
         const updateVisibility = () => {
           const action = actionSelect.value;
-          if (action === 'suspend') {
+          if (action === 'temp_access') {
+            tempWrapper.classList.remove('hidden');
+            durationWrapper.classList.add('hidden');
+            customWrapper.classList.add('hidden');
+            reasonWrapper.classList.remove('hidden');
+          } else if (action === 'suspend') {
+            tempWrapper.classList.add('hidden');
             durationWrapper.classList.remove('hidden');
             reasonWrapper.classList.remove('hidden');
             if (durationSelect.value === 'custom') {
@@ -365,11 +396,13 @@ const StudentList = () => {
               customWrapper.classList.add('hidden');
             }
           } else if (action === 'block') {
+            tempWrapper.classList.add('hidden');
             durationWrapper.classList.add('hidden');
             customWrapper.classList.add('hidden');
             reasonWrapper.classList.remove('hidden');
           } else {
-            // restore
+            // restore / revoke_temp_access
+            tempWrapper.classList.add('hidden');
             durationWrapper.classList.add('hidden');
             customWrapper.classList.add('hidden');
             reasonWrapper.classList.add('hidden');
@@ -378,23 +411,32 @@ const StudentList = () => {
 
         actionSelect.addEventListener('change', updateVisibility);
         durationSelect.addEventListener('change', updateVisibility);
+        updateVisibility();
       },
       preConfirm: () => {
         const action = document.getElementById('swal-access-action').value;
         const reason = document.getElementById('swal-access-reason').value;
         const durationHours = document.getElementById('swal-access-duration').value;
         const customUntil = document.getElementById('swal-custom-until').value;
+        const tempDateStr = document.getElementById('swal-temp-date')?.value;
+        const withoutCheckIn = document.getElementById('swal-temp-nocheckin')?.checked ?? true;
 
         if (action === 'suspend' && durationHours === 'custom' && !customUntil) {
           Swal.showValidationMessage('Please select a valid future date and time for custom suspension');
           return false;
         }
+        if (action === 'temp_access' && !tempDateStr) {
+          Swal.showValidationMessage('Please select a valid date for temporary access');
+          return false;
+        }
 
         return {
           action,
-          reason,
+          reason: action === 'temp_access' && !reason ? 'Emergency leave — 1-day home task access without check-in' : reason,
           durationHours: durationHours === 'custom' ? null : Number(durationHours),
-          customUntil: durationHours === 'custom' ? customUntil : null
+          customUntil: durationHours === 'custom' ? customUntil : null,
+          dateStr: action === 'temp_access' ? tempDateStr : undefined,
+          withoutCheckIn: action === 'temp_access' ? withoutCheckIn : undefined
         };
       }
     });
@@ -413,7 +455,10 @@ const StudentList = () => {
               blockReason: data.student.blockReason,
               isSuspended: data.student.isSuspended,
               suspendedUntil: data.student.suspendedUntil,
-              suspensionReason: data.student.suspensionReason
+              suspensionReason: data.student.suspensionReason,
+              tempAccessDateStr: data.student.tempAccessDateStr || '',
+              tempAccessWithoutCheckIn: Boolean(data.student.tempAccessWithoutCheckIn),
+              tempAccessReason: data.student.tempAccessReason || ''
             };
           }
           return s;
@@ -623,8 +668,17 @@ const StudentList = () => {
                         {student.name}
                       </h3>
                       
-                      {/* Action Buttons (Access Control, Edit, Password) */}
+                      {/* Action Buttons (Warning Card, Access Control, Edit, Password) */}
                       <div className="flex items-center gap-1 shrink-0">
+                        {/* Issue Warning Card */}
+                        <button
+                          onClick={() => handleIssueWarning(student)}
+                          className="p-1.5 text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-900/30 rounded-xl transition-colors cursor-pointer"
+                          title="Issue Warning Card (-50% Coins)"
+                        >
+                          <FileWarning size={16} />
+                        </button>
+
                         {/* Manage Panel Access (Block / Suspend / Restore) */}
                         <button
                           onClick={() => handleManageAccess(student)}
@@ -681,6 +735,15 @@ const StudentList = () => {
                       {student.clusterName && (
                         <ClusterBadge name={student.clusterName} color={student.clusterColor} />
                       )}
+                      {(student.activeWarningCount || 0) > 0 && (
+                        <span
+                          onClick={() => handleIssueWarning(student)}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 cursor-pointer hover:underline"
+                          title="Active warning cards in current cycle"
+                        >
+                          <AlertTriangle size={10} /> {student.activeWarningCount} Warning{student.activeWarningCount > 1 ? 's' : ''}
+                        </span>
+                      )}
                       {blocked ? (
                         <span 
                           onClick={() => handleManageAccess(student)}
@@ -700,6 +763,15 @@ const StudentList = () => {
                       ) : (
                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60">
                           <CheckCircle2 size={11} /> Active
+                        </span>
+                      )}
+                      {student.tempAccessDateStr && student.tempAccessDateStr >= new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) && (
+                        <span
+                          onClick={() => handleManageAccess(student)}
+                          className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-sky-100 dark:bg-sky-950/70 text-sky-700 dark:text-sky-300 border border-sky-300 dark:border-sky-800/80 cursor-pointer hover:underline"
+                          title={student.tempAccessReason || 'Temporary 1-day access without check-in'}
+                        >
+                          🔓 Temp: {student.tempAccessDateStr}{student.tempAccessWithoutCheckIn ? ' (No Check-In)' : ''}
                         </span>
                       )}
                     </div>
@@ -792,6 +864,19 @@ const StudentList = () => {
         batchId={activeClusterBatch?._id}
         batchName={activeClusterBatch?.batchName}
         onChanged={fetchData}
+      />
+
+      {/* Searchable Issue Warning Card Modal */}
+      <IssueWarningModal
+        isOpen={warningModalOpen}
+        onClose={() => {
+          setWarningModalOpen(false);
+          setWarningPreselectId('');
+        }}
+        students={students}
+        batchId={selectedBatchId && selectedBatchId !== 'all' ? selectedBatchId : null}
+        preselectedStudentId={warningPreselectId}
+        onSuccess={fetchData}
       />
     </div>
   );

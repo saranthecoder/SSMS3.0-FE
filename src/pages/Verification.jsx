@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import axios from 'axios';
-import { Lock, Loader2, Users, Activity, CheckCircle, Clock, ShieldCheck, ShieldAlert, Ban, Search, Code, GitBranch, Globe, Terminal, XCircle, Layout, ArrowRight, BookOpen, TrendingUp, Cpu, BarChart3, FileText, FileBarChart2, FileSpreadsheet, Download, ClipboardList, Award, Eye, Timer, UserCheck, UserX, Hash, Calendar, ChevronDown, ChevronRight, RefreshCw, GraduationCap, Briefcase, Building2, Flame, LogOut, Sun, Moon, Home, AlertTriangle, Check, X, ArrowUpDown, ArrowUp, ArrowDown } from 'lucide-react';
+import { Lock, Loader2, Users, Activity, CheckCircle, Clock, ShieldCheck, ShieldAlert, Ban, Search, Code, GitBranch, Globe, Terminal, XCircle, Layout, ArrowRight, BookOpen, TrendingUp, Cpu, BarChart3, FileText, FileBarChart2, FileSpreadsheet, Download, ClipboardList, Award, Eye, Timer, UserCheck, UserX, Hash, Calendar, ChevronDown, ChevronRight, RefreshCw, GraduationCap, Briefcase, Building2, Flame, LogOut, Sun, Moon, Home, AlertTriangle, Check, X, ArrowUpDown, ArrowUp, ArrowDown, Coins, Scale, FileWarning } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import SkeletonLoader from '../components/SkeletonLoader';
 import ClusterBadge from '../components/ClusterBadge';
@@ -310,7 +310,7 @@ const SIDEBAR_ITEMS = [
   { id: 'reports', label: 'Student Reports', icon: FileBarChart2 },
   { id: 'mockDrives', label: 'Mock Tests', icon: Briefcase },
   { id: 'leaves', label: 'Leave Requests', icon: Calendar },
-  { id: 'disciplinary', label: 'Access & Suspension', icon: ShieldAlert },
+  { id: 'disciplinary', label: 'Disciplinary Act', icon: ShieldAlert },
   { id: 'analytics', label: 'Analytics', icon: BarChart3 },
   { id: 'logs', label: 'Activity Logs', icon: Clock },
 ];
@@ -394,6 +394,7 @@ const Verification = () => {
   const [reportSortConfig, setReportSortConfig] = useState({ key: '', direction: 'asc' });
   const [activeMonitorReport, setActiveMonitorReport] = useState(null);
   const [previewLeaveLetter, setPreviewLeaveLetter] = useState(null);
+  const [disciplinarySubTab, setDisciplinarySubTab] = useState('warnings'); // warnings | appeals | logs | rules
 
   // Attendance Monitoring detailed date/mode state
   const [attendanceDate, setAttendanceDate] = useState(
@@ -419,6 +420,9 @@ const Verification = () => {
     enrollments = [],
     leaves = [],
     accessLogs = [],
+    warningCards = [],
+    disciplinaryAppeals = [],
+    disciplinaryPolicy = null,
     syllabusTracks = [],
     reports = []
   } = data || {};
@@ -1947,55 +1951,94 @@ const Verification = () => {
   };
 
   const renderDisciplinaryModule = () => {
-    const rawLogs = accessLogs || [];
-    const filteredLogs = rawLogs.filter(log => {
-      const sName = log.studentName || '';
-      const sRoll = log.studentRollNumber || '';
-      const reason = log.reason || '';
-      const by = log.performedByName || '';
-      const matchesSearch = !searchTerm || 
-        sName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        sRoll.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        reason.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        by.toLowerCase().includes(searchTerm.toLowerCase());
+    const q = searchTerm.trim().toLowerCase();
+    const matchedBatchObj = batches.find(b => b._id === effectiveBatchFilter);
+    const matchesBatchScope = (itemBatchId, itemBatchName) => {
+      if (!effectiveBatchFilter) return true;
+      const normalizedItemBatchId = (itemBatchId?._id || itemBatchId)?.toString();
+      return (
+        (normalizedItemBatchId && normalizedItemBatchId === effectiveBatchFilter) ||
+        itemBatchName === effectiveBatchFilter ||
+        (matchedBatchObj && itemBatchName === matchedBatchObj.batchName)
+      );
+    };
 
-      const logBatchId = (log.batchId?._id || log.batchId)?.toString();
-      const matchedBatchObj = batches.find(b => b._id === batchFilter);
-      const matchesBatch = !batchFilter || 
-        (logBatchId && logBatchId === batchFilter) || 
-        log.batchName === batchFilter || 
-        (matchedBatchObj && log.batchName === matchedBatchObj.batchName);
+    const filteredLogs = (accessLogs || []).filter(log => {
+      const matchesSearch = !q ||
+        (log.studentName || '').toLowerCase().includes(q) ||
+        (log.studentRollNumber || '').toLowerCase().includes(q) ||
+        (log.reason || '').toLowerCase().includes(q) ||
+        (log.performedByName || '').toLowerCase().includes(q);
       const matchesStatus = !statusFilter || log.action === statusFilter;
-      return matchesSearch && matchesBatch && matchesStatus;
+      return matchesSearch && matchesBatchScope(log.batchId, log.batchName) && matchesStatus;
     });
 
-    const totalActions = filteredLogs.length;
-    const totalBlocked = filteredLogs.filter(l => l.action === 'block').length;
-    const totalSuspended = filteredLogs.filter(l => l.action === 'suspend').length;
-    const totalRestored = filteredLogs.filter(l => l.action === 'restore').length;
+    const filteredWarnings = (warningCards || []).filter(w => {
+      const matchesSearch = !q ||
+        (w.studentName || '').toLowerCase().includes(q) ||
+        (w.studentRollNumber || '').toLowerCase().includes(q) ||
+        (w.category || '').toLowerCase().includes(q) ||
+        (w.reason || '').toLowerCase().includes(q) ||
+        (w.issuedByName || '').toLowerCase().includes(q);
+      return matchesSearch && matchesBatchScope(w.batchId, w.batchName);
+    });
+
+    const filteredAppeals = (disciplinaryAppeals || []).filter(a => {
+      const matchesSearch = !q ||
+        (a.studentName || '').toLowerCase().includes(q) ||
+        (a.studentRollNumber || '').toLowerCase().includes(q) ||
+        (a.studentExplanation || '').toLowerCase().includes(q) ||
+        (a.blockReasonSnapshot || '').toLowerCase().includes(q);
+      return matchesSearch && matchesBatchScope(a.batchId, a.batchName);
+    });
+
+    const filteredBlockedStudents = (students || []).filter(s => {
+      if (!s.isBlocked) return false;
+      const matchesSearch = !q ||
+        (s.name || '').toLowerCase().includes(q) ||
+        (s.rollNumber || '').toLowerCase().includes(q) ||
+        (s.blockReason || '').toLowerCase().includes(q);
+      return matchesSearch && matchesBatchScope(s.batchId, s.batchName);
+    });
+
+    const totalCoinsPenalized = filteredWarnings.reduce((sum, w) => sum + (w.coinsDeducted || 0), 0);
+    const pendingAppealsCount = filteredAppeals.filter(a => a.status === 'pending').length;
+    const blockTypeLabel = (bt) =>
+      bt === 'warning_limit'
+        ? 'Exceeded Warning Limit'
+        : bt === 'unapproved_absence'
+        ? 'Unapproved Absence'
+        : 'Manual Hold';
 
     return (
       <div className="space-y-6">
-        {/* Header & Controls */}
+        {/* Header & Read-Only Controls */}
         <div className="flex flex-col xl:flex-row gap-4 items-start xl:items-center justify-between">
           <div>
-            <h2 className="text-xl font-bold text-white">Student Access & Disciplinary Records</h2>
-            <p className="text-sm text-slate-400">Executive institutional audit of student panel blocks, temporary suspensions, and restorations.</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-xl font-bold text-white">Disciplinary Act Monitor</h2>
+              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                View-Only
+              </span>
+            </div>
+            <p className="text-sm text-slate-400">
+              Read-only audit of issued warning cards (-50% coins), blocked student panels, submitted letters, and institutional rules.
+            </p>
           </div>
           <div className="flex flex-wrap gap-2 w-full xl:w-auto">
-            <div className="relative flex-1 sm:flex-none sm:w-56">
+            <div className="relative flex-1 sm:flex-none sm:w-60">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
-              <input 
-                type="text" 
-                placeholder="Search student, roll, reason..." 
-                className="w-full bg-slate-900 border border-slate-700 text-sm text-white rounded-xl py-2 pl-9 pr-3 focus:outline-none focus:border-indigo-500 shadow-xs" 
-                value={searchTerm} 
-                onChange={(e) => setSearchTerm(e.target.value)} 
+              <input
+                type="text"
+                placeholder="Search student, roll, reason..."
+                className="w-full bg-slate-900 border border-slate-700 text-sm text-white rounded-xl py-2 pl-9 pr-3 focus:outline-none focus:border-indigo-500 shadow-xs"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
               />
             </div>
-            <select 
-              className="bg-slate-900 border border-slate-700 text-sm text-white rounded-xl py-2 px-3 focus:outline-none focus:border-indigo-500 shadow-xs cursor-pointer" 
-              value={effectiveBatchFilter} 
+            <select
+              className="bg-slate-900 border border-slate-700 text-sm text-white rounded-xl py-2 px-3 focus:outline-none focus:border-indigo-500 shadow-xs cursor-pointer"
+              value={effectiveBatchFilter}
               onChange={(e) => {
                 const val = e.target.value;
                 setBatchFilter(val);
@@ -2008,136 +2051,425 @@ const Verification = () => {
                     localStorage.removeItem('selectedBatchId');
                     localStorage.removeItem('selectedBatchName');
                   }
-                } catch (err) {}
+                } catch (err) {
+                  console.warn('Monitor storage update skipped:', err);
+                }
               }}
             >
               {batches.length > 1 && <option value="">All Batches</option>}
               {batches.map(b => <option key={b._id} value={b._id}>{b.batchName}</option>)}
             </select>
-            <select 
-              className="bg-slate-900 border border-slate-700 text-sm text-white rounded-xl py-2 px-3 focus:outline-none focus:border-indigo-500 shadow-xs cursor-pointer" 
-              value={statusFilter} 
-              onChange={(e) => setStatusFilter(e.target.value)}
-            >
-              <option value="">All Actions</option>
-              <option value="suspend">Suspension</option>
-              <option value="block">Permanent Block</option>
-              <option value="restore">Restored</option>
-            </select>
+            {disciplinarySubTab === 'logs' && (
+              <select
+                className="bg-slate-900 border border-slate-700 text-sm text-white rounded-xl py-2 px-3 focus:outline-none focus:border-indigo-500 shadow-xs cursor-pointer"
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+              >
+                <option value="">All Actions</option>
+                <option value="warning">Warning Card</option>
+                <option value="block">Panel Block</option>
+                <option value="suspend">Suspension</option>
+                <option value="restore">Restored</option>
+              </select>
+            )}
           </div>
         </div>
 
-        {/* Overview Stats Cards */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+        {/* Disciplinary Act Summary Cards */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-4 shadow-xs">
-            <p className="text-xs font-bold text-slate-400 uppercase tracking-wider">Total Records</p>
-            <p className="text-2xl font-black text-white mt-1">{totalActions}</p>
+            <p className="text-xs font-bold text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
+              <FileWarning size={14} /> Warning Cards
+            </p>
+            <p className="text-2xl font-black text-white mt-1">{filteredWarnings.length}</p>
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              {filteredWarnings.filter(w => w.status === 'active').length} active cycle warnings
+            </p>
           </div>
           <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-4 shadow-xs">
-            <p className="text-xs font-bold text-amber-400 uppercase tracking-wider">Suspensions</p>
-            <p className="text-2xl font-black text-amber-400 mt-1">{totalSuspended}</p>
+            <p className="text-xs font-bold text-rose-400 uppercase tracking-wider flex items-center gap-1.5">
+              <Coins size={14} /> Coins Penalized
+            </p>
+            <p className="text-2xl font-black text-rose-400 mt-1">-{totalCoinsPenalized.toLocaleString()}</p>
+            <p className="text-[11px] text-slate-400 mt-0.5">50% deducted per warning</p>
           </div>
           <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-4 shadow-xs">
-            <p className="text-xs font-bold text-rose-400 uppercase tracking-wider">Blocked</p>
-            <p className="text-2xl font-black text-rose-400 mt-1">{totalBlocked}</p>
+            <p className="text-xs font-bold text-rose-400 uppercase tracking-wider flex items-center gap-1.5">
+              <Ban size={14} /> Blocked Panels
+            </p>
+            <p className="text-2xl font-black text-white mt-1">{filteredBlockedStudents.length}</p>
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              {filteredBlockedStudents.filter(s => s.blockType === 'unapproved_absence').length} absence • {filteredBlockedStudents.filter(s => s.blockType === 'warning_limit').length} warning limit
+            </p>
           </div>
           <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-4 shadow-xs">
-            <p className="text-xs font-bold text-emerald-400 uppercase tracking-wider">Restored</p>
-            <p className="text-2xl font-black text-emerald-400 mt-1">{totalRestored}</p>
+            <p className="text-xs font-bold text-indigo-400 uppercase tracking-wider flex items-center gap-1.5">
+              <FileText size={14} /> Submitted Letters
+            </p>
+            <p className="text-2xl font-black text-white mt-1">{filteredAppeals.length}</p>
+            <p className="text-[11px] text-slate-400 mt-0.5">{pendingAppealsCount} pending mentor review</p>
           </div>
         </div>
 
-        {/* Records Table */}
-        <div className="bg-slate-900/60 border border-slate-800 rounded-2xl overflow-hidden shadow-xs">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-800/70 border-b border-slate-800 text-slate-300 uppercase font-bold text-[10px] tracking-wider">
-                <tr>
-                  <th className="py-3 px-4">Timestamp</th>
-                  <th className="py-3 px-4">Student</th>
-                  <th className="py-3 px-4">Batch</th>
-                  <th className="py-3 px-4">Action</th>
-                  <th className="py-3 px-4">Reason / Notes</th>
-                  <th className="py-3 px-4">Duration / Expiry</th>
-                  <th className="py-3 px-4">Issued By</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/50">
-                {filteredLogs.length === 0 ? (
+        {/* Sub-Tabs */}
+        <div className="flex flex-wrap gap-2">
+          {[
+            { id: 'warnings', label: `Warning Cards (${filteredWarnings.length})`, icon: FileWarning },
+            { id: 'appeals', label: `Blocked & Letters (${filteredBlockedStudents.length} / ${filteredAppeals.length})`, icon: FileText },
+            { id: 'logs', label: `Audit Logs (${filteredLogs.length})`, icon: ShieldAlert },
+            { id: 'rules', label: 'Rules & Regulations', icon: Scale }
+          ].map(tab => {
+            const Icon = tab.icon;
+            const active = disciplinarySubTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setDisciplinarySubTab(tab.id)}
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                  active
+                    ? 'bg-indigo-600 text-white shadow-sm'
+                    : 'bg-slate-900/70 border border-slate-800 text-slate-300 hover:bg-slate-800'
+                }`}
+              >
+                <Icon size={14} />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* SUBTAB 1: WARNING CARDS */}
+        {disciplinarySubTab === 'warnings' && (
+          <div className="bg-slate-900/60 border border-slate-800 rounded-2xl overflow-hidden shadow-xs">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-800/70 border-b border-slate-800 text-slate-300 uppercase font-bold text-[10px] tracking-wider">
                   <tr>
-                    <td colSpan={7} className="py-12 text-center text-slate-400">
-                      <p className="text-sm font-semibold">No disciplinary or access records match your filter criteria.</p>
-                    </td>
+                    <th className="py-3 px-4">Timestamp</th>
+                    <th className="py-3 px-4">Student</th>
+                    <th className="py-3 px-4">Card # & Category</th>
+                    <th className="py-3 px-4">Reason</th>
+                    <th className="py-3 px-4">Coin Deduction</th>
+                    <th className="py-3 px-4">Issued By</th>
+                    <th className="py-3 px-4">Status</th>
                   </tr>
-                ) : (
-                  filteredLogs.map(log => {
-                    const isBlock = log.action === 'block';
-                    const isSuspend = log.action === 'suspend';
-                    const isRestore = log.action === 'restore';
-
-                    return (
-                      <tr key={log._id} className="hover:bg-slate-800/30 transition-colors">
+                </thead>
+                <tbody className="divide-y divide-slate-800/50">
+                  {filteredWarnings.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-12 text-center text-slate-400">
+                        <p className="text-sm font-semibold">No warning cards issued for the selected filter.</p>
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredWarnings.map(w => (
+                      <tr key={w._id} className="hover:bg-slate-800/30 transition-colors">
                         <td className="py-3 px-4 font-mono text-slate-400 whitespace-nowrap">
-                          {new Date(log.createdAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}
+                          {new Date(w.createdAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}
                         </td>
                         <td className="py-3 px-4">
                           <button
                             type="button"
-                            onClick={() => log.studentRollNumber && openStudentProfile(log.studentRollNumber)}
+                            onClick={() => w.studentRollNumber && openStudentProfile(w.studentRollNumber)}
                             className="text-left font-bold text-white hover:text-indigo-400 transition-colors cursor-pointer"
                           >
-                            <p className="leading-tight">{log.studentName}</p>
-                            <p className="font-mono text-[10px] text-slate-400 font-normal">{log.studentRollNumber || log.studentEmail}</p>
+                            <p className="leading-tight">{w.studentName}</p>
+                            <p className="font-mono text-[10px] text-slate-400 font-normal">{w.studentRollNumber || '—'}</p>
                           </button>
                         </td>
-                        <td className="py-3 px-4 text-slate-300 font-medium whitespace-nowrap">
-                          {log.batchName || 'General'}
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          <div className="flex items-center gap-1.5">
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                              w.triggeredBlock ? 'bg-rose-600 text-white' : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                            }`}>
+                              Warning #{w.cardNumber}
+                            </span>
+                            {w.triggeredBlock && (
+                              <span className="text-[10px] font-bold text-rose-400">(Blocked)</span>
+                            )}
+                          </div>
+                          <p className="text-[10px] text-slate-400 mt-0.5">{w.category}</p>
+                        </td>
+                        <td className="py-3 px-4 max-w-xs text-slate-200">{w.reason}</td>
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          <span className="font-bold text-rose-400">-{w.coinsDeducted || 0} Coins</span>
+                          <p className="text-[10px] text-slate-400">{w.coinsBefore} → {w.coinsAfter} ({w.penaltyPercent || 50}%)</p>
+                        </td>
+                        <td className="py-3 px-4 text-slate-300 whitespace-nowrap">
+                          <span className="font-semibold text-white">{w.issuedByName}</span>{' '}
+                          <span className="text-[10px] uppercase text-slate-400">({w.issuedByRole})</span>
                         </td>
                         <td className="py-3 px-4 whitespace-nowrap">
-                          {isBlock && (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-500/20 text-rose-400 border border-rose-500/30">
-                              <Ban size={10} /> BLOCKED
-                            </span>
-                          )}
-                          {isSuspend && (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-500/20 text-amber-400 border border-amber-500/30">
-                              <Clock size={10} /> SUSPENDED
-                            </span>
-                          )}
-                          {isRestore && (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                              <CheckCircle size={10} /> RESTORED
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-3 px-4 max-w-xs truncate text-slate-200" title={log.reason}>
-                          {log.reason || '—'}
-                        </td>
-                        <td className="py-3 px-4 text-slate-300 whitespace-nowrap">
-                          {isSuspend ? (
-                            log.suspendedUntil ? (
-                              <span>Until {new Date(log.suspendedUntil).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })} ({log.durationHours || '?'}h)</span>
-                            ) : (
-                              <span>{log.durationHours ? `${log.durationHours}h` : 'Temporary'}</span>
-                            )
-                          ) : isBlock ? (
-                            <span className="text-rose-400 font-semibold">Permanent Block</span>
-                          ) : (
-                            <span className="text-emerald-400 font-semibold">Active</span>
-                          )}
-                        </td>
-                        <td className="py-3 px-4 text-slate-300 whitespace-nowrap">
-                          <span className="font-semibold text-white">{log.performedByName}</span>{' '}
-                          <span className="text-[10px] uppercase text-slate-400">({log.performedByRole})</span>
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                            w.status === 'resolved'
+                              ? 'bg-emerald-500/20 text-emerald-400'
+                              : 'bg-amber-500/20 text-amber-300'
+                          }`}>
+                            {w.status}
+                          </span>
                         </td>
                       </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
-        </div>
+        )}
+
+        {/* SUBTAB 2: BLOCKED STUDENTS & LETTER SUBMISSIONS (VIEW ONLY) */}
+        {disciplinarySubTab === 'appeals' && (
+          <div className="space-y-6">
+            {filteredBlockedStudents.length > 0 && (
+              <div className="space-y-2.5">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-rose-400">
+                  Currently Blocked Students ({filteredBlockedStudents.length})
+                </h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {filteredBlockedStudents.map(s => (
+                    <div key={s._id} className="bg-slate-900/70 border border-rose-500/30 rounded-2xl p-4 space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => s.rollNumber && openStudentProfile(s.rollNumber)}
+                          className="text-left hover:text-indigo-400 cursor-pointer"
+                        >
+                          <p className="text-sm font-bold text-white">{s.name}</p>
+                          <p className="text-[11px] font-mono text-slate-400">{s.rollNumber || s.email}</p>
+                        </button>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-500/20 text-rose-300 border border-rose-500/30">
+                          {blockTypeLabel(s.blockType)}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-300 bg-slate-950/60 p-2.5 rounded-xl border border-slate-800">
+                        {s.blockReason || 'Disciplinary panel block'}
+                      </p>
+                      <div className="flex justify-between text-[11px] text-slate-400">
+                        <span>Active Warnings: <strong className="text-white">{s.activeWarningCount || 0}</strong></span>
+                        <span>Coins: <strong className="text-amber-400">{s.coins || 0}</strong></span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-2.5">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-indigo-400">
+                Explanation Letters & Review Status ({filteredAppeals.length})
+              </h3>
+              {filteredAppeals.length === 0 ? (
+                <div className="bg-slate-900/60 border border-slate-800 rounded-2xl py-12 text-center text-slate-400 text-sm">
+                  No explanation letters submitted yet.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  {filteredAppeals.map(a => (
+                    <div key={a._id} className="bg-slate-900/70 border border-slate-800 rounded-2xl p-4 space-y-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <p className="text-sm font-bold text-white">{a.studentName}</p>
+                          <p className="text-[11px] font-mono text-slate-400">
+                            {a.studentRollNumber || '—'} {a.batchName ? `• ${a.batchName}` : ''} • {new Date(a.createdAt).toLocaleString()}
+                          </p>
+                        </div>
+                        <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                          a.status === 'pending'
+                            ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                            : a.status === 'approved'
+                            ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                            : 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
+                        }`}>
+                          {a.status}
+                        </span>
+                      </div>
+                      <p className="text-xs text-rose-300 bg-rose-950/30 border border-rose-900/50 rounded-xl p-2.5">
+                        <strong>{blockTypeLabel(a.blockType)}{a.absentDateStr ? ` (${a.absentDateStr})` : ''}:</strong> {a.blockReasonSnapshot || 'Disciplinary block'}
+                      </p>
+                      <p className="text-xs text-slate-300 bg-slate-950/50 border border-slate-800 rounded-xl p-2.5">
+                        {a.studentExplanation}
+                      </p>
+                      {a.mentorRemarks && (
+                        <p className="text-xs text-indigo-300">
+                          <strong>Mentor Remarks ({a.reviewedByName}):</strong> {a.mentorRemarks}
+                        </p>
+                      )}
+                      {a.letterUrl && (
+                        <div className="pt-1">
+                          <button
+                            type="button"
+                            onClick={() => setPreviewLeaveLetter({ url: a.letterUrl, title: `Disciplinary Letter — ${a.studentName || 'Student'}` })}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 cursor-pointer"
+                          >
+                            <Eye size={13} /> View Uploaded PDF Letter
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* SUBTAB 3: AUDIT LOGS */}
+        {disciplinarySubTab === 'logs' && (
+          <div className="bg-slate-900/60 border border-slate-800 rounded-2xl overflow-hidden shadow-xs">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-800/70 border-b border-slate-800 text-slate-300 uppercase font-bold text-[10px] tracking-wider">
+                  <tr>
+                    <th className="py-3 px-4">Timestamp</th>
+                    <th className="py-3 px-4">Student</th>
+                    <th className="py-3 px-4">Batch</th>
+                    <th className="py-3 px-4">Action</th>
+                    <th className="py-3 px-4">Reason / Notes</th>
+                    <th className="py-3 px-4">Impact / Letter</th>
+                    <th className="py-3 px-4">Issued By</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/50">
+                  {filteredLogs.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-12 text-center text-slate-400">
+                        <p className="text-sm font-semibold">No disciplinary or access records match your filter criteria.</p>
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredLogs.map(log => {
+                      const isWarning = log.action === 'warning';
+                      const isBlock = log.action === 'block';
+                      const isSuspend = log.action === 'suspend';
+                      const isRestore = log.action === 'restore';
+
+                      return (
+                        <tr key={log._id} className="hover:bg-slate-800/30 transition-colors">
+                          <td className="py-3 px-4 font-mono text-slate-400 whitespace-nowrap">
+                            {new Date(log.createdAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}
+                          </td>
+                          <td className="py-3 px-4">
+                            <button
+                              type="button"
+                              onClick={() => log.studentRollNumber && openStudentProfile(log.studentRollNumber)}
+                              className="text-left font-bold text-white hover:text-indigo-400 transition-colors cursor-pointer"
+                            >
+                              <p className="leading-tight">{log.studentName}</p>
+                              <p className="font-mono text-[10px] text-slate-400 font-normal">{log.studentRollNumber || log.studentEmail}</p>
+                            </button>
+                          </td>
+                          <td className="py-3 px-4 text-slate-300 font-medium whitespace-nowrap">
+                            {log.batchName || 'General'}
+                          </td>
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            {isWarning && (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                                <FileWarning size={10} /> WARNING
+                              </span>
+                            )}
+                            {isBlock && (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-500/20 text-rose-400 border border-rose-500/30">
+                                <Ban size={10} /> BLOCKED
+                              </span>
+                            )}
+                            {isSuspend && (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-500/20 text-amber-400 border border-amber-500/30">
+                                <Clock size={10} /> SUSPENDED
+                              </span>
+                            )}
+                            {isRestore && (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                                <CheckCircle size={10} /> RESTORED
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 max-w-xs truncate text-slate-200" title={log.reason}>
+                            {log.reason || '—'}
+                          </td>
+                          <td className="py-3 px-4 text-slate-300 whitespace-nowrap">
+                            {isWarning ? (
+                              <span className="text-rose-400 font-bold">-{log.coinsDeducted || 0} Coins (-50%)</span>
+                            ) : isSuspend ? (
+                              log.suspendedUntil ? (
+                                <span>Until {new Date(log.suspendedUntil).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })} ({log.durationHours || '?'}h)</span>
+                              ) : (
+                                <span>{log.durationHours ? `${log.durationHours}h` : 'Temporary'}</span>
+                              )
+                            ) : isBlock ? (
+                              <span className="text-rose-400 font-semibold">Until Letter Approved</span>
+                            ) : (
+                              <div className="flex items-center gap-2">
+                                <span className="text-emerald-400 font-semibold">Open</span>
+                                {log.attachmentUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setPreviewLeaveLetter({ url: log.attachmentUrl, title: `Disciplinary Letter — ${log.studentName || 'Student'}` })}
+                                    className="text-indigo-400 hover:underline font-bold cursor-pointer"
+                                  >
+                                    (PDF)
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 text-slate-300 whitespace-nowrap">
+                            <span className="font-semibold text-white">{log.performedByName}</span>{' '}
+                            <span className="text-[10px] uppercase text-slate-400">({log.performedByRole})</span>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* SUBTAB 4: READ-ONLY RULES & REGULATIONS */}
+        {disciplinarySubTab === 'rules' && (
+          <div className="space-y-4">
+            <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h3 className="text-base font-black text-white">{disciplinaryPolicy?.title || 'Institutional Disciplinary Policies'}</h3>
+                <p className="text-xs text-slate-400 mt-0.5">{disciplinaryPolicy?.subtitle}</p>
+              </div>
+              <div className="flex flex-wrap gap-2 text-xs font-bold">
+                <span className="px-3 py-1.5 rounded-xl bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                  Block Limit: &gt; {disciplinaryPolicy?.maxWarningsBeforeBlock ?? 3} Warnings
+                </span>
+                <span className="px-3 py-1.5 rounded-xl bg-rose-500/15 text-rose-300 border border-rose-500/30">
+                  Penalty: -{disciplinaryPolicy?.coinPenaltyPercent ?? 50}% Coins
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {(disciplinaryPolicy?.sections || []).map((sec, idx) => (
+                <div key={sec._id || idx} className="bg-slate-900/60 border border-slate-800 rounded-2xl p-5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="text-sm font-black text-white">{sec.title}</h4>
+                    {sec.badge && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                        {sec.badge}
+                      </span>
+                    )}
+                  </div>
+                  {sec.summary && <p className="text-xs text-slate-400 leading-relaxed">{sec.summary}</p>}
+                  <ul className="space-y-1.5 pt-1">
+                    {(sec.clauses || []).map((clause, cIdx) => (
+                      <li key={cIdx} className="text-xs text-slate-300 flex items-start gap-2">
+                        <span className="text-indigo-400 font-black">•</span>
+                        <span>{clause}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     );
   };

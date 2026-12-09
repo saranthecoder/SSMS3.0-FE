@@ -49,6 +49,7 @@ const AccessHistoryModal = ({ isOpen, onClose, targetStudent = null }) => {
   });
 
   const totalCount = logs.length;
+  const warningCount = logs.filter(l => l.action === 'warning').length;
   const blockCount = logs.filter(l => l.action === 'block').length;
   const suspendCount = logs.filter(l => l.action === 'suspend').length;
   const restoreCount = logs.filter(l => l.action === 'restore').length;
@@ -112,6 +113,16 @@ const AccessHistoryModal = ({ isOpen, onClose, targetStudent = null }) => {
               }`}
             >
               All Records <span className="ml-1 opacity-75">({totalCount})</span>
+            </button>
+            <button
+              onClick={() => setActionFilter('warning')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                actionFilter === 'warning'
+                  ? 'bg-orange-600 text-white shadow-sm'
+                  : 'bg-orange-50 dark:bg-orange-950/40 text-orange-700 dark:text-orange-300 hover:bg-orange-100'
+              }`}
+            >
+              Warnings <span className="ml-1 opacity-75">({warningCount})</span>
             </button>
             <button
               onClick={() => setActionFilter('suspend')}
@@ -194,6 +205,7 @@ const AccessHistoryModal = ({ isOpen, onClose, targetStudent = null }) => {
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-white/5">
                   {filteredLogs.map((log) => {
+                    const isWarning = log.action === 'warning';
                     const isBlock = log.action === 'block';
                     const isSuspend = log.action === 'suspend';
                     const isRestore = log.action === 'restore';
@@ -208,6 +220,11 @@ const AccessHistoryModal = ({ isOpen, onClose, targetStudent = null }) => {
                           <p className="font-mono text-[10px] text-slate-400">{log.studentRollNumber || log.studentEmail}</p>
                         </td>
                         <td className="py-3 px-3 whitespace-nowrap">
+                          {isWarning && (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-orange-500/15 text-orange-600 dark:text-orange-400 border border-orange-500/30">
+                              <AlertTriangle size={10} /> WARNING
+                            </span>
+                          )}
                           {isBlock && (
                             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-red-500/15 text-red-600 dark:text-red-400 border border-red-500/30">
                               <Ban size={10} /> BLOCKED
@@ -228,14 +245,16 @@ const AccessHistoryModal = ({ isOpen, onClose, targetStudent = null }) => {
                           {log.reason || '—'}
                         </td>
                         <td className="py-3 px-3 text-slate-600 dark:text-slate-400 whitespace-nowrap">
-                          {isSuspend ? (
+                          {isWarning ? (
+                            <span className="text-rose-500 font-bold">-{log.coinsDeducted || 0} Coins (-50%)</span>
+                          ) : isSuspend ? (
                             log.suspendedUntil ? (
                               <span>Until {new Date(log.suspendedUntil).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })} ({log.durationHours || '?'}h)</span>
                             ) : (
                               <span>{log.durationHours ? `${log.durationHours}h` : 'Temporary'}</span>
                             )
                           ) : isBlock ? (
-                            <span className="text-red-500 font-semibold">Permanent Hold</span>
+                            <span className="text-red-500 font-semibold">Until Letter Approved</span>
                           ) : (
                             <span className="text-emerald-600 font-semibold">Access Restored</span>
                           )}
