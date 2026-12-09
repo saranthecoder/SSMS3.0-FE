@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import axios from 'axios';
 import Swal from 'sweetalert2';
-import { BookOpen, Plus, FileText as FileTextIcon, Edit, Trash2, Link as LinkIcon, RefreshCw, Search, RotateCcw, CheckCircle, Clock, Calendar, Award, Tag, X, ExternalLink, Download, Eye, Coins, FileSpreadsheet } from 'lucide-react';
+import { BookOpen, Plus, FileText as FileTextIcon, Edit, Trash2, Link as LinkIcon, RefreshCw, Search, RotateCcw, CheckCircle, Clock, Calendar, Award, Tag, X, ExternalLink, Download, Eye, Coins, FileSpreadsheet, Copy, FileEdit } from 'lucide-react';
 import SkeletonLoader from '../../components/SkeletonLoader';
 import ClusterBadge from '../../components/ClusterBadge';
 import { useAuth } from '../../context/AuthContext';
@@ -78,7 +78,9 @@ const TaskManagement = () => {
   const [filterCategory, setFilterCategory] = useState('All');
   const [filterCluster, setFilterCluster] = useState('All');
   const [clusters, setClusters] = useState([]);
-  const [taskViewTab, setTaskViewTab] = useState('live'); // 'live' | 'scheduled'
+  const [taskViewTab, setTaskViewTab] = useState(
+    searchParams.get('tab') === 'drafts' ? 'drafts' : (searchParams.get('tab') === 'scheduled' ? 'scheduled' : 'live')
+  ); // 'live' | 'scheduled' | 'drafts'
 
   const fetchData = async () => {
     try {
@@ -138,6 +140,50 @@ const TaskManagement = () => {
 
   const handleEdit = (task) => {
     navigate(`/tasks/edit/${task._id}`, { state: { task } });
+  };
+
+  const handleClone = (task) => {
+    navigate(`/tasks/create?cloneFrom=${task._id}`, { state: { cloneTask: task } });
+  };
+
+  const handlePublishDraft = async (task) => {
+    if (!task.dueDate) {
+      await Swal.fire({
+        title: 'Deadline Needed Before Publishing',
+        text: 'This draft does not have a deadline yet. Opening the editor so you can set a deadline and allocate it.',
+        icon: 'info',
+        confirmButtonText: 'Open Draft'
+      });
+      return handleEdit(task);
+    }
+
+    const result = await Swal.fire({
+      title: 'Allocate Draft Task?',
+      text: task.scheduledAt && new Date(task.scheduledAt) > new Date()
+        ? `"${task.title}" will be moved to Scheduled tasks and unlock at its scheduled time.`
+        : `"${task.title}" will be published immediately and students will be notified.`,
+      icon: 'question',
+      showCancelButton: true,
+      confirmButtonColor: '#10b981',
+      cancelButtonColor: '#64748b',
+      confirmButtonText: 'Yes, Allocate Now'
+    });
+    if (!result.isConfirmed) return;
+
+    try {
+      await axios.put(`/tasks/${task._id}`, { status: 'published' });
+      fetchData();
+      localStorage.setItem('task_management_refresh', Date.now().toString());
+      Swal.fire({
+        title: 'Allocated!',
+        text: 'Draft task has been published.',
+        icon: 'success',
+        timer: 1500,
+        showConfirmButton: false
+      });
+    } catch (error) {
+      Swal.fire('Error', error.response?.data?.message || 'Could not publish draft task.', 'error');
+    }
   };
 
   const handleDelete = async (taskId) => {
@@ -221,8 +267,12 @@ const TaskManagement = () => {
     return matchesSearch && matchesCategory && matchesCluster;
   });
 
+  const draftTasks = matchingTasks
+    .filter(task => task.status === 'draft')
+    .sort((a, b) => new Date(b.updatedAt || b.createdAt).getTime() - new Date(a.updatedAt || a.createdAt).getTime());
+
   const liveTasks = matchingTasks
-    .filter(task => !task.scheduledAt || new Date(task.scheduledAt).getTime() <= nowMs)
+    .filter(task => task.status !== 'draft' && (!task.scheduledAt || new Date(task.scheduledAt).getTime() <= nowMs))
     .sort((a, b) => {
       const aEff = (a.scheduledAt ? new Date(a.scheduledAt).getTime() : 0) || new Date(a.createdAt).getTime();
       const bEff = (b.scheduledAt ? new Date(b.scheduledAt).getTime() : 0) || new Date(b.createdAt).getTime();
@@ -231,10 +281,12 @@ const TaskManagement = () => {
     });
 
   const scheduledTasks = matchingTasks
-    .filter(task => task.scheduledAt && new Date(task.scheduledAt).getTime() > nowMs)
+    .filter(task => task.status !== 'draft' && task.scheduledAt && new Date(task.scheduledAt).getTime() > nowMs)
     .sort((a, b) => new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime());
 
-  const displayedTasks = taskViewTab === 'scheduled' ? scheduledTasks : liveTasks;
+  const displayedTasks = taskViewTab === 'drafts'
+    ? draftTasks
+    : (taskViewTab === 'scheduled' ? scheduledTasks : liveTasks);
 
   const formatDescriptionPreview = (html) => {
     if (!html) return 'Text instructions provided for this task.';
@@ -255,8 +307,8 @@ const TaskManagement = () => {
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-3 min-w-0">
           <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white">Task Management</h1>
-          {/* Inline Live vs Scheduled Switcher */}
-          <div className="grid grid-cols-2 sm:inline-flex items-center gap-1 bg-white dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700/60 shadow-2xs w-full sm:w-auto">
+          {/* Inline Live vs Scheduled vs Drafts Switcher */}
+          <div className="grid grid-cols-3 sm:inline-flex items-center gap-1 bg-white dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700/60 shadow-2xs w-full sm:w-auto">
             <button
               onClick={() => setTaskViewTab('live')}
               className={`flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
@@ -290,10 +342,35 @@ const TaskManagement = () => {
                 {scheduledTasks.length}
               </span>
             </button>
+
+            <button
+              onClick={() => setTaskViewTab('drafts')}
+              className={`flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                taskViewTab === 'drafts'
+                  ? 'bg-slate-700 text-white shadow-2xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700/60'
+              }`}
+            >
+              <FileEdit size={13} />
+              <span>Drafts</span>
+              <span className={`px-1.5 py-0.5 rounded-full text-[11px] font-extrabold leading-none ${
+                taskViewTab === 'drafts' ? 'bg-white/20 text-white' : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
+              }`}>
+                {draftTasks.length}
+              </span>
+            </button>
           </div>
         </div>
 
         <div className="grid grid-cols-2 sm:flex sm:flex-row items-center gap-2 sm:gap-2.5 w-full lg:w-auto">
+          {taskViewTab === 'drafts' && draftTasks.length > 0 && (
+            <button
+              onClick={() => navigate('/tasks/bulk', { state: { preloadTasks: draftTasks, mode: 'drafts' } })}
+              className="bg-slate-800 hover:bg-slate-700 text-white font-bold py-2 px-3 sm:px-4 text-xs sm:text-sm rounded-xl flex items-center justify-center gap-1.5 shadow-md transition-all hover:-translate-y-0.5 whitespace-nowrap cursor-pointer"
+            >
+              <Calendar size={15} /> <span>Schedule All Drafts ({draftTasks.length})</span>
+            </button>
+          )}
           <button
             onClick={() => navigate('/tasks/bulk')}
             className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2 px-3 sm:px-4 text-xs sm:text-sm rounded-xl flex items-center justify-center gap-1.5 sm:gap-2 shadow-md shadow-emerald-500/20 transition-all hover:-translate-y-0.5 whitespace-nowrap cursor-pointer"
@@ -376,23 +453,28 @@ const TaskManagement = () => {
           <div className="col-span-full glass-panel p-12 text-center text-slate-500 dark:text-slate-400">
             <CheckCircle className="w-16 h-16 mx-auto mb-4 text-emerald-400 opacity-50" />
             <p className="text-xl font-bold text-slate-800 dark:text-slate-200">
-              {taskViewTab === 'scheduled' ? 'No scheduled tasks' : 'No live tasks found'}
+              {taskViewTab === 'drafts'
+                ? 'No draft tasks saved'
+                : (taskViewTab === 'scheduled' ? 'No scheduled tasks' : 'No live tasks found')}
             </p>
             <p className="text-sm mt-1 font-medium">
-              {taskViewTab === 'scheduled'
-                ? 'All upcoming tasks have already been released or none are scheduled.'
-                : 'Try adjusting your filters or switch to Scheduled Tasks.'}
+              {taskViewTab === 'drafts'
+                ? 'Save tasks as Draft from Assign Task or Bulk Allocator to edit and allocate them later.'
+                : taskViewTab === 'scheduled'
+                  ? 'All upcoming tasks have already been released or none are scheduled.'
+                  : 'Try adjusting your filters or switch to Scheduled / Draft Tasks.'}
             </p>
           </div>
         ) : (
           displayedTasks.map(task => {
-            const isOverdue = task.dueDate && new Date() > new Date(task.dueDate);
-            const isScheduled = task.scheduledAt && new Date(task.scheduledAt) > new Date();
+            const isDraft = task.status === 'draft';
+            const isOverdue = !isDraft && task.dueDate && new Date() > new Date(task.dueDate);
+            const isScheduled = !isDraft && task.scheduledAt && new Date(task.scheduledAt) > new Date();
             return (
               <div 
                 key={task._id} 
                 className={`rounded-2xl bg-white dark:bg-slate-800/90 border border-slate-200/90 dark:border-slate-700/80 p-5 sm:p-6 shadow-xs hover:shadow-md transition-all flex flex-col justify-between border-l-4 ${
-                  isScheduled ? 'border-l-amber-500' : isOverdue ? 'border-l-rose-500' : 'border-l-indigo-500'
+                  isDraft ? 'border-l-slate-400' : isScheduled ? 'border-l-amber-500' : isOverdue ? 'border-l-rose-500' : 'border-l-indigo-500'
                 }`}
               >
                 <div>
@@ -413,6 +495,11 @@ const TaskManagement = () => {
                           color={task.clusterId?.color || 'indigo'}
                         />
                       )}
+                      {isDraft && (
+                        <span className="bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200 text-[10px] font-extrabold px-2 py-0.5 rounded-full uppercase tracking-wider border border-slate-300 dark:border-slate-600">
+                          Draft
+                        </span>
+                      )}
                       {isOverdue && (
                         <span className="bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 text-[10px] font-extrabold px-2 py-0.5 rounded-full uppercase tracking-wider border border-rose-200 dark:border-rose-800/50">
                           Overdue
@@ -427,6 +514,13 @@ const TaskManagement = () => {
 
                     {/* Quick Actions */}
                     <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        onClick={() => handleClone(task)}
+                        className="p-1.5 text-slate-500 hover:text-emerald-600 dark:text-slate-400 dark:hover:text-emerald-400 rounded-lg transition-colors hover:bg-emerald-50 dark:hover:bg-slate-700 border border-slate-200/60 dark:border-slate-700 cursor-pointer"
+                        title="Clone Task"
+                      >
+                        <Copy size={14} />
+                      </button>
                       <button 
                         onClick={() => handleEdit(task)} 
                         className="p-1.5 text-slate-500 hover:text-indigo-600 dark:text-slate-400 dark:hover:text-indigo-400 rounded-lg transition-colors hover:bg-indigo-50 dark:hover:bg-slate-700 border border-slate-200/60 dark:border-slate-700 cursor-pointer" 
@@ -488,6 +582,38 @@ const TaskManagement = () => {
                     </div>
                   )}
 
+                  {/* Draft Controls Box */}
+                  {isDraft && (
+                    <div className="mb-4 p-3.5 bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 rounded-xl space-y-2.5">
+                      <div className="flex items-start gap-2 text-slate-700 dark:text-slate-300">
+                        <FileEdit size={15} className="mt-0.5 shrink-0 text-slate-500" />
+                        <div className="flex-1 text-xs">
+                          <span className="font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-400 block">Draft Task</span>
+                          <span className="font-medium text-slate-500 dark:text-slate-400 block mt-0.5">
+                            Saved privately — not visible to students until allocated.
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex gap-2 pt-1">
+                        <button
+                          onClick={() => handlePublishDraft(task)}
+                          className="flex-1 py-1.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg shadow-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <CheckCircle size={13} />
+                          Allocate Now
+                        </button>
+                        <button
+                          onClick={() => handleEdit(task)}
+                          className="flex-1 py-1.5 px-3 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 text-xs font-bold rounded-lg shadow-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <Edit size={13} />
+                          Edit Draft
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Scheduled Release Box */}
                   {isScheduled && (
                     <div className="mb-4 p-3.5 bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-900/40 rounded-xl space-y-2.5">
@@ -543,7 +669,7 @@ const TaskManagement = () => {
                       ? 'text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50 border-rose-200/60 dark:border-rose-800/40' 
                       : 'text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 border-amber-200/60 dark:border-amber-800/40'
                   }`}>
-                    <Clock size={12} /> Due: {formatDateTime(task.dueDate)}
+                    <Clock size={12} /> Due: {task.dueDate ? formatDateTime(task.dueDate) : 'Not set'}
                   </span>
                 </div>
               </div>

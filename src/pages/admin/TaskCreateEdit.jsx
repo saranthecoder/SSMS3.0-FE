@@ -4,11 +4,11 @@ import axios from 'axios';
 import Swal from 'sweetalert2';
 import ReactQuill from 'react-quill-new';
 import 'react-quill-new/dist/quill.snow.css';
-import { BookOpen, Loader2, UploadCloud, FileText as FileTextIcon, Link as LinkIcon, Save, X, ArrowLeft, RefreshCw, CalendarRange } from 'lucide-react';
+import { BookOpen, Loader2, UploadCloud, FileText as FileTextIcon, Link as LinkIcon, Save, X, ArrowLeft, RefreshCw, CalendarRange, Copy, FileEdit } from 'lucide-react';
 import Loader from '../../components/Loader';
 import { useAuth } from '../../context/AuthContext';
 import { useGlobalBatch } from '../../context/GlobalBatchContext';
-import { buildSequentialTaskTitle, parseSequentialTaskTitle } from '../../utils/taskSequence';
+import { buildSequentialTaskTitle } from '../../utils/taskSequence';
 
 const formatLocalISO = (dateStr) => {
   if (!dateStr) return '';
@@ -34,23 +34,28 @@ const TaskCreateEdit = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const isEditMode = !!id;
+  const cloneFromId = new URLSearchParams(location.search).get('cloneFrom');
   const { selectedBatchId } = useGlobalBatch();
 
   const [batches, setBatches] = useState([]);
   const [clusters, setClusters] = useState([]);
+  const [cloneableTasks, setCloneableTasks] = useState([]);
+  const [selectedCloneId, setSelectedCloneId] = useState(cloneFromId || '');
+  const [clonedFromTitle, setClonedFromTitle] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [formData, setFormData] = useState({
     title: '', 
     description: '', 
     dueDate: '', 
-    maxMarks: 100, 
+    maxMarks: 10, 
     batchId: '',
     clusterId: '',
     taskType: 'text',
     category: 'General',
     scheduledAt: '',
-    linkUrl: ''
+    linkUrl: '',
+    status: 'published'
   });
   const [selectedFile, setSelectedFile] = useState(null);
   const [requiredLinks, setRequiredLinks] = useState([]);
@@ -117,14 +122,41 @@ const TaskCreateEdit = () => {
             linkUrl: task.linkUrl || '',
             category: task.category || 'General',
             scheduledAt: task.scheduledAt ? formatLocalISO(task.scheduledAt) : '',
-            fileUrl: task.fileUrl || ''
+            fileUrl: task.fileUrl || '',
+            status: task.status || 'published'
           });
           setRequiredLinks(task.requiredLinks || []);
-        } else if (batchesRes.data.length > 0) {
-          const defaultBatchId = (selectedBatchId && selectedBatchId !== 'all') 
-            ? selectedBatchId 
-            : batchesRes.data[0]._id;
-          setFormData(f => ({ ...f, batchId: defaultBatchId }));
+        } else {
+          if (cloneFromId) {
+            const stateClone = location.state?.cloneTask;
+            const sourceTask = stateClone || (await axios.get(`/tasks/${cloneFromId}`)).data;
+            if (sourceTask) {
+              const isPlaceholder = (d) => typeof d === 'string' && d.replace(/<[^>]*>/g, '').trim().toLowerCase() === 'locked until scheduled release';
+              const safeDesc = isPlaceholder(sourceTask.description) ? '' : (sourceTask.description || '');
+              setClonedFromTitle(sourceTask.title || '');
+              setFormData(f => ({
+                ...f,
+                description: safeDesc,
+                dueDate: sourceTask.dueDate ? formatLocalISO(sourceTask.dueDate) : '',
+                maxMarks: sourceTask.maxMarks || 10,
+                batchId: sourceTask.batchId?._id || sourceTask.batchId || f.batchId,
+                clusterId: sourceTask.clusterId?._id || sourceTask.clusterId || '',
+                taskType: sourceTask.taskType || 'text',
+                linkUrl: sourceTask.linkUrl || '',
+                category: sourceTask.category || 'General',
+                scheduledAt: '',
+                fileUrl: sourceTask.fileUrl || '',
+                status: 'published'
+              }));
+              setRequiredLinks(Array.isArray(sourceTask.requiredLinks) ? sourceTask.requiredLinks.map(l => ({ label: l.label, isMandatory: l.isMandatory !== false })) : []);
+              setTitleManuallyEdited(false);
+            }
+          } else if (batchesRes.data.length > 0) {
+            const defaultBatchId = (selectedBatchId && selectedBatchId !== 'all')
+              ? selectedBatchId
+              : batchesRes.data[0]._id;
+            setFormData(f => ({ ...f, batchId: defaultBatchId }));
+          }
         }
       } catch (error) {
         console.error('Failed to fetch task allocation resources:', error);
@@ -135,17 +167,45 @@ const TaskCreateEdit = () => {
     };
 
     fetchBatchesAndTask();
-  }, [id, isEditMode, selectedBatchId]);
+  }, [id, isEditMode, selectedBatchId, cloneFromId]);
 
   useEffect(() => {
     if (!formData.batchId) {
       setClusters([]);
+      setCloneableTasks([]);
       return;
     }
     axios.get(`/clusters?batchId=${formData.batchId}`)
       .then(res => setClusters(res.data?.clusters || []))
       .catch(() => setClusters([]));
-  }, [formData.batchId]);
+    if (!isEditMode) {
+      axios.get(`/tasks?batchId=${formData.batchId}`)
+        .then(res => setCloneableTasks(Array.isArray(res.data) ? res.data : []))
+        .catch(() => setCloneableTasks([]));
+    }
+  }, [formData.batchId, isEditMode]);
+
+  const applyClonedTaskToForm = (sourceTask) => {
+    if (!sourceTask) return;
+    const isPlaceholder = (d) => typeof d === 'string' && d.replace(/<[^>]*>/g, '').trim().toLowerCase() === 'locked until scheduled release';
+    const safeDesc = isPlaceholder(sourceTask.description) ? '' : (sourceTask.description || '');
+    setClonedFromTitle(sourceTask.title || '');
+    setSelectedCloneId(sourceTask._id || '');
+    setTitleManuallyEdited(false);
+    setFormData(prev => ({
+      ...prev,
+      description: safeDesc,
+      dueDate: sourceTask.dueDate ? formatLocalISO(sourceTask.dueDate) : prev.dueDate,
+      maxMarks: sourceTask.maxMarks || 10,
+      clusterId: sourceTask.clusterId?._id || sourceTask.clusterId || '',
+      taskType: sourceTask.taskType || 'text',
+      linkUrl: sourceTask.linkUrl || '',
+      category: sourceTask.category || 'General',
+      scheduledAt: '',
+      fileUrl: sourceTask.fileUrl || ''
+    }));
+    setRequiredLinks(Array.isArray(sourceTask.requiredLinks) ? sourceTask.requiredLinks.map(l => ({ label: l.label, isMandatory: l.isMandatory !== false })) : []);
+  };
 
   useEffect(() => {
     if (isEditMode || !formData.batchId) return;
@@ -192,8 +252,20 @@ const TaskCreateEdit = () => {
     setSelectedFile(e.target.files[0]);
   };
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const saveTaskWithStatus = async (targetStatus = 'published') => {
+    if (!formData.title.trim()) {
+      return Swal.fire('Missing Title', 'Please enter a task title.', 'warning');
+    }
+    if (!formData.batchId) {
+      return Swal.fire('Missing Batch', 'Please select a target batch.', 'warning');
+    }
+    if (targetStatus !== 'draft' && !formData.dueDate) {
+      return Swal.fire('Deadline Required', 'Please set a deadline before assigning this task (or click Save as Draft to allocate later).', 'warning');
+    }
+    if (formData.taskType === 'link' && !formData.linkUrl?.trim()) {
+      return Swal.fire('Missing Link', 'Please provide the task instructions link URL.', 'warning');
+    }
+
     setSaving(true);
     try {
       let fileUrl = formData.fileUrl || null;
@@ -224,17 +296,20 @@ const TaskCreateEdit = () => {
 
       const payload = {
         ...formData,
+        status: targetStatus,
         dueDate: isoDueDate,
         scheduledAt: isoScheduledAt,
         fileUrl,
         requiredLinks
       };
 
+      const isDraftSave = targetStatus === 'draft';
+
       if (isEditMode) {
         await axios.put(`/tasks/${id}`, payload);
         Swal.fire({
-          title: 'Updated!',
-          text: 'Task has been updated successfully.',
+          title: isDraftSave ? 'Draft Saved!' : 'Updated!',
+          text: isDraftSave ? 'Saved to Drafts (not visible to students yet).' : 'Task has been saved and published.',
           icon: 'success',
           timer: 1500,
           showConfirmButton: false
@@ -242,8 +317,10 @@ const TaskCreateEdit = () => {
       } else {
         await axios.post('/tasks', payload);
         Swal.fire({
-          title: 'Assigned!',
-          text: 'Task has been created and assigned successfully.',
+          title: isDraftSave ? 'Saved as Draft!' : 'Assigned!',
+          text: isDraftSave
+            ? 'Task saved to Drafts so you can allocate it later.'
+            : 'Task has been created and assigned successfully.',
           icon: 'success',
           timer: 1500,
           showConfirmButton: false
@@ -255,14 +332,19 @@ const TaskCreateEdit = () => {
 
       // Redirect back to task list
       setTimeout(() => {
-        navigate('/tasks');
-      }, 1000);
+        navigate(isDraftSave ? '/tasks?tab=drafts' : '/tasks');
+      }, 900);
     } catch (error) {
       console.error('Error saving task:', error);
       Swal.fire('Error', error.response?.data?.message || 'Could not save the task.', 'error');
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    await saveTaskWithStatus('published');
   };
 
   const handleCancel = () => {
@@ -281,18 +363,58 @@ const TaskCreateEdit = () => {
         >
           <ArrowLeft size={20} />
         </button>
-        <div>
-          <h1 className="text-2xl font-black text-slate-900 dark:text-white">
-            {isEditMode ? 'Edit Task Details' : 'Assign New Task'}
-          </h1>
+        <div className="flex-1">
+          <div className="flex items-center gap-2 flex-wrap">
+            <h1 className="text-2xl font-black text-slate-900 dark:text-white">
+              {isEditMode
+                ? (formData.status === 'draft' ? 'Edit Draft Task' : 'Edit Task Details')
+                : (clonedFromTitle ? `Clone Task (From ${clonedFromTitle})` : 'Assign New Task')}
+            </h1>
+            {isEditMode && formData.status === 'draft' && (
+              <span className="px-2.5 py-0.5 rounded-full text-xs font-black uppercase bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200">
+                Draft
+              </span>
+            )}
+          </div>
           <p className="text-sm text-slate-500 dark:text-slate-400 font-medium">
-            {isEditMode ? 'Modify and refine instructions or scheduling' : 'Create assignments and push to selected batches'}
+            {isEditMode
+              ? 'Modify instructions, deadline, or allocate draft to students'
+              : 'Create assignments, clone from an existing task, or save as a draft to allocate later'}
           </p>
         </div>
       </div>
 
       <div className="glass-panel p-6 sm:p-8 border border-slate-200 dark:border-slate-700/50 rounded-2xl shadow-sm bg-white dark:bg-slate-900">
         <form onSubmit={handleSubmit} className="space-y-6">
+          {/* Quick Clone From Existing Task Bar (Create Mode) */}
+          {!isEditMode && cloneableTasks.length > 0 && (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/25 border border-indigo-200/70 dark:border-indigo-800/50">
+              <div className="flex items-center gap-2 text-xs font-bold text-indigo-700 dark:text-indigo-300 shrink-0">
+                <Copy size={14} />
+                <span>Clone From Existing Task (Optional):</span>
+              </div>
+              <select
+                value={selectedCloneId}
+                onChange={(e) => {
+                  const chosen = cloneableTasks.find(t => t._id === e.target.value);
+                  if (chosen) {
+                    applyClonedTaskToForm(chosen);
+                  } else {
+                    setSelectedCloneId('');
+                    setClonedFromTitle('');
+                  }
+                }}
+                className="flex-1 sm:max-w-md px-3 py-2 rounded-xl border border-indigo-200 dark:border-indigo-700/70 bg-white dark:bg-slate-900 text-xs font-bold text-slate-800 dark:text-white cursor-pointer"
+              >
+                <option value="">-- Select an existing task to clone --</option>
+                {cloneableTasks.slice(0, 80).map(t => (
+                  <option key={t._id} value={t._id}>
+                    {t.title} {t.status === 'draft' ? '[Draft]' : ''} {t.clusterNameSnapshot ? `(${t.clusterNameSnapshot})` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           {/* Title */}
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
@@ -588,21 +710,34 @@ const TaskCreateEdit = () => {
           </div>
 
           {/* Submit Actions */}
-          <div className="pt-6 flex gap-4 border-t border-slate-100 dark:border-slate-800">
+          <div className="pt-6 flex flex-col sm:flex-row gap-3 border-t border-slate-100 dark:border-slate-800">
             <button 
               type="button" 
               onClick={handleCancel} 
-              className="flex-1 py-3 px-4 rounded-xl font-bold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-white/10 hover:bg-slate-200 dark:hover:bg-slate-800 transition-all text-sm cursor-pointer border border-transparent hover:scale-[1.01]"
+              className="sm:w-36 py-3 px-4 rounded-xl font-bold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-white/10 hover:bg-slate-200 dark:hover:bg-slate-800 transition-all text-sm cursor-pointer border border-transparent"
             >
               Cancel
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => saveTaskWithStatus('draft')}
+              className="flex-1 py-3 px-4 rounded-xl font-bold text-slate-800 dark:text-slate-100 bg-slate-200/80 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-600 transition-all text-sm cursor-pointer flex justify-center items-center gap-2 disabled:opacity-50"
+            >
+              {saving ? <Loader2 size={16} className="animate-spin" /> : <FileEdit size={16} />}
+              {isEditMode && formData.status === 'draft' ? 'Update Draft' : 'Save as Draft'}
             </button>
             <button 
               type="submit" 
               disabled={saving} 
-              className="flex-1 bg-gradient-to-r from-indigo-500 to-blue-600 hover:from-indigo-600 hover:to-blue-700 text-white font-bold py-3 px-4 rounded-xl flex justify-center items-center gap-2 text-sm shadow-md shadow-indigo-500/20 hover:scale-[1.01] transition-all cursor-pointer"
+              className="flex-1 bg-gradient-to-r from-indigo-500 to-blue-600 hover:from-indigo-600 hover:to-blue-700 text-white font-bold py-3 px-4 rounded-xl flex justify-center items-center gap-2 text-sm shadow-md shadow-indigo-500/20 hover:scale-[1.01] transition-all cursor-pointer disabled:opacity-50"
             >
               {saving ? <Loader2 size={18} className="animate-spin" /> : <Save size={18} />}
-              {saving ? 'Saving...' : (isEditMode ? 'Update Task' : 'Assign Task')}
+              {saving
+                ? 'Saving...'
+                : isEditMode
+                  ? (formData.status === 'draft' ? 'Allocate / Publish Task' : 'Update Task')
+                  : 'Assign Task'}
             </button>
           </div>
         </form>

@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import axios from 'axios';
 import Swal from 'sweetalert2';
 import ReactQuill from 'react-quill-new';
@@ -7,7 +7,7 @@ import 'react-quill-new/dist/quill.snow.css';
 import {
   FileSpreadsheet, CalendarClock, Play,
   Trash2, CheckCircle2, AlertTriangle, ArrowLeft, Plus, Sparkles,
-  Edit3, UploadCloud, X, FileText, RefreshCw, CalendarRange
+  Edit3, UploadCloud, X, FileText, RefreshCw, CalendarRange, Copy, FileEdit, Search
 } from 'lucide-react';
 import { useGlobalBatch } from '../../context/GlobalBatchContext';
 import {
@@ -51,11 +51,21 @@ const quillModules = {
 
 const stripHtml = (html) => {
   if (!html) return '';
-  return String(html).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  return String(html)
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
 };
 
 const BulkTaskAllocator = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const { selectedBatchId, selectedBatchName, batchesList } = useGlobalBatch();
 
   const effectiveBatchId = (selectedBatchId && selectedBatchId !== 'all')
@@ -66,7 +76,26 @@ const BulkTaskAllocator = () => {
     : (batchesList.find(b => b._id === effectiveBatchId)?.batchName || 'No Batch Selected');
 
   const [submitting, setSubmitting] = useState(false);
-  const [tasks, setTasks] = useState([]);
+  const [tasks, setTasks] = useState(() => {
+    const preloaded = location.state?.preloadTasks;
+    if (!Array.isArray(preloaded) || preloaded.length === 0) return [];
+    return preloaded.map((d, idx) => ({
+      _localId: `draft_${d._id}_${idx}`,
+      existingTaskId: d._id,
+      isDraftRow: d.status === 'draft',
+      title: d.title || '',
+      description: d.description || '',
+      category: d.category || 'General',
+      taskType: d.taskType || 'text',
+      linkUrl: d.linkUrl || '',
+      fileUrl: d.fileUrl || '',
+      maxMarks: Number(d.maxMarks) > 0 ? Number(d.maxMarks) : 10,
+      scheduledAt: formatDatetimeLocalIST(d.scheduledAt),
+      dueDate: formatDatetimeLocalIST(d.dueDate),
+      requiredLinks: Array.isArray(d.requiredLinks) ? d.requiredLinks.map(l => l.label || l).filter(Boolean).join(', ') : '',
+      clusterId: d.clusterId?._id || d.clusterId || 'common'
+    }));
+  });
   const [clusters, setClusters] = useState([]);
   const [defaultClusterId, setDefaultClusterId] = useState('');
   const [defaultCategory, setDefaultCategory] = useState('General');
@@ -76,6 +105,16 @@ const BulkTaskAllocator = () => {
   const [seqInfo, setSeqInfo] = useState(null);
   const [seqWeek, setSeqWeek] = useState('');
   const [seqDay, setSeqDay] = useState('');
+  const [cloneModalOpen, setCloneModalOpen] = useState(false);
+  const [cloneLoading, setCloneLoading] = useState(false);
+  const [existingTasksList, setExistingTasksList] = useState([]);
+  const [selectedCloneIds, setSelectedCloneIds] = useState([]);
+  const [cloneSearch, setCloneSearch] = useState('');
+  const [cloneSourceClusterFilter, setCloneSourceClusterFilter] = useState('all');
+  const [cloneCategoryFilter, setCloneCategoryFilter] = useState('all');
+  const [cloneStatusFilter, setCloneStatusFilter] = useState('all');
+  const [cloneOpenedAtMs, setCloneOpenedAtMs] = useState(0);
+  const [cloneTargetClusterId, setCloneTargetClusterId] = useState('__default__');
 
   useEffect(() => {
     if (!effectiveBatchId) {
@@ -291,34 +330,193 @@ const BulkTaskAllocator = () => {
     });
   };
 
+  const cloneRow = (sourceRow) => {
+    setTasks(prev => {
+      const meta = resolveRowClusterMeta(sourceRow, clusters, defaultClusterId);
+      const nextNum = getNextNumberForRowStream({
+        rows: prev,
+        streamKey: meta.streamKey,
+        week: activeWeekNum,
+        day: activeDayNum,
+        dbNextNumbers,
+        clusters,
+        defaultClusterId
+      });
+      const nextTitle = buildSequentialTaskTitle({
+        week: activeWeekNum,
+        day: activeDayNum,
+        taskNumber: nextNum,
+        clusterName: meta.clusterName
+      });
+      return [
+        ...prev,
+        {
+          ...sourceRow,
+          _localId: `row_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          existingTaskId: undefined,
+          isDraftRow: false,
+          title: nextTitle
+        }
+      ];
+    });
+  };
+
+  const handleOpenCloneModal = async () => {
+    if (!effectiveBatchId) {
+      return Swal.fire('No Batch Selected', 'Please select a batch first.', 'warning');
+    }
+    setCloneModalOpen(true);
+    setSelectedCloneIds([]);
+    setCloneSearch('');
+    setCloneSourceClusterFilter('all');
+    setCloneCategoryFilter('all');
+    setCloneStatusFilter('all');
+    setCloneOpenedAtMs(Date.now());
+    setCloneTargetClusterId('__default__');
+    setCloneLoading(true);
+    try {
+      const { data } = await axios.get(`/tasks?batchId=${effectiveBatchId}`);
+      setExistingTasksList(Array.isArray(data) ? data : []);
+    } catch {
+      Swal.fire('Error', 'Could not load existing batch tasks.', 'error');
+      setCloneModalOpen(false);
+    } finally {
+      setCloneLoading(false);
+    }
+  };
+
+  const filteredCloneTasks = useMemo(() => {
+    const q = cloneSearch.trim().toLowerCase();
+    return existingTasksList.filter(t => {
+      if (q) {
+        const titleHit = (t.title || '').toLowerCase().includes(q);
+        const descHit = stripHtml(t.description || '').toLowerCase().includes(q);
+        if (!titleHit && !descHit) return false;
+      }
+
+      const taskCid = String(t.clusterId?._id || t.clusterId || '');
+      if (cloneSourceClusterFilter === 'common') {
+        if (taskCid) return false;
+      } else if (cloneSourceClusterFilter !== 'all') {
+        if (taskCid !== cloneSourceClusterFilter) return false;
+      }
+
+      if (cloneCategoryFilter !== 'all') {
+        if ((t.category || 'General') !== cloneCategoryFilter) return false;
+      }
+
+      if (cloneStatusFilter !== 'all') {
+        const isDraft = t.status === 'draft';
+        const isScheduled = !isDraft && t.scheduledAt && new Date(t.scheduledAt).getTime() > cloneOpenedAtMs;
+        const isLive = !isDraft && !isScheduled;
+        if (cloneStatusFilter === 'draft' && !isDraft) return false;
+        if (cloneStatusFilter === 'scheduled' && !isScheduled) return false;
+        if (cloneStatusFilter === 'live' && !isLive) return false;
+      }
+
+      return true;
+    });
+  }, [existingTasksList, cloneSearch, cloneSourceClusterFilter, cloneCategoryFilter, cloneStatusFilter, cloneOpenedAtMs]);
+
+  const handleConfirmCloneImport = () => {
+    const selected = existingTasksList.filter(t => selectedCloneIds.includes(t._id));
+    if (selected.length === 0) return;
+
+    setTasks(prev => {
+      let running = [...prev];
+      const newRows = selected.map((src, idx) => {
+        const targetRowClusterId = cloneTargetClusterId === '__keep__'
+          ? (src.clusterId?._id || src.clusterId || 'common')
+          : (cloneTargetClusterId === '__default__' ? '' : cloneTargetClusterId);
+
+        const draftRow = { clusterId: targetRowClusterId, clusterName: '' };
+        const meta = resolveRowClusterMeta(draftRow, clusters, defaultClusterId);
+        const nextNum = getNextNumberForRowStream({
+          rows: running,
+          streamKey: meta.streamKey,
+          week: activeWeekNum,
+          day: activeDayNum,
+          dbNextNumbers,
+          clusters,
+          defaultClusterId
+        });
+        const nextTitle = buildSequentialTaskTitle({
+          week: activeWeekNum,
+          day: activeDayNum,
+          taskNumber: nextNum,
+          clusterName: meta.clusterName
+        });
+
+        const cleanDesc = (typeof src.description === 'string' && src.description.replace(/<[^>]*>/g, '').trim().toLowerCase() === 'locked until scheduled release')
+          ? ''
+          : (src.description || '');
+
+        const built = {
+          _localId: `clone_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+          title: nextTitle,
+          description: cleanDesc,
+          category: src.category || defaultCategory,
+          taskType: src.taskType || 'text',
+          linkUrl: src.linkUrl || '',
+          fileUrl: src.fileUrl || '',
+          maxMarks: Number(src.maxMarks) > 0 ? Number(src.maxMarks) : (Number(defaultMarks) > 0 ? Number(defaultMarks) : 10),
+          scheduledAt: staggerStart,
+          dueDate: formatDatetimeLocalIST(src.dueDate),
+          requiredLinks: Array.isArray(src.requiredLinks) ? src.requiredLinks.map(l => l.label || l).filter(Boolean).join(', ') : '',
+          clusterId: targetRowClusterId
+        };
+        running.push(built);
+        return built;
+      });
+      return [...prev, ...newRows];
+    });
+
+    setCloneModalOpen(false);
+    Swal.fire({
+      icon: 'success',
+      title: `Cloned ${selected.length} Task(s)`,
+      text: 'Added to builder with sequential titles. Adjust schedules/deadlines or save as Draft.',
+      timer: 1800,
+      showConfirmButton: false
+    });
+  };
+
   const validationStats = useMemo(() => {
     let valid = 0;
     let invalid = 0;
+    let missingTitle = 0;
     tasks.forEach(t => {
+      if (!t.title.trim()) missingTitle++;
       if (t.title.trim() && t.dueDate) valid++;
       else invalid++;
     });
-    return { valid, invalid };
+    return { valid, invalid, missingTitle };
   }, [tasks]);
 
-  const handleBulkScheduleSubmit = async () => {
+  const handleBulkSubmit = async (targetStatus = 'published') => {
     if (!effectiveBatchId) {
       return Swal.fire('No Batch Selected', 'Please select a batch from the top global batch switcher.', 'warning');
     }
     if (tasks.length === 0) {
-      return Swal.fire('No Tasks', 'Click Add Row to add at least one task first.', 'warning');
+      return Swal.fire('No Tasks', 'Click Add Row or Clone Existing Tasks first.', 'warning');
     }
-    if (validationStats.invalid > 0) {
-      return Swal.fire('Incomplete Rows', `${validationStats.invalid} row(s) are missing a Title or Deadline. Please fill or remove them.`, 'warning');
+    const isDraftSave = targetStatus === 'draft';
+    if (isDraftSave && validationStats.missingTitle > 0) {
+      return Swal.fire('Missing Titles', `${validationStats.missingTitle} row(s) need a Task Title to save as draft.`, 'warning');
+    }
+    if (!isDraftSave && validationStats.invalid > 0) {
+      return Swal.fire('Incomplete Rows', `${validationStats.invalid} row(s) are missing a Title or Deadline. Fill them or save as Drafts.`, 'warning');
     }
 
     const confirmRes = await Swal.fire({
-      title: `Schedule ${tasks.length} Tasks?`,
-      text: `All ${tasks.length} tasks will be allocated to "${effectiveBatchName}" and automatically unlock one-by-one at their scheduled times.`,
+      title: isDraftSave ? `Save ${tasks.length} Task(s) as Draft?` : `Schedule ${tasks.length} Tasks?`,
+      text: isDraftSave
+        ? `Saved privately in Drafts for "${effectiveBatchName}" — students won't see them until allocated.`
+        : `All ${tasks.length} tasks will be allocated to "${effectiveBatchName}" and automatically unlock at their scheduled times.`,
       icon: 'question',
       showCancelButton: true,
-      confirmButtonColor: '#4f46e5',
-      confirmButtonText: `Yes, Schedule ${tasks.length} Tasks`
+      confirmButtonColor: isDraftSave ? '#475569' : '#4f46e5',
+      confirmButtonText: isDraftSave ? `Yes, Save ${tasks.length} Drafts` : `Yes, Schedule ${tasks.length} Tasks`
     });
     if (!confirmRes.isConfirmed) return;
 
@@ -327,17 +525,21 @@ const BulkTaskAllocator = () => {
       const { data } = await axios.post('/tasks/bulk', {
         batchId: effectiveBatchId,
         clusterId: defaultClusterId || null,
+        status: targetStatus,
         tasks
       });
       await Swal.fire({
         icon: 'success',
-        title: 'Bulk Tasks Scheduled!',
-        text: `${data.createdCount} task(s) scheduled successfully for "${effectiveBatchName}".`,
+        title: isDraftSave ? 'Saved as Drafts!' : 'Bulk Tasks Scheduled!',
+        text: isDraftSave
+          ? `${data.createdCount} draft task(s) saved for "${effectiveBatchName}".`
+          : `${data.createdCount} task(s) scheduled successfully for "${effectiveBatchName}".`,
         confirmButtonColor: '#10b981'
       });
-      navigate('/tasks');
+      localStorage.setItem('task_management_refresh', Date.now().toString());
+      navigate(isDraftSave ? '/tasks?tab=drafts' : '/tasks');
     } catch (err) {
-      Swal.fire('Scheduling Failed', err.response?.data?.message || 'Could not schedule tasks.', 'error');
+      Swal.fire(isDraftSave ? 'Draft Save Failed' : 'Scheduling Failed', err.response?.data?.message || 'Could not save tasks.', 'error');
     } finally {
       setSubmitting(false);
     }
@@ -540,13 +742,30 @@ const BulkTaskAllocator = () => {
               </button>
             )}
             <button
+              type="button"
+              onClick={handleOpenCloneModal}
+              className="px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 border border-emerald-200 dark:border-emerald-700 text-xs font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-1 cursor-pointer"
+              title="Import and clone existing tasks into this bulk builder"
+            >
+              <Copy size={13} /> Clone Existing
+            </button>
+            <button
               onClick={addEmptyRow}
               className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1 cursor-pointer"
             >
               <Plus size={14} /> Add Row
             </button>
             <button
-              onClick={handleBulkScheduleSubmit}
+              type="button"
+              onClick={() => handleBulkSubmit('draft')}
+              disabled={submitting || tasks.length === 0 || validationStats.missingTitle > 0}
+              className="px-3.5 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-40 shadow-sm"
+              title="Save all tasks as drafts to allocate later (no deadline required yet)"
+            >
+              <FileEdit size={13} /> {submitting ? 'Saving...' : `Save Drafts (${tasks.length})`}
+            </button>
+            <button
+              onClick={() => handleBulkSubmit('published')}
               disabled={submitting || tasks.length === 0 || validationStats.invalid > 0}
               className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer disabled:opacity-40 shadow-md"
             >
@@ -639,7 +858,15 @@ const BulkTaskAllocator = () => {
                       className="w-full px-2 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-center"
                     />
                   </div>
-                  <div className="md:col-span-1 flex justify-end">
+                  <div className="md:col-span-1 flex items-center justify-end gap-1">
+                    <button
+                      type="button"
+                      onClick={() => cloneRow(t)}
+                      className="p-2 rounded-xl text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 border border-transparent hover:border-emerald-200 dark:hover:border-emerald-800/50 cursor-pointer"
+                      title="Clone this task row"
+                    >
+                      <Copy size={15} />
+                    </button>
                     <button
                       onClick={() => removeTaskRow(t._localId)}
                       className="p-2 rounded-xl text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-transparent hover:border-rose-200 dark:hover:border-rose-800/50 cursor-pointer"
@@ -805,6 +1032,189 @@ const BulkTaskAllocator = () => {
               >
                 Save Instructions
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Clone Existing Tasks Modal */}
+      {cloneModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-3xl w-full max-w-3xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh]">
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Copy size={18} className="text-emerald-500" />
+                <div>
+                  <h3 className="text-sm font-black text-slate-900 dark:text-white">Clone Existing Tasks into Builder</h3>
+                  <p className="text-[11px] text-slate-500">Select one or more tasks from {effectiveBatchName} to clone with fresh W{activeWeekNum}D{activeDayNum} sequence titles</p>
+                </div>
+              </div>
+              <button
+                onClick={() => setCloneModalOpen(false)}
+                className="p-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="px-5 py-3 border-b border-slate-100 dark:border-slate-800 space-y-2.5 bg-slate-50/70 dark:bg-slate-800/40">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative flex-1 min-w-[200px]">
+                  <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={cloneSearch}
+                    onChange={(e) => setCloneSearch(e.target.value)}
+                    placeholder="Search tasks by title or description..."
+                    className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium"
+                  />
+                </div>
+                {clusters.length > 0 && (
+                  <select
+                    value={cloneSourceClusterFilter}
+                    onChange={(e) => setCloneSourceClusterFilter(e.target.value)}
+                    className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold cursor-pointer"
+                    title="Filter existing tasks by Source Cluster"
+                  >
+                    <option value="all">Filter Source: All Clusters</option>
+                    <option value="common">Source: Common Only</option>
+                    {clusters.map(c => (
+                      <option key={c._id} value={String(c._id)}>Source: {c.name}</option>
+                    ))}
+                  </select>
+                )}
+                <select
+                  value={cloneCategoryFilter}
+                  onChange={(e) => setCloneCategoryFilter(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold cursor-pointer"
+                  title="Filter existing tasks by Category"
+                >
+                  <option value="all">All Categories</option>
+                  <option value="CW">CW</option>
+                  <option value="HW">HW</option>
+                  <option value="General">General</option>
+                  <option value="Project">Project</option>
+                </select>
+                <select
+                  value={cloneStatusFilter}
+                  onChange={(e) => setCloneStatusFilter(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold cursor-pointer"
+                  title="Filter existing tasks by Status"
+                >
+                  <option value="all">All Statuses</option>
+                  <option value="live">Live</option>
+                  <option value="scheduled">Scheduled</option>
+                  <option value="draft">Draft</option>
+                </select>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={filteredCloneTasks.length === 0}
+                    onClick={() => {
+                      const visibleIds = filteredCloneTasks.map(t => t._id);
+                      const allChecked = visibleIds.length > 0 && visibleIds.every(id => selectedCloneIds.includes(id));
+                      if (allChecked) {
+                        setSelectedCloneIds(prev => prev.filter(id => !visibleIds.includes(id)));
+                      } else {
+                        setSelectedCloneIds(prev => [...new Set([...prev, ...visibleIds])]);
+                      }
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 cursor-pointer disabled:opacity-40"
+                  >
+                    {filteredCloneTasks.length > 0 && filteredCloneTasks.every(t => selectedCloneIds.includes(t._id))
+                      ? `Deselect Visible (${filteredCloneTasks.length})`
+                      : `Select All Visible (${filteredCloneTasks.length})`}
+                  </button>
+                  <span className="text-[11px] text-slate-500">Showing {filteredCloneTasks.length} of {existingTasksList.length} tasks</span>
+                </div>
+
+                {clusters.length > 0 && (
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">Clone Into:</span>
+                    <select
+                      value={cloneTargetClusterId}
+                      onChange={(e) => setCloneTargetClusterId(e.target.value)}
+                      className="px-2.5 py-1 rounded-xl border border-emerald-300 dark:border-emerald-700/60 bg-emerald-50/70 dark:bg-emerald-950/30 text-xs font-bold text-emerald-800 dark:text-emerald-200 cursor-pointer"
+                    >
+                      <option value="__default__">Active Default ({defaultClusterId ? clusters.find(c => c._id === defaultClusterId)?.name : 'All Clusters'})</option>
+                      <option value="__keep__">Keep Each Original Cluster</option>
+                      <option value="common">Common (All Clusters)</option>
+                      {clusters.map(c => (
+                        <option key={c._id} value={c._id}>{c.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="p-4 overflow-y-auto flex-1 space-y-2">
+              {cloneLoading ? (
+                <div className="py-10 text-center text-xs text-slate-500">Loading existing tasks...</div>
+              ) : filteredCloneTasks.length === 0 ? (
+                <div className="py-10 text-center text-xs text-slate-500">No matching tasks found for the active filters.</div>
+              ) : (
+                filteredCloneTasks.map(t => {
+                  const checked = selectedCloneIds.includes(t._id);
+                  const clName = t.clusterId?.name || t.clusterNameSnapshot || 'Common';
+                  return (
+                    <label
+                      key={t._id}
+                      className={`flex items-center justify-between gap-3 p-3 rounded-2xl border cursor-pointer transition-colors text-xs ${
+                        checked
+                          ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-400'
+                          : 'bg-white dark:bg-slate-800/40 border-slate-200 dark:border-slate-700/70 hover:bg-slate-50 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => setSelectedCloneIds(prev => checked ? prev.filter(id => id !== t._id) : [...prev, t._id])}
+                          className="rounded text-emerald-600 h-4 w-4 shrink-0 cursor-pointer"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-bold text-slate-900 dark:text-white">{t.title}</span>
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-500/10 text-indigo-600 dark:text-indigo-300">{clName}</span>
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-500/10 text-slate-600 dark:text-slate-300">{t.category || 'General'} • {t.maxMarks || 10}m</span>
+                            {t.status === 'draft' && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300">Draft</span>
+                            )}
+                          </div>
+                          {t.description && (
+                            <p className="text-[11px] text-slate-500 truncate mt-0.5">{stripHtml(t.description)}</p>
+                          )}
+                        </div>
+                      </div>
+                    </label>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50 dark:bg-slate-800/50">
+              <span className="text-xs font-bold text-slate-600 dark:text-slate-300">{selectedCloneIds.length} selected</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCloneModalOpen(false)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={selectedCloneIds.length === 0}
+                  onClick={handleConfirmCloneImport}
+                  className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black cursor-pointer disabled:opacity-40"
+                >
+                  Clone Selected ({selectedCloneIds.length})
+                </button>
+              </div>
             </div>
           </div>
         </div>

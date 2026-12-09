@@ -1,8 +1,15 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import axios from 'axios';
-import { Search, ClipboardList, Briefcase, Code, Calendar, Award, ExternalLink, Download, FileText, CheckCircle2, AlertCircle, RefreshCw } from 'lucide-react';
+import { Search, ClipboardList, Briefcase, Code, Calendar, Award, ExternalLink, Download, FileText, CheckCircle2, AlertCircle, RefreshCw, BookOpen, User } from 'lucide-react';
 import SkeletonLoader from '../components/SkeletonLoader';
+
+const resolveResourceUrl = (rawUrl) => {
+  if (!rawUrl) return '';
+  if (/^https?:\/\//i.test(rawUrl)) return rawUrl;
+  const apiBase = (axios.defaults.baseURL || import.meta.env.VITE_API_URL || '').replace(/\/api\/?$/, '');
+  return `${apiBase}${rawUrl.startsWith('/') ? '' : '/'}${rawUrl}`;
+};
 
 const stripHtml = (html) => {
   if (!html) return '';
@@ -15,16 +22,17 @@ const stripHtml = (html) => {
 };
 
 const PublicResources = () => {
-  const [data, setData] = useState({ tasks: [], leetcodeProblems: [], batches: [], selectedBatch: null });
+  const [data, setData] = useState({ tasks: [], leetcodeProblems: [], notes: [], batches: [], selectedBatch: null });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [activeTab, setActiveTab] = useState('all'); // all, tasks, projects, leetcode
+  const [activeTab, setActiveTab] = useState('all'); // all, tasks, projects, leetcode, notes
   const [searchTerm, setSearchTerm] = useState('');
   const [searchParams] = useSearchParams();
   const urlBatchParam = useMemo(() => searchParams.get('batchId') || searchParams.get('batch') || '', [searchParams]);
   const isCustomBatchScope = Boolean(urlBatchParam);
 
   const [selectedBatch, setSelectedBatch] = useState(() => urlBatchParam);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   // Open task description in new tab with orange/black/white light theme styles
   const handleViewTask = (item) => {
@@ -175,7 +183,15 @@ const PublicResources = () => {
       const actualBatch = typeof targetBatch === 'string' ? targetBatch : selectedBatch;
       const query = actualBatch ? `?batchId=${encodeURIComponent(actualBatch)}` : '';
       const { data: resData } = await axios.get(`/public/allocated-resources${query}`);
-      setData(resData);
+      setData({
+        tasks: [],
+        leetcodeProblems: [],
+        notes: [],
+        batches: [],
+        selectedBatch: null,
+        ...resData
+      });
+      setNowMs(Date.now());
     } catch (err) {
       console.error(err);
       setError('Failed to load training resources. Please try again.');
@@ -216,7 +232,7 @@ const PublicResources = () => {
   // Determine if dynamic deadline is closed
   const isDeadlinePassed = (deadlineStr) => {
     if (!deadlineStr) return false;
-    return new Date(deadlineStr).getTime() < Date.now();
+    return new Date(deadlineStr).getTime() < nowMs;
   };
 
   // Extract all unique batch options for filters
@@ -239,6 +255,12 @@ const PublicResources = () => {
     (data.leetcodeProblems || []).forEach(problem => {
       if (problem.batchId && problem.batchId._id) {
         batchesMap[problem.batchId._id.toString()] = problem.batchId.batchName;
+      }
+    });
+
+    (data.notes || []).forEach(note => {
+      if (note.batchId && note.batchId._id) {
+        batchesMap[note.batchId._id.toString()] = note.batchId.batchName;
       }
     });
 
@@ -288,7 +310,7 @@ const PublicResources = () => {
 
     // Add LeetCode challenges
     if (activeTab === 'all' || activeTab === 'leetcode') {
-      data.leetcodeProblems.forEach(prob => {
+      (data.leetcodeProblems || []).forEach(prob => {
         const matchesSearch = prob.title.toLowerCase().includes(searchTerm.toLowerCase());
         const matchesBatch = !selectedBatch || (prob.batchId && prob.batchId._id === selectedBatch);
 
@@ -302,6 +324,31 @@ const PublicResources = () => {
             dueDate: prob.deadline,
             problemLink: prob.problemLink,
             createdAt: prob.createdAt
+          });
+        }
+      });
+    }
+
+    // Add Study Notes
+    if (activeTab === 'all' || activeTab === 'notes') {
+      const normalizedSearch = searchTerm.trim().toLowerCase();
+      (data.notes || []).forEach(note => {
+        const matchesSearch = !normalizedSearch ||
+          (note.title || '').toLowerCase().includes(normalizedSearch) ||
+          (note.description || '').toLowerCase().includes(normalizedSearch) ||
+          (note.url || '').toLowerCase().includes(normalizedSearch);
+        const matchesBatch = !selectedBatch || !note.batchId || note.batchId._id === selectedBatch;
+
+        if (matchesSearch && matchesBatch) {
+          items.push({
+            id: note._id,
+            type: 'note',
+            title: note.title,
+            description: note.description || 'Study notes & reference material.',
+            batchName: note.batchId?.batchName || 'Global Notes',
+            noteUrl: resolveResourceUrl(note.url),
+            uploadedByName: note.uploadedBy?.name || '',
+            createdAt: note.createdAt
           });
         }
       });
@@ -327,7 +374,7 @@ const PublicResources = () => {
                 maintained by Saran Velmurugan
               </p>
               <p className="text-slate-600 mt-2 font-medium text-sm sm:text-base max-w-2xl">
-                Public access list of allocated curriculum tasks, project work specifications, and LeetCode coding problems across all active training cohorts.
+                Public access list of allocated curriculum tasks, project work specifications, LeetCode coding problems, and study notes across all active training cohorts.
               </p>
               {data.selectedBatch ? (
                 <div className="mt-3 inline-flex items-center gap-2 bg-orange-50 border border-orange-200 text-orange-800 px-3.5 py-1.5 rounded-2xl text-xs font-bold shadow-2xs">
@@ -377,7 +424,8 @@ const PublicResources = () => {
               { id: 'all', label: 'All Resources' },
               { id: 'tasks', label: 'Curriculum Tasks' },
               { id: 'projects', label: 'Allocated Projects' },
-              { id: 'leetcode', label: 'LeetCode Challenges' }
+              { id: 'leetcode', label: 'LeetCode Challenges' },
+              { id: 'notes', label: 'Study Notes' }
             ].map(tab => (
               <button
                 key={tab.id}
@@ -448,13 +496,13 @@ const PublicResources = () => {
             <ClipboardList className="w-16 h-16 mx-auto mb-4 text-slate-400 animate-bounce" />
             <h3 className="text-xl font-black text-slate-900">No Resources Found</h3>
             <p className="text-slate-500 mt-2 text-sm font-medium">
-              No tasks, projects, or LeetCode challenges matching the active batch or search query.
+              No tasks, projects, LeetCode challenges, or study notes matching the active batch or search query.
             </p>
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {filteredItems.map(item => {
-              const isClosed = isDeadlinePassed(item.dueDate);
+              const isClosed = item.type !== 'note' && isDeadlinePassed(item.dueDate);
               
               return (
                 <div 
@@ -462,7 +510,9 @@ const PublicResources = () => {
                   className={`bg-white border rounded-2xl p-6 flex flex-col justify-between hover:-translate-y-1 hover:shadow-md transition-all duration-300 relative overflow-hidden ${
                     item.type === 'leetcode'
                       ? 'border-orange-200 hover:border-orange-500'
-                      : 'border-slate-200 hover:border-slate-400'
+                      : item.type === 'note'
+                        ? 'border-emerald-200 hover:border-emerald-500'
+                        : 'border-slate-200 hover:border-slate-400'
                   }`}
                 >
                   {/* Decorative background glow for special cards */}
@@ -472,6 +522,9 @@ const PublicResources = () => {
                   {item.type === 'leetcode' && (
                     <div className="absolute top-0 right-0 w-16 h-16 bg-orange-500/5 rounded-bl-[100px] pointer-events-none"></div>
                   )}
+                  {item.type === 'note' && (
+                    <div className="absolute top-0 right-0 w-16 h-16 bg-emerald-500/5 rounded-bl-[100px] pointer-events-none"></div>
+                  )}
 
                   {/* Header Area */}
                   <div>
@@ -480,26 +533,36 @@ const PublicResources = () => {
                       <div className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 border ${
                         item.type === 'leetcode'
                           ? 'bg-orange-50 text-orange-600 border-orange-100'
-                          : 'bg-slate-50 text-slate-800 border-slate-200'
+                          : item.type === 'note'
+                            ? 'bg-emerald-50 text-emerald-600 border-emerald-100'
+                            : 'bg-slate-50 text-slate-800 border-slate-200'
                       }`}>
-                        {item.type === 'project' ? <Briefcase size={20} /> : item.type === 'leetcode' ? <Code size={20} /> : <ClipboardList size={20} />}
+                        {item.type === 'project' ? <Briefcase size={20} /> : item.type === 'leetcode' ? <Code size={20} /> : item.type === 'note' ? <BookOpen size={20} /> : <ClipboardList size={20} />}
                       </div>
 
                       {/* Top Badges */}
                       <div className="flex flex-wrap gap-1.5 justify-end">
-                        <span className={`px-2 py-0.5 rounded-lg text-[9px] font-bold uppercase tracking-wider border ${
-                          isClosed 
-                            ? 'bg-slate-100 text-slate-500 border-slate-200' 
-                            : 'bg-emerald-50 text-emerald-700 border-emerald-200 animate-pulse'
-                        }`}>
-                          {isClosed ? 'Closed' : 'Active'}
-                        </span>
+                        {item.type === 'note' ? (
+                          <span className="px-2 py-0.5 rounded-lg text-[9px] font-bold uppercase tracking-wider border bg-emerald-50 text-emerald-700 border-emerald-200">
+                            Available
+                          </span>
+                        ) : (
+                          <span className={`px-2 py-0.5 rounded-lg text-[9px] font-bold uppercase tracking-wider border ${
+                            isClosed 
+                              ? 'bg-slate-100 text-slate-500 border-slate-200' 
+                              : 'bg-emerald-50 text-emerald-700 border-emerald-200 animate-pulse'
+                          }`}>
+                            {isClosed ? 'Closed' : 'Active'}
+                          </span>
+                        )}
                         <span className={`px-2 py-0.5 rounded-lg text-[9px] font-bold uppercase tracking-wider border ${
                           item.type === 'leetcode'
                             ? 'bg-orange-50 text-orange-700 border-orange-200'
-                            : 'bg-slate-100 text-slate-800 border-slate-200'
+                            : item.type === 'note'
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : 'bg-slate-100 text-slate-800 border-slate-200'
                         }`}>
-                          {item.type}
+                          {item.type === 'note' ? 'Study Note' : item.type}
                         </span>
                       </div>
                     </div>
@@ -523,14 +586,26 @@ const PublicResources = () => {
                   {/* Footer & Details */}
                   <div className="space-y-4 pt-4 border-t border-slate-100">
                     <div className="flex items-center justify-between text-[11px] text-slate-500">
-                      {/* Due/Deadline Date */}
-                      <div className="flex items-center gap-1.5 font-medium">
-                        <Calendar size={13} className="text-orange-500" />
-                        <span>Deadline: <span className="text-slate-900 font-bold">{formatDate(item.dueDate)}</span></span>
-                      </div>
+                      {/* Due/Deadline Date or Shared Date for Notes */}
+                      {item.type === 'note' ? (
+                        <div className="flex items-center gap-1.5 font-medium">
+                          <Calendar size={13} className="text-emerald-600" />
+                          <span>Shared: <span className="text-slate-900 font-bold">{formatDate(item.createdAt)}</span></span>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-1.5 font-medium">
+                          <Calendar size={13} className="text-orange-500" />
+                          <span>Deadline: <span className="text-slate-900 font-bold">{formatDate(item.dueDate)}</span></span>
+                        </div>
+                      )}
 
-                      {/* Score/Marks */}
-                      {item.maxMarks !== undefined && (
+                      {/* Score/Marks or Uploader */}
+                      {item.type === 'note' && item.uploadedByName ? (
+                        <div className="flex items-center gap-1.5 font-medium shrink-0 ml-2 truncate max-w-[140px]">
+                          <User size={13} className="text-emerald-600 shrink-0" />
+                          <span className="text-slate-700 font-bold truncate" title={item.uploadedByName}>{item.uploadedByName}</span>
+                        </div>
+                      ) : item.maxMarks !== undefined && (
                         <div className="flex items-center gap-1.5 font-medium shrink-0 ml-2">
                           <Award size={13} className="text-emerald-600" />
                           <span>Marks: <span className="text-slate-900 font-black">{item.maxMarks}</span></span>
@@ -551,7 +626,19 @@ const PublicResources = () => {
                       </a>
                     )}
 
-                    {item.type !== 'leetcode' && (
+                    {item.type === 'note' && item.noteUrl && (
+                      <a 
+                        id={`note-btn-${item.id}`}
+                        href={item.noteUrl} 
+                        target="_blank" 
+                        rel="noreferrer" 
+                        className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs py-2.5 px-4 rounded-xl transition-all flex items-center justify-center gap-1.5 shadow-md shadow-emerald-600/20"
+                      >
+                        Open Note <ExternalLink size={13} />
+                      </a>
+                    )}
+
+                    {item.type !== 'leetcode' && item.type !== 'note' && (
                       <div className="flex flex-col gap-2">
                         {item.taskType === 'text' && (
                           <button
