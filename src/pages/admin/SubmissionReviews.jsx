@@ -3,7 +3,7 @@ import { useSearchParams, useLocation } from 'react-router-dom';
 import axios from 'axios';
 import Swal from 'sweetalert2';
 import 'react-quill-new/dist/quill.snow.css';
-import { FileText, CheckCircle, ExternalLink, Loader2, Link as LinkIcon, Download, RefreshCw, Zap, X, AlertTriangle, Clock } from 'lucide-react';
+import { FileText, CheckCircle, ExternalLink, Loader2, Link as LinkIcon, Download, RefreshCw, Sparkles, X, AlertTriangle, Clock } from 'lucide-react';
 import SkeletonLoader from '../../components/SkeletonLoader';
 import { useAuth } from '../../context/AuthContext';
 import { useGlobalBatch } from '../../context/GlobalBatchContext';
@@ -29,6 +29,7 @@ const SubmissionReviews = () => {
   const { selectedBatchId, selectedBatchName, batchesList } = useGlobalBatch();
   const [submissions, setSubmissions] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState('');
   const [activeReview, setActiveReview] = useState(null);
   const [gradeData, setGradeData] = useState({ marksObtained: '', feedback: '' });
   const [isLateSubmission, setIsLateSubmission] = useState(false);
@@ -53,13 +54,13 @@ const SubmissionReviews = () => {
     const totalSectors = Math.ceil(pendingCount / SECTOR_SIZE);
 
     const result = await Swal.fire({
-      title: `Auto Evaluate ${pendingCount} Submissions?`,
-      text: `This will divide ${pendingCount} pending submission(s) into ${totalSectors} sector(s) of up to ${SECTOR_SIZE} to balance server load. Submissions past the due date will lose 1 mark per hour delayed.`,
+      title: `SaRu AI Grading: ${pendingCount} Submissions?`,
+      text: `SaRu AI will divide ${pendingCount} pending submission(s) into ${totalSectors} sector(s) of up to ${SECTOR_SIZE}, apply any late-submission hour deductions, and notify students immediately.`,
       icon: 'warning',
       showCancelButton: true,
       confirmButtonColor: '#10b981',
       cancelButtonColor: '#64748b',
-      confirmButtonText: 'Yes, evaluate all'
+      confirmButtonText: 'Yes, run SaRu AI Grading'
     });
 
     if (result.isConfirmed) {
@@ -135,11 +136,11 @@ const SubmissionReviews = () => {
       fetchData();
 
       if (failedCount > 0 && successCount === 0) {
-        Swal.fire('Evaluation Failed', lastError || 'Could not evaluate submissions. Please check your server/database connection.', 'error');
+        Swal.fire('SaRu AI Grading Failed', lastError || 'Could not evaluate submissions. Please check your server/database connection.', 'error');
       } else if (failedCount > 0) {
-        Swal.fire('Partially Completed', `Auto-evaluated ${successCount} out of ${pendingCount} submissions (${failedCount} failed: ${lastError}).`, 'warning');
+        Swal.fire('Partially Completed', `SaRu AI graded ${successCount} out of ${pendingCount} submissions (${failedCount} failed: ${lastError}).`, 'warning');
       } else {
-        Swal.fire('Success', `Successfully auto-evaluated ${successCount} out of ${pendingCount} submissions across ${totalSectors} sector(s).`, 'success');
+        Swal.fire('Success', `SaRu AI Grading completed for ${successCount} out of ${pendingCount} submissions across ${totalSectors} sector(s) and notified students.`, 'success');
       }
     }
   };
@@ -152,16 +153,22 @@ const SubmissionReviews = () => {
   const isPdf = (ext) => ext === 'pdf';
   const isText = (ext) => ['txt', 'csv', 'md'].includes(ext);
 
-  const fetchData = async () => {
+  const fetchData = async ({ silent = false } = {}) => {
     try {
-      setLoading(true);
-      const queryParam = (selectedBatchId && selectedBatchId !== 'all') ? `?batchId=${selectedBatchId}` : '';
+      if (!silent) setLoading(true);
+      setFetchError('');
+      const params = new URLSearchParams();
+      if (selectedBatchId && selectedBatchId !== 'all') params.set('batchId', selectedBatchId);
+      if (filterStatus && filterStatus !== 'all') params.set('status', filterStatus);
+      if (searchQuery.trim()) params.set('search', searchQuery.trim());
+      const qs = params.toString();
+
       const [submissionsRes, batchesRes] = await Promise.all([
-        axios.get(`/submissions${queryParam}`),
-        axios.get('/batches')
+        axios.get(`/submissions${qs ? `?${qs}` : ''}`),
+        batches.length > 0 ? Promise.resolve({ data: batches }) : axios.get('/batches')
       ]);
-      const data = submissionsRes.data;
-      setBatches(batchesRes.data);
+      const data = Array.isArray(submissionsRes.data) ? submissionsRes.data : [];
+      if (batchesRes?.data) setBatches(batchesRes.data);
       // Sort to show pending (ungraded) first, and within pending sort oldest first
       const sorted = data.sort((a, b) => {
         if (a.status === 'submitted' && b.status !== 'submitted') return -1;
@@ -178,12 +185,18 @@ const SubmissionReviews = () => {
       setSubmissions(sorted);
     } catch (error) {
       console.error('Error fetching data:', error);
+      setFetchError(error.response?.data?.message || error.message || 'Failed to load submissions.');
     } finally {
       setLoading(false);
     }
   };
 
-  useEffect(() => { fetchData(); }, [selectedBatchId]);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      fetchData({ silent: submissions.length > 0 });
+    }, searchQuery ? 300 : 0);
+    return () => clearTimeout(timer);
+  }, [selectedBatchId, filterStatus, searchQuery]);
 
   useEffect(() => {
     const urlSearch = searchParams.get('search') || searchParams.get('taskTitle') || location.state?.search || location.state?.taskTitle || '';
@@ -328,42 +341,46 @@ const SubmissionReviews = () => {
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <h1 className="text-2xl font-bold text-slate-900 dark:text-white whitespace-nowrap flex-none">Review Submissions</h1>
-        <div className="flex flex-nowrap items-center gap-3 overflow-x-auto custom-scrollbar pb-1 flex-1 md:justify-end">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <h1 className="text-2xl font-bold text-slate-900 dark:text-white whitespace-nowrap">Review Submissions</h1>
+          <div className="px-3 py-1 bg-indigo-50/80 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 rounded-lg text-xs font-bold border border-indigo-200 dark:border-indigo-800/60 inline-flex items-center gap-1.5 max-w-full">
+            <span className="shrink-0">Scope:</span>
+            <span className="text-slate-800 dark:text-white font-extrabold truncate max-w-[220px] sm:max-w-[280px]">
+              {selectedBatchName || (batchesList.find(b => b._id === selectedBatchId)?.batchName || 'Active Batch')}
+            </span>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 lg:justify-end">
           <input 
             type="text"
             placeholder="Search student or task..."
-            className="input-field py-1.5 text-sm w-auto min-w-[150px]"
+            className="input-field py-1.5 text-sm w-full sm:w-52"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
           />
           <button
             onClick={() => fetchData()}
             disabled={loading}
-            className="p-1.5 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors shrink-0"
+            className="p-2 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors shrink-0"
             title="Refresh Data"
           >
             <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
           </button>
 
-          <div className="px-3 py-1.5 bg-indigo-50/80 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 rounded-lg text-xs font-bold border border-indigo-200 dark:border-indigo-800/60 flex items-center gap-1.5 whitespace-nowrap">
-            <span>Scope:</span>
-            <span className="text-slate-800 dark:text-white font-extrabold">{selectedBatchName || (batchesList.find(b => b._id === selectedBatchId)?.batchName || 'Active Batch')}</span>
-          </div>
-          
           <button
             onClick={handleAutoEvaluate}
             disabled={evaluating}
-            className="flex items-center gap-2 px-3 py-1.5 bg-primary-100 dark:bg-primary-900/30 text-primary-700 dark:text-primary-400 font-bold rounded-xl border border-primary-200 dark:border-primary-800 hover:bg-primary-200 dark:hover:bg-primary-900/50 transition-colors shrink-0"
-            title="Auto Evaluate All Pending Submissions"
+            className="flex items-center gap-2 px-3 py-1.5 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 font-bold rounded-xl border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors shrink-0"
+            title="Run SaRu AI Grading on All Pending Submissions"
           >
-            {evaluating ? <Loader2 size={16} className="animate-spin" /> : <Zap size={16} />}
-            <span className="hidden sm:inline">Auto Evaluate</span>
+            {evaluating ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
+            <span>SaRu AI Grading</span>
           </button>
 
           <select 
-            className="input-field py-1.5 text-sm w-auto min-w-[130px]"
+            className="input-field py-1.5 text-sm w-auto min-w-[140px]"
             value={filterStatus}
             onChange={(e) => setFilterStatus(e.target.value)}
           >
@@ -376,7 +393,19 @@ const SubmissionReviews = () => {
       </div>
 
       <div className="glass-panel overflow-hidden">
-        {filteredSubmissions.length === 0 ? (
+        {fetchError ? (
+          <div className="p-10 text-center space-y-3">
+            <AlertTriangle className="mx-auto text-rose-500" size={32} />
+            <div className="text-sm font-bold text-rose-600 dark:text-rose-400">Could not load submissions</div>
+            <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">{fetchError}</p>
+            <button
+              onClick={() => fetchData()}
+              className="px-4 py-2 rounded-lg bg-primary-600 hover:bg-primary-700 text-white text-xs font-bold transition-colors"
+            >
+              Retry
+            </button>
+          </div>
+        ) : filteredSubmissions.length === 0 ? (
           <div className="p-12 text-center text-slate-500 dark:text-slate-400">No submissions found matching criteria.</div>
         ) : (
           <>
@@ -478,13 +507,13 @@ const SubmissionReviews = () => {
       {/* Floating Progress Indicator */}
       {evalProgress.active && (
         <div className="fixed bottom-20 sm:bottom-6 left-3 right-3 sm:left-auto sm:right-6 bg-white dark:bg-slate-800 rounded-2xl shadow-[0_8px_30px_rgb(0,0,0,0.12)] dark:shadow-[0_8px_30px_rgba(0,0,0,0.3)] border border-primary-200 dark:border-primary-800/50 p-3.5 sm:p-4 z-50 flex items-center gap-3 sm:gap-4 sm:min-w-[300px] sm:max-w-[380px] transition-all duration-300">
-          <div className="w-11 h-11 rounded-full bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center text-primary-600 dark:text-primary-400 shrink-0">
-            <Zap size={22} className="animate-pulse" />
+          <div className="w-11 h-11 rounded-full bg-indigo-100 dark:bg-indigo-900/40 flex items-center justify-center text-indigo-600 dark:text-indigo-400 shrink-0">
+            <Sparkles size={22} className="animate-pulse" />
           </div>
           <div className="flex-1 min-w-0">
             <div className="flex items-center justify-between gap-2 mb-0.5">
               <h4 className="font-bold text-slate-800 dark:text-slate-200 text-xs">
-                Evaluating {evalProgress.totalSectors > 1 ? `(Sector ${evalProgress.sector}/${evalProgress.totalSectors})` : 'Submissions'}
+                SaRu AI Grading {evalProgress.totalSectors > 1 ? `(Sector ${evalProgress.sector}/${evalProgress.totalSectors})` : 'Progress'}
               </h4>
               <span className="text-[11px] font-black text-primary-600 dark:text-primary-400 font-mono">
                 {evalProgress.completed}/{evalProgress.total} ({evalProgress.total > 0 ? Math.round((evalProgress.completed / evalProgress.total) * 100) : 0}%)
@@ -691,7 +720,7 @@ const SubmissionReviews = () => {
                       <span>Late Submission (+{activeReview.delayHours}h delay past deadline)</span>
                     </div>
                     <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-rose-600 text-white font-black text-[11px] self-start sm:self-auto shadow-xs">
-                      <span>Auto Late Penalty: -{activeReview.latePenalty} Mark{activeReview.latePenalty === 1 ? '' : 's'}</span>
+                      <span>SaRu AI Late Penalty: -{activeReview.latePenalty} Mark{activeReview.latePenalty === 1 ? '' : 's'}</span>
                     </div>
                   </div>
                 )}

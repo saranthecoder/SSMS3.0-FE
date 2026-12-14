@@ -6,7 +6,7 @@ import {
   LayoutDashboard, Users, BookOpen, FileText, CheckCircle,
   LogOut, Menu, X, User as UserIcon, Sun, Moon, Clock, Gamepad2, MessageCircle, Bell, BellOff, Code, Trophy, Calendar, Monitor,
   Briefcase, ChevronDown, ChevronRight, Palette, Network, ShieldCheck, ShieldAlert, Activity, Sparkles, Lock, UserCheck, ArrowLeftRight,
-  AlertTriangle, Share2, Building2, BarChart3, Volume2, Play, RotateCcw, Layers, Scale
+  AlertTriangle, Share2, Building2, BarChart3, Volume2, Play, RotateCcw, Layers, Scale, ClipboardCheck
 } from 'lucide-react';
 import { io } from 'socket.io-client';
 import Swal from 'sweetalert2';
@@ -1897,20 +1897,31 @@ const Layout = () => {
     const handleTaskGraded = (data) => {
       playNotifSound('task_graded');
       fetchCounts();
+      if (typeof data?.coinsAwarded === 'number' && data.coinsAwarded > 0) {
+        setUserCoins(prev => prev + data.coinsAwarded);
+      }
+      const isSaruAi = data?.gradedBy === 'SaRu AI';
+      const coinNote = data?.coinsAwarded > 0 ? ` • +${data.coinsAwarded} Coins` : '';
       showGlossyNotification({
-        typeLabel: 'Task Graded',
-        title: data?.title || 'Task Reviewed',
-        subtitle: data?.marksObtained !== undefined ? `Score: ${data.marksObtained} / ${data.maxMarks || 100}` : 'Evaluated by Mentor',
-        text: data?.title ? `Your submission for "${data.title}" was reviewed by your mentor!` : 'Your task submission was reviewed.',
-        iconLetter: '✅',
-        gradient: 'linear-gradient(135deg, #10b981, #059669)',
+        typeLabel: isSaruAi ? 'SaRu AI Grading' : 'Task Graded',
+        title: data?.title || (isSaruAi ? 'Graded by SaRu AI' : 'Task Reviewed'),
+        subtitle: data?.marksObtained !== undefined
+          ? `Score: ${data.marksObtained} / ${data.maxMarks || 100}${coinNote}${isSaruAi ? ' • SaRu AI' : ''}`
+          : (isSaruAi ? 'Evaluated by SaRu AI' : 'Evaluated by Mentor'),
+        text: data?.title
+          ? (isSaruAi
+              ? `Your submission for "${data.title}" was evaluated by SaRu AI Grading!`
+              : `Your submission for "${data.title}" was reviewed by your mentor!`)
+          : (isSaruAi ? 'Your task submission was evaluated by SaRu AI Grading.' : 'Your task submission was reviewed.'),
+        iconLetter: isSaruAi ? '✨' : '✅',
+        gradient: isSaruAi ? 'linear-gradient(135deg, #4f46e5, #059669)' : 'linear-gradient(135deg, #10b981, #059669)',
         actionText: 'View Grades',
         taskId: data?.taskId,
         taskTitle: data?.title,
         type: 'grade',
         onConfirm: () => navigateToNotificationTarget({
           type: 'grade',
-          title: data?.title || 'Task Graded',
+          title: data?.title || (isSaruAi ? 'SaRu AI Grading' : 'Task Graded'),
           taskId: data?.taskId
         })
       });
@@ -2120,6 +2131,7 @@ const Layout = () => {
         { name: 'Task Management', path: '/tasks', icon: <FileText size={20} /> },
         { name: 'Review Submissions', path: '/reviews', icon: <CheckCircle size={20} />, badge: getBadge('reviews', pendingCount) },
         { name: 'LeetCode Challenges', path: '/leetcode', icon: <Code size={20} /> },
+        { name: 'Quiz Tests', path: '/quizzes', icon: <ClipboardCheck size={20} /> },
         { name: 'Mock Drives', path: '/mock-drives', icon: <Briefcase size={20} /> },
         { name: 'Leaderboard', path: '/student/leaderboard', icon: <Trophy size={20} /> },
         { name: 'Study Notes', path: '/admin/notes', icon: <BookOpen size={20} /> },
@@ -2175,6 +2187,7 @@ const Layout = () => {
         { name: 'Task Management', path: '/tasks', icon: <FileText size={20} /> },
         { name: 'Review Submissions', path: '/reviews', icon: <CheckCircle size={20} />, badge: getBadge('reviews', pendingCount) },
         { name: 'LeetCode Challenges', path: '/leetcode', icon: <Code size={20} /> },
+        { name: 'Quiz Tests', path: '/quizzes', icon: <ClipboardCheck size={20} /> },
         { name: 'Mock Drives', path: '/mock-drives', icon: <Briefcase size={20} /> },
         { name: 'Leaderboard', path: '/student/leaderboard', icon: <Trophy size={20} /> },
         { name: 'Study Notes', path: '/admin/notes', icon: <BookOpen size={20} /> },
@@ -2219,6 +2232,8 @@ const Layout = () => {
       links: [
         { name: 'Dashboard', path: '/student', icon: <LayoutDashboard size={20} /> },
         { name: 'Gamification Hub', path: '/student/wardrobe', icon: <Gamepad2 size={20} /> },
+        { name: 'Rules & Regulations', path: '/rules-regulations', icon: <Scale size={20} /> },
+        { name: 'Disciplinary Records', path: '/student/disciplinary', icon: <ShieldAlert size={20} /> },
       ]
     },
     {
@@ -2226,6 +2241,7 @@ const Layout = () => {
       links: [
         { name: 'My Tasks', path: '/student/tasks', icon: <FileText size={20} />, badge: getBadge('tasks', pendingCount) },
         { name: 'LeetCode', path: '/student/leetcode', icon: <Code size={20} /> },
+        { name: 'Quiz Tests', path: '/student/quizzes', icon: <ClipboardCheck size={20} /> },
         { name: 'My Notes', path: '/student/notes', icon: <BookOpen size={20} /> },
         { name: 'Syllabus Tracker', path: '/student/syllabus', icon: <BookOpen size={20} /> },
       ]
@@ -2253,8 +2269,6 @@ const Layout = () => {
       links: [
         { name: 'Login Activity', path: '/student/attendance', icon: <Clock size={20} /> },
         { name: 'Leave Application', path: '/student/leaves', icon: <Calendar size={20} /> },
-        { name: 'Disciplinary Records', path: '/student/disciplinary', icon: <ShieldAlert size={20} /> },
-        { name: 'Rules & Regulations', path: '/rules-regulations', icon: <Scale size={20} /> },
         { name: 'My Profile', path: '/student/profile', icon: <UserIcon size={20} /> },
       ]
     }

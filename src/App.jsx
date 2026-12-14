@@ -116,6 +116,7 @@ const SyllabusTracker = lazyWithRetry(() => import('./pages/SyllabusTracker'));
 const PerformanceReports = lazyWithRetry(() => import('./pages/admin/PerformanceReports'));
 const ClusterRequests = lazyWithRetry(() => import('./pages/admin/ClusterRequests'));
 const BulkTaskAllocator = lazyWithRetry(() => import('./pages/admin/BulkTaskAllocator'));
+const AdminQuizzes = lazyWithRetry(() => import('./pages/admin/AdminQuizzes'));
 
 // Student Pages
 const StudentDashboard = lazyWithRetry(() => import('./pages/student/StudentDashboard'));
@@ -133,6 +134,8 @@ const LeaveApplication = lazyWithRetry(() => import('./pages/student/LeaveApplic
 const GamificationShop = lazyWithRetry(() => import('./pages/student/GamificationShop'));
 const StudentNotes = lazyWithRetry(() => import('./pages/student/StudentNotes'));
 const StudentConnections = lazyWithRetry(() => import('./pages/student/StudentConnections'));
+const StudentQuizzes = lazyWithRetry(() => import('./pages/student/StudentQuizzes'));
+const StudentQuizExam = lazyWithRetry(() => import('./pages/student/StudentQuizExam'));
 
 function App() {
   return (
@@ -203,6 +206,9 @@ function App() {
             } />
             <Route path="mock-drives" element={
               <ProtectedRoute allowedRoles={['admin', 'mentor']}><MockDriveManagement /></ProtectedRoute>
+            } />
+            <Route path="quizzes" element={
+              <ProtectedRoute allowedRoles={['admin', 'mentor']}><AdminQuizzes /></ProtectedRoute>
             } />
             <Route path="profile" element={
               <ProtectedRoute allowedRoles={['admin', 'mentor']}><AdminProfile /></ProtectedRoute>
@@ -297,8 +303,16 @@ function App() {
             <Route path="student/reports" element={
               <ProtectedRoute allowedRoles={['student']}><MyReports /></ProtectedRoute>
             } />
+            <Route path="student/quizzes" element={
+              <ProtectedRoute allowedRoles={['student']}><StudentQuizzes /></ProtectedRoute>
+            } />
             <Route path="*" element={<div className="p-8"><h1 className="text-2xl">Page Under Construction</h1></div>} />
           </Route>
+
+          {/* Standalone Fullscreen Placement Quiz Exam Route (outside Layout sidebar/chrome) */}
+          <Route path="/student/quizzes/:id/exam" element={
+            <ProtectedRoute allowedRoles={['student']}><StudentQuizExam /></ProtectedRoute>
+          } />
           
           <Route path="/student/attenence" element={<FacultyAttendance />} />
         </Routes>

@@ -13,6 +13,17 @@ import ClusterBadge from '../../components/ClusterBadge';
 import ClusterManagerModal from '../../components/ClusterManagerModal';
 import { useAuth } from '../../context/AuthContext';
 
+const hasAssignedAttendanceRecord = (att) => {
+  if (!att) return false;
+  if (!att.isLeave && att.status !== 'Leave') return true;
+  return Boolean(
+    att.isActive ||
+    (att.onsiteDurationSeconds || 0) > 0 ||
+    (att.wfhDurationSeconds || 0) > 0 ||
+    (att.sessionDurationSeconds || 0) > 0
+  );
+};
+
 const CheckInPermissions = () => {
   const { user, selectedBatchId, socket } = useAuth();
   const { themeColor, activeTheme } = useOutletContext();
@@ -393,6 +404,7 @@ const CheckInPermissions = () => {
       };
       setWorkloadsByCluster(nextMap);
       setMatrixDrafts(buildMatrixDrafts(clusters, nextMap));
+      setIsWorkloadLocked(true);
 
       const summaryText = [
         dailyWorkload.onsiteAllocated ? `OS ${payload.onsiteMinHours}h` : 'No OS',
@@ -504,6 +516,8 @@ const CheckInPermissions = () => {
       setWorkloadsByCluster(nextMap);
       setMatrixDrafts(buildMatrixDrafts(clusters, nextMap));
       applyWorkloadFromMap(selectedClusterKey, nextMap);
+      setIsWorkloadLocked(false);
+      setIsWorkloadCollapsed(false);
       if (accessGrants.length > 0) {
         refreshAccessGrants();
       }
@@ -512,8 +526,8 @@ const CheckInPermissions = () => {
         toast: true,
         position: 'top-end',
         icon: 'success',
-        title: `Copied ${filteredEntries.length} cluster setup(s) from ${formatShortDate(previousWorkloadsDateStr)}`,
-        timer: 2200,
+        title: `Copied ${filteredEntries.length} cluster setup(s) from ${formatShortDate(previousWorkloadsDateStr)} — unlocked to edit or save`,
+        timer: 2400,
         showConfirmButton: false
       });
     } catch (err) {
@@ -523,6 +537,26 @@ const CheckInPermissions = () => {
       setCopyingPrevious(false);
     }
   };
+
+  const assignedStudentIdSet = useMemo(() => {
+    const ids = new Set();
+    for (const grant of accessGrants) {
+      const id = typeof grant.studentId === 'object' && grant.studentId !== null
+        ? grant.studentId._id
+        : grant.studentId;
+      if (id) ids.add(String(id));
+    }
+    for (const att of todayAttendances) {
+      if (!hasAssignedAttendanceRecord(att)) continue;
+      const id = typeof att.studentId === 'object' && att.studentId !== null
+        ? att.studentId._id
+        : att.studentId;
+      if (id) ids.add(String(id));
+    }
+    return ids;
+  }, [accessGrants, todayAttendances]);
+
+  const hasAssignedWorkloads = assignedStudentIdSet.size > 0;
 
   const handleOverrideAllWorkloads = async (scopedStudentIds = null) => {
     if (!effectiveBatchId) {
@@ -556,17 +590,28 @@ const CheckInPermissions = () => {
       `;
     }).join('');
 
-    const targetCount = Array.isArray(scopedStudentIds) && scopedStudentIds.length > 0
-      ? scopedStudentIds.length
-      : allStudents.length;
+    const assignedIds = Array.isArray(scopedStudentIds)
+      ? scopedStudentIds.filter(id => assignedStudentIdSet.has(String(id)))
+      : allStudents.filter(s => assignedStudentIdSet.has(String(s._id))).map(s => s._id);
+
+    if (assignedIds.length === 0) {
+      Swal.fire(
+        'No Assigned Workloads',
+        'Assign check-in workload to students first. Override only updates already-assigned workloads.',
+        'info'
+      );
+      return;
+    }
+
+    const targetCount = assignedIds.length;
 
     const { value: form } = await Swal.fire({
       icon: 'warning',
-      title: `Override Workload for ${targetCount} Student(s)?`,
+      title: `Override Workload for ${targetCount} Assigned Student(s)?`,
       html: `
         <div class="text-left text-xs space-y-2.5 pt-1">
           <p class="text-slate-600 dark:text-slate-300">
-            This immediately saves today's rules and <strong>overrides existing Check-In &amp; Attendance targets</strong> cluster-wise for ${Array.isArray(scopedStudentIds) ? 'the filtered' : 'ALL'} student(s):
+            This saves today's rules and <strong>overrides assigned Check-In &amp; Attendance targets</strong> cluster-wise for <strong>${targetCount}</strong> already-assigned student(s). Worked On-Site/WFH hours remain untouched and qualifying records are marked <strong>Present</strong>:
           </p>
           <div class="space-y-1 max-h-36 overflow-y-auto">${summaryRowsHtml}</div>
           <label class="flex items-center gap-2 font-bold text-slate-700 dark:text-slate-200 cursor-pointer pt-1">
@@ -576,7 +621,7 @@ const CheckInPermissions = () => {
         </div>
       `,
       showCancelButton: true,
-      confirmButtonText: `Override All (${targetCount})`,
+      confirmButtonText: `Override Assigned (${targetCount})`,
       confirmButtonColor: '#4f46e5',
       background: document.documentElement.classList.contains('dark') ? '#0f172a' : '#ffffff',
       color: document.documentElement.classList.contains('dark') ? '#f1f5f9' : '#0f172a',
@@ -593,7 +638,7 @@ const CheckInPermissions = () => {
         batchId: effectiveBatchId,
         workloads: workloadsPayload,
         reevaluateAttendance: form.reevaluateAttendance,
-        ...(Array.isArray(scopedStudentIds) && scopedStudentIds.length > 0 ? { studentIds: scopedStudentIds } : {})
+        ...(Array.isArray(scopedStudentIds) ? { studentIds: assignedIds } : {})
       });
 
       const nextMap = data?.dailyWorkloadsByCluster || {};
@@ -1095,6 +1140,10 @@ const CheckInPermissions = () => {
     return 0;
   });
 
+  const scopedAssignedStudentIds = filteredStudents
+    .filter(s => assignedStudentIdSet.has(String(s._id)))
+    .map(s => s._id);
+
   if (!hasLoadedBatchData || (loading && batches.length === 0)) {
     return <Loader text="Loading settings..." />;
   }
@@ -1237,23 +1286,33 @@ const CheckInPermissions = () => {
             <button
               onClick={workloadViewMode === 'matrix' && clusters.length > 0 ? handleSaveAllWorkloads : handleSaveWorkload}
               disabled={isWorkloadLocked || savingWorkload || overridingWorkloads || copyingPrevious || grantingAccess || loading}
-              className="px-3.5 py-1.5 text-[11px] font-black bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg shadow-sm shadow-emerald-500/25 transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
+              className={`px-3.5 py-1.5 text-[11px] font-black text-white rounded-lg transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed ${
+                !isWorkloadLocked
+                  ? 'bg-emerald-500 hover:bg-emerald-600 ring-2 ring-emerald-400/50 shadow-md shadow-emerald-500/30'
+                  : 'bg-emerald-500 hover:bg-emerald-600 shadow-sm shadow-emerald-500/25'
+              }`}
               title={isWorkloadLocked ? 'Unlock workload settings first to save changes' : (workloadViewMode === 'matrix' && clusters.length > 0 ? 'Save workloads for all clusters in one click' : 'Save Daily Workload Record')}
             >
               {savingWorkload ? <Loader2 size={12} className="animate-spin" /> : <Save size={13} />}
               <span>{workloadViewMode === 'matrix' && clusters.length > 0 ? 'Save All' : 'Save'}</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => handleOverrideAllWorkloads()}
-              disabled={overridingWorkloads || savingWorkload || copyingPrevious || grantingAccess || loading || allStudents.length === 0}
-              className="px-3 py-1.5 text-[11px] font-black bg-indigo-500 hover:bg-indigo-600 text-white rounded-lg shadow-sm shadow-indigo-500/25 transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
-              title="Save current workload rules and override already-assigned targets across ALL students in this batch"
-            >
-              {overridingWorkloads ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
-              <span>Override All Students</span>
-            </button>
+            {hasAssignedWorkloads && (
+              <button
+                type="button"
+                onClick={() => handleOverrideAllWorkloads()}
+                disabled={overridingWorkloads || savingWorkload || copyingPrevious || grantingAccess || loading}
+                className={`px-3 py-1.5 text-[11px] font-black text-white rounded-lg shadow-sm transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed ${
+                  !isWorkloadLocked
+                    ? 'bg-indigo-500 hover:bg-indigo-600 ring-2 ring-indigo-400/50 shadow-indigo-500/30'
+                    : 'bg-indigo-500 hover:bg-indigo-600 shadow-indigo-500/25'
+                }`}
+                title="Save updated workload rules and override targets for already-assigned students without losing their logged hours"
+              >
+                {overridingWorkloads ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
+                <span>Override Assigned ({assignedStudentIdSet.size})</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -2001,16 +2060,22 @@ const CheckInPermissions = () => {
                   {grantingAccess && <Loader2 size={12} className="animate-spin" />}
                   <Home size={13} /> Grant All WFH ({dailyWorkload.wfhMinHours}h)
                 </button>
-                <button
-                  type="button"
-                  onClick={() => handleOverrideAllWorkloads(clusterFilter === 'all' ? null : filteredStudents.map(s => s._id))}
-                  disabled={overridingWorkloads || grantingAccess || filteredStudents.length === 0}
-                  className="px-4 py-2 text-xs font-black bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl shadow-sm shadow-indigo-500/20 transition-all cursor-pointer flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
-                  title="Override already-assigned Check-In & Attendance workloads cluster-wise for all shown students"
-                >
-                  {overridingWorkloads ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={13} />}
-                  Override Workload ({clusterFilter === 'all' ? `All ${allStudents.length}` : filteredStudents.length})
-                </button>
+                {hasAssignedWorkloads && scopedAssignedStudentIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handleOverrideAllWorkloads(
+                      clusterFilter === 'all' && !searchTerm && accessFilter === 'all'
+                        ? null
+                        : scopedAssignedStudentIds
+                    )}
+                    disabled={overridingWorkloads || grantingAccess}
+                    className="px-4 py-2 text-xs font-black bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl shadow-sm shadow-indigo-500/20 transition-all cursor-pointer flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+                    title="Override already-assigned Check-In & Attendance workloads cluster-wise without changing worked student hours"
+                  >
+                    {overridingWorkloads ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={13} />}
+                    Override Workload ({scopedAssignedStudentIds.length})
+                  </button>
+                )}
               </>
             ) : (
               <>

@@ -164,7 +164,7 @@ const DisciplinaryBlockOverlay = () => {
   const blockType = student.blockType || user?.blockType || 'manual';
   const blockTypeLabel =
     blockType === 'warning_limit'
-      ? `Exceeded Warning Card Limit (${student.activeWarningCount || 0} / ${policy.maxWarningsBeforeBlock || 3})`
+      ? `Warning Card Limit Reached (${student.activeWarningCount || 0} / ${policy.maxWarningsBeforeBlock || 3})`
       : blockType === 'unapproved_absence'
       ? `Unapproved Absence (${student.blockedForDateStr || 'Previous Day'})`
       : 'Disciplinary Hold by Faculty';

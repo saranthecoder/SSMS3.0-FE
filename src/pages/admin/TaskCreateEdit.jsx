@@ -578,7 +578,7 @@ const TaskCreateEdit = () => {
                 onChange={e => setFormData({...formData, dueDate: e.target.value})} 
               />
               <p className="text-[11px] text-slate-400 mt-1">
-                Students will see an active countdown with seconds. Auto-grading deducts 1 mark for each hour of delay.
+                Students will see an active countdown with seconds. SaRu AI grading deducts 1 mark for each hour of delay.
               </p>
             </div>
             <div>

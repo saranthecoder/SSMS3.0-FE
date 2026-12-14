@@ -5,7 +5,8 @@ import Swal from 'sweetalert2';
 import {
   ShieldAlert, ShieldCheck, Clock, Ban, CheckCircle2, Search, RefreshCw,
   Download, AlertTriangle, Eye, FileText, FileWarning, Coins,
-  CalendarX, Scale, Send, XCircle, Plus, Users, KeyRound
+  CalendarX, Scale, Send, XCircle, Plus, Users, KeyRound,
+  Copy, Check, MessageSquare, Trophy, Loader2
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { useAuth } from '../../context/AuthContext';
@@ -15,9 +16,15 @@ import AccessHistoryModal from '../../components/AccessHistoryModal';
 import LeaveLetterModal from '../../components/LeaveLetterModal';
 import IssueWarningModal from '../../components/IssueWarningModal';
 import ClusterBadge from '../../components/ClusterBadge';
+import {
+  getISTDateStrFromDate,
+  formatISTReportDate,
+  filterWarningsByISTDate,
+  buildDailyWarningWhatsAppText
+} from '../../utils/dailyWarningReport';
 
 const BLOCK_TYPE_LABELS = {
-  warning_limit: 'Exceeded Warning Limit',
+  warning_limit: 'Warning Limit Reached',
   unapproved_absence: 'Unapproved Absence',
   manual: 'Manual Hold'
 };
@@ -68,6 +75,21 @@ const AccessDisciplinaryRecords = () => {
   const [auditCandidates, setAuditCandidates] = useState([]);
   const [selectedAuditIds, setSelectedAuditIds] = useState([]);
   const [auditSearch, setAuditSearch] = useState('');
+
+  // Daily WhatsApp Warning Cards Report modal state
+  const [dailyReportModalOpen, setDailyReportModalOpen] = useState(false);
+  const [dailyReportDateStr, setDailyReportDateStr] = useState(() => getISTDateStrFromDate());
+  const [dailyReportClusterFilter, setDailyReportClusterFilter] = useState('all');
+  const [dailyReportFormatMode, setDailyReportFormatMode] = useState('compact');
+  const [dailyReportCopied, setDailyReportCopied] = useState(false);
+
+  // Warning Pool Distribution (Top 3 Leaderboard - 50/30/20%) modal state
+  const [poolModalOpen, setPoolModalOpen] = useState(false);
+  const [poolLoading, setPoolLoading] = useState(false);
+  const [poolSubmitting, setPoolSubmitting] = useState(false);
+  const [poolData, setPoolData] = useState(null);
+  const [poolBatchId, setPoolBatchId] = useState('');
+  const [poolNote, setPoolNote] = useState('');
 
   // Sync global batch change
   useEffect(() => {
@@ -188,6 +210,65 @@ const AccessDisciplinaryRecords = () => {
     });
     return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
   }, [batchStudents]);
+
+  const studentClusterMap = useMemo(() => {
+    const map = {};
+    batchStudents.forEach(s => {
+      if (s._id) {
+        map[String(s._id)] = {
+          clusterId: s.clusterId || '',
+          clusterName: s.clusterName || ''
+        };
+      }
+    });
+    return map;
+  }, [batchStudents]);
+
+  const todaysWarningCards = useMemo(
+    () => filterWarningsByISTDate(overview.warnings || [], getISTDateStrFromDate(), {
+      clusterId: 'all',
+      studentClusterMap
+    }),
+    [overview.warnings, studentClusterMap]
+  );
+
+  const selectedDailyReportWarnings = useMemo(
+    () => filterWarningsByISTDate(overview.warnings || [], dailyReportDateStr, {
+      clusterId: dailyReportClusterFilter,
+      studentClusterMap
+    }),
+    [overview.warnings, dailyReportDateStr, dailyReportClusterFilter, studentClusterMap]
+  );
+
+  const effectiveReportBatchId = batchFilter || (selectedBatchId !== 'all' ? selectedBatchId : '');
+  const activeReportBatchObj = batchesList.find(b => b._id === effectiveReportBatchId);
+  const activeReportBatchLabel = activeReportBatchObj?.batchName || (isMentor ? 'All Assigned Batches' : 'All Batches');
+  const activeReportClusterLabel = dailyReportClusterFilter !== 'all'
+    ? (clusterOptions.find(c => c.id === dailyReportClusterFilter)?.name || '')
+    : '';
+
+  const dailyWarningWhatsAppText = useMemo(
+    () => buildDailyWarningWhatsAppText({
+      warnings: selectedDailyReportWarnings,
+      targetDateStr: dailyReportDateStr,
+      batchLabel: activeReportBatchLabel,
+      clusterLabel: activeReportClusterLabel,
+      maxWarningsLimit: activePolicy?.maxWarningsBeforeBlock || 3,
+      studentClusterMap,
+      includeBatchPerRow: !effectiveReportBatchId,
+      formatMode: dailyReportFormatMode
+    }),
+    [
+      selectedDailyReportWarnings,
+      dailyReportDateStr,
+      activeReportBatchLabel,
+      activeReportClusterLabel,
+      activePolicy?.maxWarningsBeforeBlock,
+      studentClusterMap,
+      effectiveReportBatchId,
+      dailyReportFormatMode
+    ]
+  );
 
   const filteredBatchStudents = useMemo(() => {
     const query = searchTerm.trim().toLowerCase();
@@ -469,6 +550,96 @@ const AccessDisciplinaryRecords = () => {
     XLSX.writeFile(workbook, `SSMS_Disciplinary_Records_${new Date().toISOString().split('T')[0]}.xlsx`);
   };
 
+  const copyTextToClipboard = async (text, markModalCopied = true) => {
+    if (!text) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const el = document.createElement('textarea');
+        el.value = text;
+        el.setAttribute('readonly', '');
+        el.style.position = 'absolute';
+        el.style.left = '-9999px';
+        document.body.appendChild(el);
+        el.select();
+        document.execCommand('copy');
+        document.body.removeChild(el);
+      }
+      if (markModalCopied) {
+        setDailyReportCopied(true);
+        setTimeout(() => setDailyReportCopied(false), 2000);
+      }
+      Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon: 'success',
+        title: 'Copied WhatsApp warning report to clipboard',
+        timer: 2000,
+        showConfirmButton: false
+      });
+    } catch {
+      Swal.fire('Copy Failed', 'Please select and copy the report text manually.', 'error');
+    }
+  };
+
+  const handleQuickCopyTodayReport = () => {
+    const text = buildDailyWarningWhatsAppText({
+      warnings: todaysWarningCards,
+      targetDateStr: getISTDateStrFromDate(),
+      batchLabel: activeReportBatchLabel,
+      maxWarningsLimit: activePolicy?.maxWarningsBeforeBlock || 3,
+      studentClusterMap,
+      includeBatchPerRow: !effectiveReportBatchId
+    });
+    copyTextToClipboard(text, false);
+  };
+
+  const loadPoolPreview = async (targetBatchId = '') => {
+    setPoolLoading(true);
+    try {
+      const effectiveBatch = targetBatchId || (batchFilter && batchFilter !== 'all' ? batchFilter : (selectedBatchId && selectedBatchId !== 'all' ? selectedBatchId : ''));
+      const qs = effectiveBatch ? `?batchId=${effectiveBatch}&refresh=1` : '?refresh=1';
+      const { data } = await axios.get(`/disciplinary/warning-pool/preview${qs}`);
+      setPoolData(data);
+      if (data?.batch?._id) {
+        setPoolBatchId(data.batch._id);
+      }
+    } catch (err) {
+      Swal.fire('Pool Preview Error', err.response?.data?.message || 'Failed to load warning coin pool.', 'error');
+      setPoolModalOpen(false);
+    } finally {
+      setPoolLoading(false);
+    }
+  };
+
+  const handleOpenPoolModal = () => {
+    setPoolNote('');
+    setPoolModalOpen(true);
+    loadPoolPreview('');
+  };
+
+  const handleDistributePool = async () => {
+    if (!poolData || (poolData.availablePoolCoins || 0) <= 0 || !(poolData.recipients || []).length) return;
+    setPoolSubmitting(true);
+    try {
+      const { data } = await axios.post('/disciplinary/warning-pool/distribute', {
+        batchId: poolBatchId || poolData.batch?._id,
+        note: poolNote.trim()
+      });
+      Swal.fire('Pool Distributed!', data.message || 'Top 3 leaderboard ranks have been credited.', 'success');
+      setPoolNote('');
+      await Promise.all([
+        fetchAllData(true),
+        loadPoolPreview(poolBatchId || poolData.batch?._id)
+      ]);
+    } catch (err) {
+      Swal.fire('Distribution Failed', err.response?.data?.message || 'Could not distribute warning pool.', 'error');
+    } finally {
+      setPoolSubmitting(false);
+    }
+  };
+
   if (loading && !refreshing) {
     return <SkeletonLoader type="logs" />;
   }
@@ -517,6 +688,33 @@ const AccessDisciplinaryRecords = () => {
 
           {!isStudent && (
             <>
+              <button
+                type="button"
+                onClick={handleOpenPoolModal}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60 rounded-xl text-[11px] font-bold hover:bg-emerald-100 transition-colors cursor-pointer"
+                title="Distribute Warning Card penalty coins to Top 3 Leaderboard students (50%, 30%, 20%)"
+              >
+                <Trophy size={14} />
+                <span>
+                  Distribute Pool{(overview.stats?.availablePoolCoins || 0) > 0 ? ` (${(overview.stats.availablePoolCoins).toLocaleString()})` : ''}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setDailyReportDateStr(getISTDateStrFromDate());
+                  setDailyReportClusterFilter('all');
+                  setDailyReportCopied(false);
+                  setDailyReportModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-teal-50 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800/60 rounded-xl text-[11px] font-bold hover:bg-teal-100 transition-colors cursor-pointer"
+                title="Generate and copy today's single-text warning cards report for WhatsApp"
+              >
+                <MessageSquare size={14} />
+                <span>Daily Report ({todaysWarningCards.length})</span>
+              </button>
+
               <button
                 type="button"
                 onClick={handleRunAbsenceAudit}
@@ -607,15 +805,15 @@ const AccessDisciplinaryRecords = () => {
                 </span>
               </h3>
               <p className="text-[11px] opacity-90 mt-0.5">
-                Current Coins: <strong>{studentObj?.coins ?? 0}</strong> • Each warning card deducts {studentPolicy.coinPenaltyPercent ?? 50}% coins; exceeding {maxWarningsLimit} warnings blocks panel access until a letter is approved.
+                Current Coins: <strong>{studentObj?.coins ?? 0}</strong> • Each warning card deducts {studentPolicy.coinPenaltyPercent ?? 50}% coins; reaching {maxWarningsLimit} warnings blocks panel access until a letter is approved.
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {Array.from({ length: maxWarningsLimit + 1 }).map((_, idx) => {
+            {Array.from({ length: maxWarningsLimit }).map((_, idx) => {
               const cardNo = idx + 1;
-              const isBlockSlot = cardNo > maxWarningsLimit;
+              const isBlockSlot = cardNo >= maxWarningsLimit;
               const filled = idx < (studentObj?.activeWarningCount || 0);
               return (
                 <div
@@ -691,7 +889,11 @@ const AccessDisciplinaryRecords = () => {
               <Coins size={13} />
               <span className="text-[10px] font-extrabold uppercase tracking-wider truncate">Coins Penalized</span>
             </div>
-            <p className="text-[10px] text-slate-400 font-medium truncate mt-0.5">50% per warning</p>
+            <p className="text-[10px] text-slate-400 font-medium truncate mt-0.5">
+              {isStudent
+                ? '50% per warning'
+                : `Pool: ${(overview.stats?.availablePoolCoins || 0).toLocaleString()} • Shared: ${(overview.stats?.totalPoolDistributed || 0).toLocaleString()}`}
+            </p>
           </div>
           <span className="text-xl font-black text-slate-800 dark:text-white shrink-0">-{totalCoinsPenalized}</span>
         </div>
@@ -978,6 +1180,39 @@ const AccessDisciplinaryRecords = () => {
       {/* TAB 2: WARNING CARDS */}
       {activeTab === 'warnings' && (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-xl overflow-hidden">
+          {!isStudent && (
+            <div className="px-4 py-2.5 bg-amber-50/70 dark:bg-amber-950/20 border-b border-amber-200/70 dark:border-amber-800/40 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200">
+                <MessageSquare size={14} className="text-teal-600 dark:text-teal-400" />
+                <span>
+                  Today&apos;s Warnings ({formatISTReportDate(todayISTStr)}): <strong>{todaysWarningCards.length}</strong>
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleQuickCopyTodayReport}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-black shadow-xs transition-colors cursor-pointer"
+                >
+                  <Copy size={12} />
+                  <span>Copy Today&apos;s WhatsApp Text</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDailyReportDateStr(getISTDateStrFromDate());
+                    setDailyReportClusterFilter('all');
+                    setDailyReportCopied(false);
+                    setDailyReportModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 text-[11px] font-bold transition-colors cursor-pointer"
+                >
+                  <Eye size={12} />
+                  <span>Preview</span>
+                </button>
+              </div>
+            </div>
+          )}
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 font-bold uppercase text-[10px] tracking-wider">
@@ -1706,6 +1941,340 @@ const AccessDisciplinaryRecords = () => {
           </div>
         );
       })()}
+
+      {/* Daily Warning Cards WhatsApp Report Modal */}
+      {!isStudent && dailyReportModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150"
+          onClick={() => setDailyReportModalOpen(false)}
+        >
+          <div
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl w-full max-w-2xl max-h-[88vh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 bg-teal-50/60 dark:bg-teal-950/20 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-teal-500/15 text-teal-600 dark:text-teal-400 flex items-center justify-center">
+                  <MessageSquare size={18} />
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-slate-900 dark:text-white">
+                    Daily Warning Cards — WhatsApp Report
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Single-text summary ready to copy and send to higher authorities on WhatsApp.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {clusterOptions.length > 0 && (
+                  <select
+                    value={dailyReportClusterFilter}
+                    onChange={(e) => {
+                      setDailyReportClusterFilter(e.target.value);
+                      setDailyReportCopied(false);
+                    }}
+                    className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                  >
+                    <option value="all">All Clusters</option>
+                    {clusterOptions.map(c => (
+                      <option key={c.id} value={c.id}>{c.name}</option>
+                    ))}
+                  </select>
+                )}
+                <input
+                  type="date"
+                  value={dailyReportDateStr}
+                  max={todayISTStr}
+                  onChange={(e) => {
+                    setDailyReportDateStr(e.target.value || getISTDateStrFromDate());
+                    setDailyReportCopied(false);
+                  }}
+                  className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                />
+                <button
+                  type="button"
+                  onClick={() => setDailyReportModalOpen(false)}
+                  className="p-1.5 rounded-xl hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-500 cursor-pointer"
+                >
+                  <XCircle size={18} />
+                </button>
+              </div>
+            </div>
+
+            <div className="p-5 space-y-3 overflow-y-auto flex-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span>
+                    Batch: <strong className="text-slate-900 dark:text-white">{activeReportBatchLabel}</strong>
+                    {activeReportClusterLabel ? ` • ${activeReportClusterLabel}` : ''}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 font-black">
+                    {selectedDailyReportWarnings.length} Warning(s)
+                  </span>
+                </div>
+
+                <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDailyReportFormatMode('compact');
+                      setDailyReportCopied(false);
+                    }}
+                    className={`px-2.5 py-1 rounded-md text-[10px] font-black transition-all cursor-pointer ${
+                      dailyReportFormatMode === 'compact'
+                        ? 'bg-teal-600 text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+                    }`}
+                  >
+                    Clean Summary
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDailyReportFormatMode('detailed');
+                      setDailyReportCopied(false);
+                    }}
+                    className={`px-2.5 py-1 rounded-md text-[10px] font-black transition-all cursor-pointer ${
+                      dailyReportFormatMode === 'detailed'
+                        ? 'bg-teal-600 text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+                    }`}
+                  >
+                    With Coins & Time
+                  </button>
+                </div>
+              </div>
+
+              <textarea
+                readOnly
+                value={dailyWarningWhatsAppText}
+                rows={Math.min(18, Math.max(8, dailyWarningWhatsAppText.split('\n').length + 1))}
+                onFocus={(e) => e.target.select()}
+                className="w-full rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-4 font-sans text-xs leading-relaxed text-slate-800 dark:text-slate-100 focus:outline-none focus:border-teal-500 resize-y"
+              />
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 flex flex-wrap items-center justify-between gap-3">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Grouped by student and warning level for fast reading in WhatsApp.
+              </p>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setDailyReportModalOpen(false)}
+                  className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  onClick={() => copyTextToClipboard(dailyWarningWhatsAppText, true)}
+                  className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black text-white shadow-sm transition-all cursor-pointer ${
+                    dailyReportCopied
+                      ? 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-600/20'
+                      : 'bg-teal-600 hover:bg-teal-700 shadow-teal-600/20'
+                  }`}
+                >
+                  {dailyReportCopied ? <Check size={14} /> : <Copy size={14} />}
+                  <span>{dailyReportCopied ? 'Copied!' : 'Copy for WhatsApp'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* DISTRIBUTE WARNING CARD POOL TO TOP 3 LEADERBOARD MODAL */}
+      {poolModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 bg-gradient-to-r from-emerald-50 to-amber-50 dark:from-emerald-950/40 dark:to-amber-950/30">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                  <Trophy size={18} />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-base font-black text-slate-900 dark:text-white truncate">
+                    Distribute Warning Coin Pool (Top 3 Leaderboard)
+                  </h2>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                    Splits accumulated Warning Card coin penalties: Rank #1 (50%) &bull; Rank #2 (30%) &bull; Rank #3 (20%)
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPoolModalOpen(false)}
+                className="p-1.5 rounded-xl hover:bg-white/70 dark:hover:bg-slate-800 text-slate-500 cursor-pointer"
+              >
+                <XCircle size={19} />
+              </button>
+            </div>
+
+            {poolLoading ? (
+              <div className="p-10 flex items-center justify-center gap-2 text-xs font-bold text-slate-500">
+                <Loader2 size={18} className="animate-spin text-emerald-600" />
+                <span>Calculating batch warning pool &amp; live leaderboard Top 3...</span>
+              </div>
+            ) : poolData ? (
+              <div className="flex-1 overflow-y-auto p-5 space-y-4">
+                {/* Batch Selector + Pool Banner */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                  <div>
+                    <label className="block text-[10px] font-black uppercase tracking-wider text-slate-400 mb-1">
+                      Target Batch
+                    </label>
+                    <select
+                      value={poolBatchId || poolData.batch?._id || ''}
+                      onChange={(e) => {
+                        setPoolBatchId(e.target.value);
+                        loadPoolPreview(e.target.value);
+                      }}
+                      className="w-full rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-bold text-slate-900 dark:text-white cursor-pointer"
+                    >
+                      {(poolData.availableBatches || []).map(b => (
+                        <option key={b._id} value={b._id}>{b.batchName}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 flex items-center justify-between">
+                    <div>
+                      <div className="text-[10px] font-black uppercase text-amber-700 dark:text-amber-300">
+                        Available Pool ({poolData.undistributedCardsCount || 0} Cards)
+                      </div>
+                      <div className="text-xl font-black text-amber-800 dark:text-amber-200">
+                        {(poolData.availablePoolCoins || 0).toLocaleString()} Coins
+                      </div>
+                    </div>
+                    <Coins size={24} className="text-amber-500" />
+                  </div>
+                </div>
+
+                {/* Top 3 Leaderboard Breakdown */}
+                <div className="space-y-2">
+                  <div className="text-[11px] font-black uppercase tracking-wider text-slate-500">
+                    Leaderboard Top 3 Payout Preview ({poolData.batch?.batchName})
+                  </div>
+                  {(poolData.recipients || []).length === 0 ? (
+                    <div className="p-6 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 text-center text-xs text-slate-500">
+                      No ranked students found on the leaderboard for this batch yet.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      {poolData.recipients.map((rec) => {
+                        const rankColors = rec.rank === 1
+                          ? 'bg-amber-50/90 dark:bg-amber-950/30 border-amber-300 dark:border-amber-700/60'
+                          : rec.rank === 2
+                          ? 'bg-slate-50 dark:bg-slate-800/70 border-slate-300 dark:border-slate-700'
+                          : 'bg-orange-50/70 dark:bg-orange-950/25 border-orange-200 dark:border-orange-800/50';
+                        return (
+                          <div key={rec.rank} className={`p-3.5 rounded-2xl border space-y-2 ${rankColors}`}>
+                            <div className="flex items-center justify-between">
+                              <span className="px-2 py-0.5 rounded-full bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-[10px] font-black">
+                                Rank #{rec.rank}
+                              </span>
+                              <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-black">
+                                {rec.sharePercent}% Share
+                              </span>
+                            </div>
+                            <div className="min-w-0">
+                              <div className="text-xs font-black text-slate-900 dark:text-white truncate">{rec.studentName}</div>
+                              <div className="text-[10px] font-mono text-slate-500 truncate">
+                                {rec.studentRollNumber || '—'} {rec.clusterName ? `• ${rec.clusterName}` : ''}
+                              </div>
+                            </div>
+                            <div className="pt-1 border-t border-slate-200/70 dark:border-slate-700/70 flex items-baseline justify-between">
+                              <span className="text-[10px] font-bold text-slate-500">Score: {Math.round(rec.overallScore || 0)}</span>
+                              <span className="text-sm font-black text-emerald-700 dark:text-emerald-300">
+                                +{(rec.coinsAwarded || 0).toLocaleString()} Coins
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Optional Note */}
+                <div>
+                  <label className="block text-[10px] font-black uppercase tracking-wider text-slate-400 mb-1">
+                    Distribution Note (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={poolNote}
+                    onChange={(e) => setPoolNote(e.target.value)}
+                    placeholder="e.g., Weekly warning pool reward to Top 3 leaderboard toppers"
+                    className="w-full rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs text-slate-900 dark:text-white"
+                  />
+                </div>
+
+                {/* Past Pool Distribution History */}
+                {(poolData.history || []).length > 0 && (
+                  <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                    <div className="text-[11px] font-black uppercase tracking-wider text-slate-500">
+                      Recent Pool Distributions ({poolData.history.length})
+                    </div>
+                    <div className="space-y-2 max-h-48 overflow-y-auto">
+                      {poolData.history.map((h) => (
+                        <div key={h._id} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-[11px] space-y-1">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-black text-slate-900 dark:text-white">
+                              {(h.totalDistributedCoins || 0).toLocaleString()} Coins from {h.warningCardCount} Warning Card(s)
+                            </span>
+                            <span className="text-[10px] font-semibold text-slate-500">
+                              By {h.distributedByName} • {new Date(h.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-2 text-[10.5px] font-bold text-emerald-700 dark:text-emerald-300">
+                            {(h.recipients || []).map(r => (
+                              <span key={r.rank} className="px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/20">
+                                #{r.rank} {r.studentName} ({r.sharePercent}%: +{r.coinsAwarded.toLocaleString()})
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : null}
+
+            <div className="px-6 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 flex flex-wrap items-center justify-between gap-3">
+              <span className="text-[11px] text-slate-500">
+                Top 3 recipients receive instant coin credit and live notification.
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPoolModalOpen(false)}
+                  className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  disabled={poolLoading || poolSubmitting || !poolData || (poolData.availablePoolCoins || 0) <= 0 || !(poolData.recipients || []).length}
+                  onClick={handleDistributePool}
+                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl text-xs font-black bg-emerald-600 hover:bg-emerald-700 text-white shadow-md shadow-emerald-600/20 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {poolSubmitting ? <Loader2 size={14} className="animate-spin" /> : <Trophy size={14} />}
+                  <span>
+                    {poolSubmitting
+                      ? 'Distributing...'
+                      : `Distribute ${(poolData?.availablePoolCoins || 0).toLocaleString()} Coins to Top 3`}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

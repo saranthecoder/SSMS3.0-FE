@@ -2437,7 +2437,7 @@ const Verification = () => {
               </div>
               <div className="flex flex-wrap gap-2 text-xs font-bold">
                 <span className="px-3 py-1.5 rounded-xl bg-amber-500/15 text-amber-300 border border-amber-500/30">
-                  Block Limit: &gt; {disciplinaryPolicy?.maxWarningsBeforeBlock ?? 3} Warnings
+                  Block Limit: {disciplinaryPolicy?.maxWarningsBeforeBlock ?? 3} Warnings
                 </span>
                 <span className="px-3 py-1.5 rounded-xl bg-rose-500/15 text-rose-300 border border-rose-500/30">
                   Penalty: -{disciplinaryPolicy?.coinPenaltyPercent ?? 50}% Coins

@@ -130,7 +130,7 @@ const IssueWarningModal = ({
         icon: blockedCount > 0 ? 'warning' : 'success',
         title: `Issued ${successCount} Warning Card${successCount > 1 ? 's' : ''}`,
         text: blockedCount > 0
-          ? `${successCount} warning card(s) issued (-${coinPenaltyPercent}% coins). ${blockedCount} student panel(s) auto-blocked after exceeding ${maxWarningsBeforeBlock} warnings.`
+          ? `${successCount} warning card(s) issued (-${coinPenaltyPercent}% coins). ${blockedCount} student panel(s) auto-blocked upon reaching ${maxWarningsBeforeBlock} warnings.`
           : `${successCount} warning card(s) issued and ${coinPenaltyPercent}% coins removed.`,
         confirmButtonColor: '#10b981'
       });
@@ -195,7 +195,7 @@ const IssueWarningModal = ({
             {selectedStudents.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5 p-2.5 rounded-2xl bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-800/50">
                 {selectedStudents.map(s => {
-                  const willBlock = (s.activeWarningCount || 0) + 1 > maxWarningsBeforeBlock;
+                  const willBlock = (s.activeWarningCount || 0) + 1 >= maxWarningsBeforeBlock;
                   return (
                     <span
                       key={s._id}
@@ -298,7 +298,7 @@ const IssueWarningModal = ({
                   const deducted = Math.floor((coins * coinPenaltyPercent) / 100);
                   const warns = s.activeWarningCount || 0;
                   const nextWarn = warns + 1;
-                  const willBlock = nextWarn > maxWarningsBeforeBlock;
+                  const willBlock = nextWarn >= maxWarningsBeforeBlock;
 
                   return (
                     <button

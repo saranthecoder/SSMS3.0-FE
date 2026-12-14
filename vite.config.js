@@ -15,17 +15,33 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      '@': path.resolve(__dirname, './src')
+      '@': path.resolve(import.meta.dirname, './src')
     }
   },
-  optimizeDeps: {
-    force: true
-  },
   build: {
+    sourcemap: false,
     rollupOptions: {
       output: {
         manualChunks(id) {
           if (id.includes('node_modules')) {
+            if (id.includes('/react/') || id.includes('/react-dom/') || id.includes('/react-router') || id.includes('/scheduler/')) {
+              return 'vendor-react';
+            }
+            if (id.includes('@vladmandic/face-api')) {
+              return 'vendor-faceapi';
+            }
+            if (id.includes('/three/') || id.includes('@react-three')) {
+              return 'vendor-three';
+            }
+            if (id.includes('jspdf')) {
+              return 'vendor-pdf';
+            }
+            if (id.includes('recharts') || id.includes('/d3-') || id.includes('victory-vendor')) {
+              return 'vendor-charts';
+            }
+            if (id.includes('quill')) {
+              return 'vendor-quill';
+            }
             if (id.includes('xlsx')) {
               return 'vendor-xlsx';
             }
@@ -35,15 +51,15 @@ export default defineConfig({
             if (id.includes('sweetalert2')) {
               return 'vendor-swal';
             }
-            if (id.includes('socket.io-client')) {
+            if (id.includes('socket.io-client') || id.includes('engine.io-client')) {
               return 'vendor-socket';
             }
-            return 'vendor'; // Split other node_modules into a general vendor chunk
+            return 'vendor';
           }
         }
       }
     },
-    chunkSizeWarningLimit: 1200,
+    chunkSizeWarningLimit: 900,
     cssCodeSplit: true
   }
 })

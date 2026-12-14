@@ -322,15 +322,15 @@ const RulesRegulations = () => {
                 Your Current Standing: {user?.isBlocked ? 'Panel Blocked' : activeWarnings > 0 ? `${activeWarnings} Active Warning Card(s)` : 'Good Standing'}
               </p>
               <p className="text-xs text-slate-600 dark:text-slate-300">
-                Wallet: <strong>{user?.coins ?? 0} Coins</strong> • Warning Limit: <strong>{activeWarnings} / {maxWarnings}</strong> before automatic block
+                Wallet: <strong>{user?.coins ?? 0} Coins</strong> • Warning Limit: <strong>{activeWarnings} / {maxWarnings}</strong> (blocks on #{maxWarnings})
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-1.5">
-            {Array.from({ length: maxWarnings + 1 }).map((_, idx) => {
+            {Array.from({ length: maxWarnings }).map((_, idx) => {
               const cardNo = idx + 1;
-              const isBlockSlot = cardNo > maxWarnings;
+              const isBlockSlot = cardNo >= maxWarnings;
               const filled = idx < activeWarnings;
               return (
                 <div
@@ -361,9 +361,9 @@ const RulesRegulations = () => {
               <span className="text-[11px] font-black uppercase tracking-wider">Warning Card Block Limit</span>
               <ShieldAlert size={18} />
             </div>
-            <p className="text-2xl font-black text-slate-900 dark:text-white">&gt; {maxWarnings} Cards</p>
+            <p className="text-2xl font-black text-slate-900 dark:text-white">{maxWarnings} Cards</p>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Panel auto-blocks when a student exceeds {maxWarnings} active warning cards.
+              Panel auto-blocks when a student receives their #{maxWarnings} active warning card.
             </p>
           </div>
 
@@ -456,7 +456,7 @@ const RulesRegulations = () => {
             </div>
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                Max Active Warning Cards Before Auto-Block (blocks when exceeding this count)
+                Warning Cards Required to Auto-Block (blocks upon reaching this count)
               </label>
               <input
                 type="number"
