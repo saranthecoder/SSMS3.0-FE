@@ -35,6 +35,39 @@ const RESUME_GRACE_MS = 10000;
 const OUTAGE_POPUP_COOLDOWN_MS = 3 * 60 * 1000;
 const MAX_IDEMPOTENT_FAILOVER_RETRIES = 3;
 
+const PRODUCTION_BOOTSTRAP_BACKUPS = [
+  'https://ssms3-0-be-lkvd.onrender.com',
+  'https://ssms3-0-be-hz5c.onrender.com',
+  'https://ssms3-0-be-m5d1.onrender.com',
+  'https://ssms3-0-be-b9sc.onrender.com',
+  'https://ssms3-0-be-ct30.onrender.com',
+  'https://ssms3-0-be-v6gd.onrender.com',
+  'https://ssms3-0-be-pve7.onrender.com',
+  'https://ssms3-0-be-ys4o.onrender.com'
+];
+
+const getConfiguredEnvBackupUrls = () => {
+  const extraCsv = String(import.meta.env.VITE_API_URLS || '')
+    .split(',')
+    .map(u => u.trim())
+    .filter(Boolean);
+  return [
+    import.meta.env.VITE_API_URL1,
+    import.meta.env.VITE_API_URL2,
+    import.meta.env.VITE_API_URL3,
+    import.meta.env.VITE_API_URL4,
+    import.meta.env.VITE_API_URL5,
+    ...extraCsv
+  ].filter(Boolean);
+};
+
+const isTransientNodeFailure = (err) => {
+  if (!err) return false;
+  if (!err.response) return true;
+  const status = Number(err.response.status || 0);
+  return status === 0 || status >= 500 || status === 429;
+};
+
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -56,23 +89,60 @@ export const AuthProvider = ({ children }) => {
     if (isLocalDevTarget) {
       return { policy: 'failover', manualSelectedServerId: null, cpuThreshold: 80, servers: [primaryServer] };
     }
+    const buildSeedBackupServers = (primaryCleanUrl) => {
+      const seeds = [...getConfiguredEnvBackupUrls(), ...PRODUCTION_BOOTSTRAP_BACKUPS];
+      const seen = new Set([primaryCleanUrl]);
+      const result = [];
+      for (const raw of seeds) {
+        const clean = normalizeUrl(raw);
+        if (!clean || seen.has(clean)) continue;
+        seen.add(clean);
+        result.push({
+          id: `seed_${result.length + 1}`,
+          name: `Backup Node ${result.length + 1}`,
+          url: clean,
+          isPrimary: false,
+          status: 'online',
+          responseTime: 0,
+          isActive: true
+        });
+      }
+      return result;
+    };
+
     try {
+      const normalizedPrimaryUrl = normalizeUrl(primaryServer.url);
       const saved = localStorage.getItem('trafficConfig');
       const parsed = saved ? JSON.parse(saved) : null;
-      if (parsed && Array.isArray(parsed.servers)) {
-        const secondaryServers = parsed.servers
-          .filter(s => s && s.url && normalizeUrl(s.url) !== normalizeUrl(primaryServer.url))
-          .map(s => ({ ...s, isPrimary: false }));
+      if (parsed && Array.isArray(parsed.servers) && parsed.servers.length > 0) {
+        const mappedServers = parsed.servers
+          .filter(s => s && s.url)
+          .map(s => ({
+            ...s,
+            url: normalizeUrl(s.url)
+          }));
+        const hasPrimary = mappedServers.some(s => s.url === normalizedPrimaryUrl);
         return {
           policy: parsed.policy || 'round-robin',
           manualSelectedServerId: parsed.manualSelectedServerId || null,
           cpuThreshold: parsed.cpuThreshold || 80,
-          servers: [primaryServer, ...secondaryServers]
+          servers: hasPrimary ? mappedServers : [primaryServer, ...mappedServers]
         };
       }
-      return { policy: 'round-robin', manualSelectedServerId: null, cpuThreshold: 80, servers: [primaryServer] };
+      return {
+        policy: 'round-robin',
+        manualSelectedServerId: null,
+        cpuThreshold: 80,
+        servers: [primaryServer, ...buildSeedBackupServers(normalizedPrimaryUrl)]
+      };
     } catch (e) {
-      return { policy: 'round-robin', manualSelectedServerId: null, cpuThreshold: 80, servers: [primaryServer] };
+      const normalizedPrimaryUrl = normalizeUrl(primaryServer.url);
+      return {
+        policy: 'round-robin',
+        manualSelectedServerId: null,
+        cpuThreshold: 80,
+        servers: [primaryServer, ...buildSeedBackupServers(normalizedPrimaryUrl)]
+      };
     }
   });
 
@@ -92,8 +162,18 @@ export const AuthProvider = ({ children }) => {
 
   const refreshMaintenanceMode = async () => {
     try {
+      const currentConfig = trafficConfigRef.current || trafficConfig;
       const primaryServer = getPrimaryEnvServer();
-      const baseUrl = normalizeUrl(primaryServer.url);
+      const { selectedUrl } = selectBackendNode({
+        policy: currentConfig.policy,
+        servers: currentConfig.servers,
+        manualSelectedServerId: currentConfig.manualSelectedServerId,
+        cpuThreshold: currentConfig.cpuThreshold,
+        rrIndex,
+        isOnWebDomain,
+        primaryUrl: primaryServer.url
+      });
+      const baseUrl = normalizeUrl(selectedUrl || primaryServer.url);
       const res = await axios.get(`${baseUrl}/api/traffic/maintenance`, { timeout: 4000, _skipOutagePopup: true });
       if (res.data?.maintenanceMode) {
         setMaintenanceMode(res.data.maintenanceMode);
@@ -118,12 +198,24 @@ export const AuthProvider = ({ children }) => {
       return;
     }
     try {
+      const knownServers = trafficConfigRef.current.servers || [];
+      // Prefer known online non-primary/healthy servers first so dead/suspended nodes don't trigger repeated 503 console errors
+      const onlineKnownUrls = knownServers
+        .filter(s => s && s.url && s.isActive !== false && s.status === 'online')
+        .map(s => normalizeUrl(s.url));
+      const offlineKnownSet = new Set(
+        knownServers
+          .filter(s => s && s.url && (s.status === 'offline' || s.isActive === false))
+          .map(s => normalizeUrl(s.url))
+      );
+
       const candidates = [
-        primaryServer.url,
-        import.meta.env.VITE_API_URL1,
-        import.meta.env.VITE_API_URL2,
-        import.meta.env.VITE_API_URL3,
-        ...(trafficConfigRef.current.servers?.map(s => s.url) || [])
+        ...onlineKnownUrls,
+        ...(offlineKnownSet.has(normalizeUrl(primaryServer.url)) ? [] : [primaryServer.url]),
+        ...getConfiguredEnvBackupUrls(),
+        ...PRODUCTION_BOOTSTRAP_BACKUPS,
+        ...(knownServers.map(s => s.url) || []),
+        primaryServer.url
       ].filter(Boolean);
 
       const uniqueCandidates = [...new Set(candidates.map(u => normalizeUrl(u)))];
@@ -131,17 +223,38 @@ export const AuthProvider = ({ children }) => {
       let data = null;
       let legacyFallback = null;
       for (const baseUrl of uniqueCandidates) {
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timerId = controller ? setTimeout(() => controller.abort(), 4500) : null;
         try {
-          const res = await axios.get(`${baseUrl}/api/traffic/public-config`, { timeout: 4000, _skipOutagePopup: true });
-          if (res.data && Array.isArray(res.data.servers)) {
-            if (res.data.apiVersion || typeof res.data.cpuThreshold === 'number') {
-              data = res.data;
+          const resp = await fetch(`${baseUrl}/api/traffic/public-config`, {
+            method: 'GET',
+            credentials: 'include',
+            headers: { Accept: 'application/json' },
+            signal: controller ? controller.signal : undefined
+          });
+          if (!resp.ok) {
+            const httpErr = { response: { status: resp.status } };
+            recordNodeFailure(baseUrl, httpErr);
+            if (resp.status >= 502 && resp.status <= 504) {
+              // Immediately trip cooldown when edge returns 502/503/504 (e.g., suspended Render instance)
+              recordNodeFailure(baseUrl, httpErr);
+            }
+            continue;
+          }
+          const payload = await resp.json().catch(() => null);
+          if (payload && Array.isArray(payload.servers)) {
+            recordNodeSuccess(baseUrl);
+            if (payload.apiVersion || typeof payload.cpuThreshold === 'number') {
+              data = payload;
               break;
             }
-            if (!legacyFallback) legacyFallback = res.data;
+            if (!legacyFallback) legacyFallback = payload;
           }
         } catch (e) {
-          // ignore & try next candidate
+          recordNodeFailure(baseUrl, e);
+          recordNodeFailure(baseUrl, e);
+        } finally {
+          if (timerId) clearTimeout(timerId);
         }
       }
       if (!data) data = legacyFallback;
@@ -182,6 +295,7 @@ export const AuthProvider = ({ children }) => {
           servers: merged
         };
 
+        trafficConfigRef.current = nextConfig;
         localStorage.setItem('trafficConfig', JSON.stringify(nextConfig));
         return nextConfig;
       });
@@ -253,7 +367,7 @@ export const AuthProvider = ({ children }) => {
 
   // Calculate active socket URL: Pinned to healthy Primary node with Active-Backup failover
   const getSocketUrl = () => {
-    const currentConfig = trafficConfigRef.current || trafficConfig;
+    const currentConfig = trafficConfig;
     const primaryServer = getPrimaryEnvServer();
     // Pin persistent socket connections to primary node to ensure room membership convergence
     const { selectedUrl } = selectBackendNode({
@@ -398,7 +512,12 @@ export const AuthProvider = ({ children }) => {
         }
 
         // Idempotency check: retry GET/HEAD/OPTIONS across up to MAX_IDEMPOTENT_FAILOVER_RETRIES distinct healthy nodes
-        if (!isBrowserOffline && originalRequest && shouldRetryRequest(error, originalRequest, { maxRetries: MAX_IDEMPOTENT_FAILOVER_RETRIES })) {
+        if (
+          !isBrowserOffline &&
+          originalRequest &&
+          !originalRequest._skipFailoverRetry &&
+          shouldRetryRequest(error, originalRequest, { maxRetries: MAX_IDEMPOTENT_FAILOVER_RETRIES })
+        ) {
           originalRequest._retryCount = (originalRequest._retryCount || 0) + 1;
 
           const currentConfig = trafficConfigRef.current;
@@ -556,10 +675,47 @@ export const AuthProvider = ({ children }) => {
   }, []);
 
   const login = async (email, password) => {
-    const { data } = await axios.post('/auth/login', { email, password });
-    setUser(data);
-    localStorage.setItem('user', JSON.stringify(data));
-    return data;
+    const triedUrls = [];
+    let lastError = null;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      try {
+        let reqConfig = {};
+        if (attempt > 0) {
+          const fallback = getFallbackServer(
+            trafficConfigRef.current.servers,
+            triedUrls[triedUrls.length - 1] || '',
+            { isOnWebDomain, rrIndex: rrIndex + attempt, excludeUrls: triedUrls }
+          );
+          if (!fallback) break;
+          reqConfig = {
+            baseURL: `${normalizeUrl(fallback.url)}/api`,
+            _retryCount: attempt,
+            _skipFailoverRetry: true
+          };
+        }
+        const { data } = await axios.post('/auth/login', { email, password }, reqConfig);
+        setUser(data);
+        localStorage.setItem('user', JSON.stringify(data));
+        return data;
+      } catch (err) {
+        lastError = err;
+        const failedBase = normalizeUrl(err?.config?.baseURL || '');
+        if (failedBase && !triedUrls.includes(failedBase)) {
+          triedUrls.push(failedBase);
+        }
+        if (!isTransientNodeFailure(err)) {
+          throw err;
+        }
+        if (failedBase) {
+          recordNodeFailure(failedBase, err);
+          recordNodeFailure(failedBase, err);
+        }
+        if (attempt === 0) {
+          await refreshTrafficConfig();
+        }
+      }
+    }
+    throw lastError;
   };
 
   const register = async (name, email, password, role) => {
