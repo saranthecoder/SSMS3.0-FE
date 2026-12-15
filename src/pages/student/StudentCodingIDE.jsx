@@ -24,7 +24,10 @@ import {
   Loader2,
   Sun,
   Moon,
-  TerminalSquare
+  TerminalSquare,
+  HelpCircle,
+  ChevronDown,
+  ChevronRight
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import SaruAiAvatar from '../../components/SaruAiAvatar';
@@ -35,7 +38,7 @@ import { registerJavaIdeCompletions } from '../../utils/javaIdeCompletions';
 const JAVA_LANG_META = { id: 'java', label: 'Java 21', monacoLang: 'java', ext: 'java', defaultFile: 'Main.java' };
 
 const DEFAULT_JAVA_TEMPLATE =
-  'import java.util.*;\n\npublic class Main {\n    public static void main(String[] args) {\n        Scanner sc = new Scanner(System.in);\n        // Type Emmet shortcuts (sout, psvm, fori, sc, list, map, stack, sb) + Tab/Enter\n    }\n}\n';
+  'import java.util.*;\n\npublic class Main {\n    public static void main(String[] args) {\n        Scanner sc = new Scanner(System.in);\n        // 1. Read test input from STDIN via sc (e.g., sc.nextInt(), sc.next(), sc.nextLine())\n        // 2. PRINT your answer using System.out.println(...) (Emmet: type `sout` + Tab)\n        // Note: Grading reads printed STDOUT, NOT a `return` value from main().\n    }\n}\n';
 
 const isJavaFile = (fname = '') => String(fname).toLowerCase().endsWith('.java');
 
@@ -50,6 +53,39 @@ const detectMonacoLanguage = (filename = '') => {
   const lower = filename.toLowerCase();
   if (lower.endsWith('.json')) return 'json';
   return 'java';
+};
+
+/**
+ * Generates tailored STDIN/STDOUT Java 21 guidance from a sample case when available
+ * so students know to read with Scanner and PRINT with System.out.println (not `return`).
+ */
+const buildJavaGuideSnippet = (sampleCase) => {
+  const rawIn = String(sampleCase?.input ?? '').trim();
+  const rawOut = String(sampleCase?.expectedOutput ?? '').trim();
+  const lines = rawIn ? rawIn.split(/\r?\n/).map((l) => l.trim()).filter(Boolean) : [];
+  const tokens = rawIn ? rawIn.split(/\s+/).filter(Boolean) : [];
+
+  let readExample = 'int a = sc.nextInt();\nint b = sc.nextInt();';
+  let printTarget = 'a * b';
+
+  if (lines.length === 1 && tokens.length === 1 && !/^-?\d+$/.test(tokens[0])) {
+    readExample = 'String s = sc.next();';
+    printTarget = 'ans';
+  } else if (lines.length >= 2 && /^-?\d+$/.test(tokens[0]) && tokens.length > 2) {
+    readExample = 'int n = sc.nextInt();\nint[] nums = new int[n];\nfor (int i = 0; i < n; i++) nums[i] = sc.nextInt();';
+    printTarget = 'result';
+  } else if (tokens.length === 1 && /^-?\d+$/.test(tokens[0])) {
+    readExample = 'int n = sc.nextInt();';
+    printTarget = 'ans';
+  } else if (tokens.length === 2 && tokens.every((t) => /^-?\d+$/.test(t))) {
+    readExample = 'int a = sc.nextInt();\nint b = sc.nextInt();';
+    printTarget = 'ans';
+  }
+
+  return {
+    readExample,
+    printExample: rawOut ? `System.out.println(${printTarget}); // outputs e.g. ${rawOut.split(/\r?\n/)[0].slice(0, 24)}` : `System.out.println(${printTarget});`
+  };
 };
 
 const StudentCodingIDE = () => {
@@ -71,6 +107,7 @@ const StudentCodingIDE = () => {
   const [newFilename, setNewFilename] = useState('');
   const [leftTab, setLeftTab] = useState('problem'); // 'problem' | 'explorer'
   const [bottomTab, setBottomTab] = useState('testcases'); // 'testcases' | 'terminal' | 'saru'
+  const [showJavaGuide, setShowJavaGuide] = useState(true);
   const [vsIdeTheme, setVsIdeTheme] = useState(() => {
     try {
       return localStorage.getItem('srsms_vscode_theme') === 'light' ? 'light' : 'dark';
@@ -337,7 +374,14 @@ const StudentCodingIDE = () => {
       setSelectedCaseIdx(0);
       if (data.saruComplexity) setSaruAnalysis(data.saruComplexity);
     } catch (err) {
-      Swal.fire('Run Error', err.response?.data?.message || 'Unable to execute code.', 'error');
+      Swal.fire(
+        'Run Error',
+        err.response?.data?.message ||
+          (err.code === 'ECONNABORTED'
+            ? 'Compilation timed out on the server. Please retry Run Tests in a moment.'
+            : 'Unable to execute code.'),
+        'error'
+      );
     } finally {
       setRunningTests(false);
     }
@@ -437,7 +481,14 @@ const StudentCodingIDE = () => {
         setExecReport({ compiled: false, compileError: err.response.data.compileError, results: [] });
         setBottomTab('testcases');
       }
-      Swal.fire('Submission Blocked', err.response?.data?.message || 'Unable to submit solution.', 'error');
+      Swal.fire(
+        'Submission Blocked',
+        err.response?.data?.message ||
+          (err.code === 'ECONNABORTED'
+            ? 'Server took too long grading all hidden cases. Please click Submit again.'
+            : 'Unable to submit solution.'),
+        'error'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -776,6 +827,59 @@ const StudentCodingIDE = () => {
                 </div>
               )}
 
+              {/* Student Guide: Print (STDOUT) vs Return */}
+              {(() => {
+                const guide = buildJavaGuideSnippet(sampleCases[0]);
+                return (
+                  <div className={`rounded-lg border overflow-hidden ${
+                    isDarkIde ? 'bg-[#007acc]/10 border-[#007acc]/35' : 'bg-sky-50/80 border-sky-200'
+                  }`}>
+                    <button
+                      type="button"
+                      onClick={() => setShowJavaGuide((v) => !v)}
+                      className={`w-full px-3 py-2 flex items-center justify-between text-left cursor-pointer ${
+                        isDarkIde ? 'text-[#9cdcfe] hover:bg-[#007acc]/15' : 'text-sky-900 hover:bg-sky-100/70'
+                      }`}
+                    >
+                      <span className="text-[11px] font-bold uppercase tracking-wider flex items-center gap-1.5">
+                        <HelpCircle size={13} className="text-[#007acc] shrink-0" />
+                        How to Write: Print (STDOUT), Not Return
+                      </span>
+                      {showJavaGuide ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                    </button>
+                    {showJavaGuide && (
+                      <div className={`px-3 pb-3 pt-1 space-y-2 text-[11px] leading-relaxed border-t ${
+                        isDarkIde ? 'border-[#007acc]/25 text-[#cccccc]' : 'border-sky-200 text-slate-700'
+                      }`}>
+                        <p>
+                          Keep <code className="font-mono font-semibold text-[#007acc]">public static void main(String[] args)</code>. SRSMS grades whatever your program{' '}
+                          <span className="font-bold">prints to output</span> — do <span className="font-bold">not</span> try to <code className="font-mono">return</code> an answer from <code className="font-mono">main</code>.
+                        </p>
+                        <div className={`grid grid-cols-1 gap-1.5 font-mono text-[10.5px]`}>
+                          <div className={`p-2 rounded border ${isDarkIde ? 'bg-[#181818] border-[#333333]' : 'bg-white border-sky-200'}`}>
+                            <p className={`font-sans text-[10px] font-bold uppercase mb-1 ${isDarkIde ? 'text-emerald-400' : 'text-emerald-700'}`}>
+                              Read STDIN &amp; Print Result
+                            </p>
+                            <pre className="whitespace-pre-wrap">{`Scanner sc = new Scanner(System.in);\n${guide.readExample}\n${guide.printExample}`}</pre>
+                          </div>
+                          <div className={`flex items-center justify-between gap-2 px-2 py-1 rounded border text-[10px] ${
+                            isDarkIde ? 'bg-rose-950/35 border-rose-500/30 text-rose-300' : 'bg-rose-50 border-rose-200 text-rose-700'
+                          }`}>
+                            <span>Wrong: <code>return ans;</code> in <code>void main</code></span>
+                            <span className={isDarkIde ? 'text-emerald-300 font-semibold' : 'text-emerald-700 font-semibold'}>
+                              Right: <code>System.out.println(ans);</code>
+                            </span>
+                          </div>
+                        </div>
+                        <p className={`text-[10.5px] ${ui.muted}`}>
+                          Tip: Print only the final answer (no <code className="font-mono">&quot;Enter a:&quot;</code> prompts), or helper methods must still have their result printed inside <code className="font-mono">main</code>.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between">
                   <p className={`text-[11px] font-bold uppercase tracking-wider ${ui.muted}`}>
@@ -1059,15 +1163,27 @@ const StudentCodingIDE = () => {
               {bottomTab === 'testcases' && (
                 <div className="space-y-2.5">
                   {execReport && !execReport.compiled ? (
-                    <div className={`p-3 rounded-lg border space-y-1 ${
-                      isDarkIde ? 'bg-rose-950/50 border-rose-500/40' : 'bg-rose-50 border-rose-200'
-                    }`}>
-                      <p className={`font-bold flex items-center gap-1.5 ${isDarkIde ? 'text-rose-300' : 'text-rose-700'}`}>
-                        <XCircle size={14} /> Compilation Error
-                      </p>
-                      <pre className={`font-mono text-[11px] whitespace-pre-wrap ${isDarkIde ? 'text-rose-200' : 'text-rose-800'}`}>
-                        {execReport.compileError}
-                      </pre>
+                    <div className="space-y-2">
+                      <div className={`p-3 rounded-lg border space-y-1 ${
+                        isDarkIde ? 'bg-rose-950/50 border-rose-500/40' : 'bg-rose-50 border-rose-200'
+                      }`}>
+                        <p className={`font-bold flex items-center gap-1.5 ${isDarkIde ? 'text-rose-300' : 'text-rose-700'}`}>
+                          <XCircle size={14} /> Compilation Error
+                        </p>
+                        <pre className={`font-mono text-[11px] whitespace-pre-wrap ${isDarkIde ? 'text-rose-200' : 'text-rose-800'}`}>
+                          {execReport.compileError}
+                        </pre>
+                      </div>
+                      {/unexpected return value|missing return statement/i.test(execReport.compileError || '') && (
+                        <div className={`p-2.5 rounded-lg border text-[11px] space-y-1 ${
+                          isDarkIde ? 'bg-amber-950/35 border-amber-500/40 text-amber-200' : 'bg-amber-50 border-amber-300 text-amber-900'
+                        }`}>
+                          <p className="font-bold">Print vs Return Tip (Java 21):</p>
+                          <p>
+                            Keep <code className="font-mono font-semibold">public static void main(String[] args)</code> with return type <code className="font-mono font-semibold">void</code>. Remove <code className="font-mono font-semibold">return ...;</code> and print your result using <code className="font-mono font-semibold">System.out.println(result);</code>.
+                          </p>
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <>
@@ -1122,13 +1238,22 @@ const StudentCodingIDE = () => {
                             {currentCaseResult?.stderr ? (
                               <pre className="text-rose-500 whitespace-pre-wrap">{currentCaseResult.stderr}</pre>
                             ) : (
-                              <pre className={`${
-                                currentCaseResult?.passed
-                                  ? (isDarkIde ? 'text-emerald-300' : 'text-emerald-700 font-semibold')
-                                  : (isDarkIde ? 'text-amber-300' : 'text-amber-700')
-                              } whitespace-pre-wrap`}>
-                                {currentCaseResult ? (currentCaseResult.actualOutput || '(no output)') : 'Click "Run Tests" to execute'}
-                              </pre>
+                              <div className="space-y-1.5">
+                                <pre className={`${
+                                  currentCaseResult?.passed
+                                    ? (isDarkIde ? 'text-emerald-300' : 'text-emerald-700 font-semibold')
+                                    : (isDarkIde ? 'text-amber-300' : 'text-amber-700')
+                                } whitespace-pre-wrap`}>
+                                  {currentCaseResult ? (currentCaseResult.actualOutput || '(no output)') : 'Click "Run Tests" to execute'}
+                                </pre>
+                                {currentCaseResult && !currentCaseResult.actualOutput && !/System\.out\.print/.test(activeFile?.content || '') && (
+                                  <p className={`font-sans text-[10.5px] leading-snug p-1.5 rounded border ${
+                                    isDarkIde ? 'bg-amber-950/40 border-amber-500/30 text-amber-200' : 'bg-amber-50 border-amber-200 text-amber-800'
+                                  }`}>
+                                    Nothing was printed. Call <code className="font-mono font-semibold">System.out.println(ans);</code> in <code className="font-mono">main()</code> — returning a value does not print output.
+                                  </p>
+                                )}
+                              </div>
                             )}
                           </div>
                         </div>
