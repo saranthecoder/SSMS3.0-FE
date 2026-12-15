@@ -312,7 +312,7 @@ const AdminQuizzes = () => {
     const ws = XLSX.utils.json_to_sheet(sampleRows);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Quiz_Template');
-    XLSX.writeFile(wb, 'SSMS_Quiz_GoogleSheet_Template.csv');
+    XLSX.writeFile(wb, 'SRSMS_Quiz_GoogleSheet_Template.csv');
   };
 
   const handleApplyDefaultMarksAll = () => {

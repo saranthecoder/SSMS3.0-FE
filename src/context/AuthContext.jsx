@@ -81,6 +81,28 @@ export const AuthProvider = ({ children }) => {
     trafficConfigRef.current = trafficConfig;
   }, [trafficConfig]);
 
+  // Global student portal Under Maintenance state (synced via public-config, /maintenance & sockets)
+  const [maintenanceMode, setMaintenanceMode] = useState({
+    enabled: false,
+    endsAt: null,
+    message: '',
+    startedAt: null,
+    startedByName: ''
+  });
+
+  const refreshMaintenanceMode = async () => {
+    try {
+      const primaryServer = getPrimaryEnvServer();
+      const baseUrl = normalizeUrl(primaryServer.url);
+      const res = await axios.get(`${baseUrl}/api/traffic/maintenance`, { timeout: 4000, _skipOutagePopup: true });
+      if (res.data?.maintenanceMode) {
+        setMaintenanceMode(res.data.maintenanceMode);
+      }
+    } catch {
+      // ignore fallback
+    }
+  };
+
   // Fetch public config (active servers list + policy)
   const refreshTrafficConfig = async () => {
     const primaryServer = getPrimaryEnvServer();
@@ -92,6 +114,7 @@ export const AuthProvider = ({ children }) => {
         servers: [primaryServer]
       };
       setTrafficConfig(localConfig);
+      await refreshMaintenanceMode();
       return;
     }
     try {
@@ -124,6 +147,10 @@ export const AuthProvider = ({ children }) => {
       if (!data) data = legacyFallback;
 
       if (!data) return;
+
+      if (data.maintenanceMode) {
+        setMaintenanceMode(data.maintenanceMode);
+      }
 
       setTrafficConfig(prev => {
         const normalizedPrimaryUrl = normalizeUrl(primaryServer.url);
@@ -263,6 +290,13 @@ export const AuthProvider = ({ children }) => {
       newSocket.on('connect', () => {
         socketErrors = 0;
         recordNodeSuccess(socketUrl);
+      });
+      newSocket.on('maintenance-updated', (nextMaintenance) => {
+        if (nextMaintenance && typeof nextMaintenance === 'object') {
+          setMaintenanceMode(nextMaintenance);
+        } else {
+          refreshMaintenanceMode();
+        }
       });
       newSocket.on('connect_error', (err) => {
         socketErrors += 1;
@@ -685,13 +719,13 @@ export const AuthProvider = ({ children }) => {
   const customPanelName = user?.role === 'admin' 
     ? 'SRAC 2.0' 
     : user?.role === 'mentor'
-    ? 'SSMS - Saran Students Management System'
-    : (activeBatch?.panelName?.trim() || 'SSMS 2.0');
+    ? "SRSMS - SaRu Student's Management System"
+    : (activeBatch?.panelName?.trim() || 'SRSMS');
   const customPanelSubheading = user?.role === 'admin' 
     ? 'SR Admin Console & Maintenance System' 
     : user?.role === 'mentor'
-    ? "Saran Student's Management System"
-    : (activeBatch?.panelSubheading?.trim() || "Saran Student's Management System");
+    ? "SaRu Student's Management System"
+    : (activeBatch?.panelSubheading?.trim() || "SaRu Student's Management System");
 
   const logout = async () => {
     try {
@@ -746,6 +780,9 @@ export const AuthProvider = ({ children }) => {
       socket, 
       trafficConfig, 
       refreshTrafficConfig,
+      maintenanceMode,
+      setMaintenanceMode,
+      refreshMaintenanceMode,
       selectedBatchId,
       setSelectedBatchId,
       selectedBatchName,

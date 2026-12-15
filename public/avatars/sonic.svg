@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="35%" r="75%">
+      <stop offset="0%" stop-color="#2563eb"/>
+      <stop offset="100%" stop-color="#1e3a8a"/>
+    </radialGradient>
+    <linearGradient id="shine" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="128" fill="url(#bg)"/>
+  <circle cx="128" cy="128" r="118" fill="none" stroke="#60a5fa" stroke-width="5" stroke-opacity="0.55"/>
+  <circle cx="88" cy="70" r="64" fill="url(#shine)"/>
+  
+    <path d="M62 138 L30 110 L74 96 L42 64 L96 68 L130 40 L176 70 L182 128 Z" fill="#2563eb"/>
+    <circle cx="128" cy="130" r="48" fill="#2563eb"/>
+    <ellipse cx="128" cy="152" rx="38" ry="24" fill="#fed7aa"/>
+    <path d="M92 114 C92 94 124 94 128 118 C132 94 164 94 164 114 L162 136 L94 136 Z" fill="#ffffff"/>
+    <circle cx="114" cy="122" r="7" fill="#16a34a"/><circle cx="142" cy="122" r="7" fill="#16a34a"/>
+    <circle cx="114" cy="122" r="3.5" fill="#09090b"/><circle cx="142" cy="122" r="3.5" fill="#09090b"/>
+    <ellipse cx="128" cy="140" rx="7" ry="5" fill="#09090b"/>
+    <path d="M112 154 Q132 166 150 150" fill="none" stroke="#7c2d12" stroke-width="3" stroke-linecap="round"/>
+  
+  <rect x="64" y="216" width="128" height="24" rx="12" fill="#0f172a" fill-opacity="0.78" stroke="#38bdf8" stroke-width="1.5"/>
+  <text x="128" y="232" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="11" font-weight="800" fill="#ffffff" letter-spacing="1">SONIC</text>
+</svg>

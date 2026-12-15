@@ -956,7 +956,7 @@ const PortalDirectory = () => {
                                   {b.batchName}
                                 </p>
                                 <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                                  Trainer: {b.mentorId?.name || 'Saran Velmurugan'} · {b.panelName || 'SSMS'}
+                                  Trainer: {b.mentorId?.name || 'Saran Velmurugan'} · {b.panelName || 'SRSMS'}
                                 </p>
                               </div>
                             </div>

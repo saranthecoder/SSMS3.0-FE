@@ -3,7 +3,7 @@ import axios from 'axios';
 import Swal from 'sweetalert2';
 import {
   X, Plus, Trash2, Edit2, Check, Layers, Users, ArrowRightLeft,
-  UserMinus, History, Search, Loader2, ShieldCheck, CheckCircle2, XCircle, Clock
+  UserMinus, History, Search, Loader2, ShieldCheck, CheckCircle2, XCircle, Clock, RotateCcw
 } from 'lucide-react';
 import ClusterBadge, { CLUSTER_COLOR_OPTIONS } from './ClusterBadge';
 
@@ -15,6 +15,8 @@ const ClusterManagerModal = ({ isOpen, onClose, batchId, batchName = '', onChang
   const [modalTab, setModalTab] = useState('roster'); // 'roster' | 'requests'
   const [pendingRequests, setPendingRequests] = useState([]);
   const [requestActionId, setRequestActionId] = useState(null);
+  const [selectedRequestIds, setSelectedRequestIds] = useState([]);
+  const [bulkRequestAction, setBulkRequestAction] = useState(null); // 'approve' | 'reject' | null
 
   // Create form
   const [newName, setNewName] = useState('');
@@ -66,6 +68,7 @@ const ClusterManagerModal = ({ isOpen, onClose, batchId, batchName = '', onChang
   useEffect(() => {
     if (isOpen && batchId) {
       setSelectedStudentIds([]);
+      setSelectedRequestIds([]);
       setRosterFilter('all');
       setHistoryStudent(null);
       setModalTab('roster');
@@ -92,6 +95,7 @@ const ClusterManagerModal = ({ isOpen, onClose, batchId, batchName = '', onChang
     setRequestActionId(reqItem._id);
     try {
       await axios.put(`/clusters/requests/${reqItem._id}/${action}`, { reviewNote: confirm.value || '' });
+      setSelectedRequestIds(prev => prev.filter(id => id !== reqItem._id));
       await loadClusters();
       if (onChanged) onChanged();
       Swal.fire({ icon: 'success', title: isApprove ? 'Approved' : 'Rejected', timer: 1600, showConfirmButton: false });
@@ -99,6 +103,66 @@ const ClusterManagerModal = ({ isOpen, onClose, batchId, batchName = '', onChang
       Swal.fire('Error', err.response?.data?.message || `Could not ${action} request.`, 'error');
     } finally {
       setRequestActionId(null);
+    }
+  };
+
+  const toggleRequestSelection = (requestId) => {
+    setSelectedRequestIds(prev => (
+      prev.includes(requestId)
+        ? prev.filter(id => id !== requestId)
+        : [...prev, requestId]
+    ));
+  };
+
+  const toggleAllModalRequests = () => {
+    const visibleIds = pendingRequests.map(r => r._id);
+    const allSelected = visibleIds.length > 0 && visibleIds.every(id => selectedRequestIds.includes(id));
+    setSelectedRequestIds(allSelected ? [] : visibleIds);
+  };
+
+  const handleModalBulkReview = async (action) => {
+    const activeIds = pendingRequests
+      .map(r => r._id)
+      .filter(id => selectedRequestIds.includes(id));
+    if (activeIds.length === 0) return;
+
+    const isApprove = action === 'approve';
+    const confirm = await Swal.fire({
+      title: `${isApprove ? 'Approve' : 'Reject'} ${activeIds.length} Selected Request(s)?`,
+      text: isApprove
+        ? 'Students will be assigned to their requested clusters while keeping all prior attendance, tasks, and grades.'
+        : 'All selected pending requests will be rejected.',
+      input: 'text',
+      inputLabel: 'Optional mentor note (applied to all)',
+      inputPlaceholder: isApprove ? 'Approved in bulk...' : 'Reason for rejection...',
+      icon: isApprove ? 'question' : 'warning',
+      showCancelButton: true,
+      confirmButtonText: isApprove ? `Approve ${activeIds.length}` : `Reject ${activeIds.length}`,
+      confirmButtonColor: isApprove ? '#10b981' : '#ef4444'
+    });
+    if (!confirm.isConfirmed) return;
+
+    setBulkRequestAction(action);
+    try {
+      const res = await axios.post('/clusters/requests/bulk-review', {
+        requestIds: activeIds,
+        action,
+        reviewNote: confirm.value || ''
+      });
+      setSelectedRequestIds([]);
+      await loadClusters();
+      if (onChanged) onChanged();
+      Swal.fire({
+        icon: res.data?.skippedCount > 0 ? 'info' : 'success',
+        title: isApprove ? 'Bulk Approval Complete' : 'Bulk Rejection Complete',
+        text: res.data?.message || `Processed ${res.data?.processedCount || activeIds.length} request(s).`,
+        timer: res.data?.skippedCount > 0 ? undefined : 1800,
+        showConfirmButton: res.data?.skippedCount > 0
+      });
+    } catch (err) {
+      Swal.fire('Error', err.response?.data?.message || `Could not ${action} selected requests.`, 'error');
+    } finally {
+      setBulkRequestAction(null);
     }
   };
 
@@ -320,6 +384,46 @@ const ClusterManagerModal = ({ isOpen, onClose, batchId, batchName = '', onChang
     }
   };
 
+  const totalAssignedCount = useMemo(
+    () => clusters.reduce((sum, c) => sum + (c.studentCount || 0), 0),
+    [clusters]
+  );
+
+  const handleResetAllClusters = async () => {
+    if (!batchId || saving) return;
+    const confirm = await Swal.fire({
+      title: `Reset All Student Clusters?`,
+      html: `<p style="font-size:13px;color:#64748b;line-height:1.5;">
+        This will unassign <b>${totalAssignedCount}</b> student(s) in <b>${batchName || 'this batch'}</b> so every student can re-apply for their cluster in <b>My Batches</b>.<br/><br/>
+        All pending cluster requests will be cleared, and all historical attendance, grades, and task submissions remain safely preserved.
+      </p>`,
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonColor: '#e11d48',
+      cancelButtonColor: '#64748b',
+      confirmButtonText: 'Yes, Reset All Student Clusters'
+    });
+    if (!confirm.isConfirmed) return;
+
+    setSaving(true);
+    try {
+      const { data } = await axios.post('/clusters/reset', { batchId });
+      setSelectedStudentIds([]);
+      await loadClusters();
+      notifyChanged();
+      Swal.fire({
+        icon: 'success',
+        title: 'Student Clusters Reset',
+        text: data?.message || 'All students can now re-apply for their cluster.',
+        timer: 2800
+      });
+    } catch (err) {
+      Swal.fire('Reset Failed', err.response?.data?.message || 'Could not reset student clusters.', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const toggleSelectAllFiltered = () => {
     const ids = filteredRoster.map(s => s._id);
     const allSelected = ids.length > 0 && ids.every(id => selectedStudentIds.includes(id));
@@ -358,34 +462,47 @@ const ClusterManagerModal = ({ isOpen, onClose, batchId, batchName = '', onChang
           </button>
         </div>
 
-        {/* Modal Tab Switcher */}
-        <div className="px-6 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center gap-2 bg-white dark:bg-slate-900 shrink-0">
+        {/* Modal Tab Switcher + Reset All Clusters Action */}
+        <div className="px-6 py-2.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-slate-900 shrink-0">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setModalTab('roster')}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                modalTab === 'roster'
+                  ? 'bg-indigo-600 text-white shadow-sm'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
+              }`}
+            >
+              <Users size={13} /> Clusters &amp; Roster
+            </button>
+            <button
+              type="button"
+              onClick={() => setModalTab('requests')}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                modalTab === 'requests'
+                  ? 'bg-indigo-600 text-white shadow-sm'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
+              }`}
+            >
+              <Clock size={13} /> Join &amp; Shift Requests
+              {pendingRequests.length > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] font-black bg-amber-400 text-slate-950">
+                  {pendingRequests.length}
+                </span>
+              )}
+            </button>
+          </div>
+
           <button
             type="button"
-            onClick={() => setModalTab('roster')}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-              modalTab === 'roster'
-                ? 'bg-indigo-600 text-white shadow-sm'
-                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
-            }`}
+            disabled={saving || loading}
+            onClick={handleResetAllClusters}
+            title="Clear cluster assignments for all students in this batch so they can re-apply"
+            className="px-3 py-1.5 rounded-xl text-xs font-bold bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-900/50 border border-rose-200 dark:border-rose-800/60 flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
           >
-            <Users size={13} /> Clusters &amp; Roster
-          </button>
-          <button
-            type="button"
-            onClick={() => setModalTab('requests')}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-              modalTab === 'requests'
-                ? 'bg-indigo-600 text-white shadow-sm'
-                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
-            }`}
-          >
-            <Clock size={13} /> Join &amp; Shift Requests
-            {pendingRequests.length > 0 && (
-              <span className="px-1.5 py-0.2 rounded-full text-[10px] font-black bg-amber-400 text-slate-950">
-                {pendingRequests.length}
-              </span>
-            )}
+            <RotateCcw size={13} />
+            Reset All Student Clusters {totalAssignedCount > 0 ? `(${totalAssignedCount})` : ''}
           </button>
         </div>
 
@@ -393,6 +510,59 @@ const ClusterManagerModal = ({ isOpen, onClose, batchId, batchName = '', onChang
         <div className="flex-1 overflow-y-auto p-5 space-y-5 custom-scrollbar">
           {modalTab === 'requests' ? (
             <div className="space-y-3">
+              {pendingRequests.length > 0 && (() => {
+                const selectedVisibleCount = pendingRequests.filter(r => selectedRequestIds.includes(r._id)).length;
+                const allModalSelected = selectedVisibleCount === pendingRequests.length;
+                return (
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-2xl bg-indigo-50/70 dark:bg-indigo-500/10 border border-indigo-200 dark:border-indigo-500/30">
+                    <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={allModalSelected}
+                        onChange={toggleAllModalRequests}
+                        disabled={!!bulkRequestAction}
+                        className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                      />
+                      <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                        {allModalSelected ? 'Deselect All' : `Select All (${pendingRequests.length})`}
+                      </span>
+                      {selectedVisibleCount > 0 && (
+                        <span className="px-2 py-0.5 rounded-full text-[11px] font-black bg-indigo-600 text-white">
+                          {selectedVisibleCount} selected
+                        </span>
+                      )}
+                    </label>
+                    <div className="flex items-center gap-2">
+                      {selectedVisibleCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedRequestIds([])}
+                          disabled={!!bulkRequestAction}
+                          className="px-2.5 py-1.5 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700/60 transition-colors"
+                        >
+                          Clear
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleModalBulkReview('reject')}
+                        disabled={selectedVisibleCount === 0 || !!bulkRequestAction}
+                        className="px-3 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 disabled:opacity-45 text-rose-600 dark:text-rose-300 text-xs font-bold transition-colors"
+                      >
+                        {bulkRequestAction === 'reject' ? 'Rejecting...' : `Reject (${selectedVisibleCount})`}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleModalBulkReview('approve')}
+                        disabled={selectedVisibleCount === 0 || !!bulkRequestAction}
+                        className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 text-white text-xs font-bold shadow-sm transition-colors"
+                      >
+                        {bulkRequestAction === 'approve' ? 'Approving...' : `Approve Selected (${selectedVisibleCount})`}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
               {pendingRequests.length === 0 ? (
                 <div className="p-10 text-center text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/40 rounded-2xl border border-slate-200 dark:border-slate-700">
                   <CheckCircle2 size={32} className="mx-auto mb-2 text-emerald-500 opacity-70" />
@@ -401,15 +571,28 @@ const ClusterManagerModal = ({ isOpen, onClose, batchId, batchName = '', onChang
                 </div>
               ) : (
                 pendingRequests.map(reqItem => {
-                  const isBusy = requestActionId === reqItem._id;
+                  const isBusy = requestActionId === reqItem._id || !!bulkRequestAction;
+                  const isSelected = selectedRequestIds.includes(reqItem._id);
                   const monthly = reqItem.monthlyShiftStatus || {};
                   return (
                     <div
                       key={reqItem._id}
-                      className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      className={`p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
+                        isSelected
+                          ? 'bg-indigo-50/70 dark:bg-indigo-500/10 border-indigo-400 dark:border-indigo-500/60'
+                          : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700'
+                      }`}
                     >
                       <div className="space-y-1.5 min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            disabled={isBusy}
+                            onChange={() => toggleRequestSelection(reqItem._id)}
+                            aria-label={`Select request from ${reqItem.studentId?.name || 'Student'}`}
+                            className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer shrink-0"
+                          />
                           <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
                             reqItem.requestType === 'shift'
                               ? 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-300'
@@ -434,9 +617,9 @@ const ClusterManagerModal = ({ isOpen, onClose, batchId, batchName = '', onChang
                             <span className="text-slate-400">Unassigned →</span>
                           )}
                           <ClusterBadge name={reqItem.targetClusterNameSnapshot} color={reqItem.targetClusterId?.color || 'emerald'} size="xs" />
-                          {reqItem.requestType === 'shift' && (
+                          {(reqItem.requestType === 'shift' || reqItem.requestType === 'preference_update') && (
                             <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
-                              Monthly Shifts Used: {monthly.shiftsUsedThisMonth || 0}/{monthly.monthlyShiftLimit || 1}
+                              Monthly Changes Used: {monthly.shiftsUsedThisMonth || 0}/{monthly.monthlyShiftLimit || 3}
                             </span>
                           )}
                         </div>

@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 
 import ImageCropModal from '../../components/ImageCropModal';
+import MyLearningClusterSection from '../../components/MyLearningClusterSection';
 
 const getBorderPreviewClass = (value) => {
   const map = {
@@ -300,7 +301,7 @@ const UserProfile = () => {
                 <span className="text-[10px] uppercase font-black tracking-widest px-2 py-0.5 rounded bg-amber-500 text-slate-900 animate-pulse">Top Unlocked Perks</span>
               </h2>
               <p className="text-sm text-slate-600 dark:text-slate-300 font-medium">
-                Congratulations! As the reigning Top #1 student on the SSMS leaderboard, you have unlocked exclusive legendary privileges:
+                Congratulations! As the reigning Top #1 student on the SRSMS leaderboard, you have unlocked exclusive legendary privileges:
               </p>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3">
                 <div className="flex items-start gap-3 bg-amber-500/5 dark:bg-amber-500/10 border border-amber-500/10 rounded-2xl p-3.5 hover:bg-amber-500/10 transition-colors">
@@ -336,6 +337,9 @@ const UserProfile = () => {
           </div>
         </div>
       )}
+
+      {/* My Learning Cluster (Student Cluster Application & Cluster B Workload Customization) */}
+      <MyLearningClusterSection />
 
       <form onSubmit={handleSubmit} className="glass-panel p-6 md:p-8 space-y-6">
         

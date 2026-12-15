@@ -237,7 +237,7 @@ const SyllabusTracker = () => {
     const worksheet = XLSX.utils.json_to_sheet(exportData);
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, "Syllabus_Tracker");
-    XLSX.writeFile(workbook, `SSMS_Syllabus_Tracker_${new Date().toISOString().split('T')[0]}.xlsx`);
+    XLSX.writeFile(workbook, `SRSMS_Syllabus_Tracker_${new Date().toISOString().split('T')[0]}.xlsx`);
   };
 
   // Entries strictly scoped to the active batch

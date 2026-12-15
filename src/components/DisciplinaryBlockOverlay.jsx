@@ -164,7 +164,7 @@ const DisciplinaryBlockOverlay = () => {
   const blockType = student.blockType || user?.blockType || 'manual';
   const blockTypeLabel =
     blockType === 'warning_limit'
-      ? `Warning Card Limit Reached (${student.activeWarningCount || 0} / ${policy.maxWarningsBeforeBlock || 3})`
+      ? `Warning Card Limit Reached (${student.activeWarningCount || 0} / ${policy.maxWarningsBeforeBlock || 5})`
       : blockType === 'unapproved_absence'
       ? `Unapproved Absence (${student.blockedForDateStr || 'Previous Day'})`
       : 'Disciplinary Hold by Faculty';
@@ -250,7 +250,7 @@ const DisciplinaryBlockOverlay = () => {
                 <AlertTriangle size={15} className="text-amber-500" />
               </div>
               <p className="text-2xl font-black text-slate-900 dark:text-white mt-1">
-                {student.activeWarningCount || 0} <span className="text-xs font-semibold text-slate-400">/ {policy.maxWarningsBeforeBlock || 3} max</span>
+                {student.activeWarningCount || 0} <span className="text-xs font-semibold text-slate-400">/ {policy.maxWarningsBeforeBlock || 5} max</span>
               </p>
             </div>
 

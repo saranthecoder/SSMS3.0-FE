@@ -6,7 +6,7 @@ import {
   ShieldAlert, ShieldCheck, Clock, Ban, CheckCircle2, Search, RefreshCw,
   Download, AlertTriangle, Eye, FileText, FileWarning, Coins,
   CalendarX, Scale, Send, XCircle, Plus, Users, KeyRound,
-  Copy, Check, MessageSquare, Trophy, Loader2
+  Copy, Check, MessageSquare, Loader2, Snowflake, Unlock
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { useAuth } from '../../context/AuthContext';
@@ -40,12 +40,13 @@ const AccessDisciplinaryRecords = () => {
   const [overview, setOverview] = useState({
     appeals: [],
     warnings: [],
+    fines: [],
     blockedStudents: [],
     stats: {}
   });
   const [studentStatus, setStudentStatus] = useState(null);
   const [batchStudents, setBatchStudents] = useState([]);
-  const [activePolicy, setActivePolicy] = useState({ maxWarningsBeforeBlock: 3, coinPenaltyPercent: 50 });
+  const [activePolicy, setActivePolicy] = useState({ maxWarningsBeforeBlock: 5, coinPenaltyPercent: 50 });
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -63,6 +64,7 @@ const AccessDisciplinaryRecords = () => {
   const [historyStudent, setHistoryStudent] = useState(null);
   const [previewPdfUrl, setPreviewPdfUrl] = useState(null);
   const [warningModalOpen, setWarningModalOpen] = useState(false);
+  const [warningModalMode, setWarningModalMode] = useState('warning');
   const [warningPreselectId, setWarningPreselectId] = useState('');
   const [selectedBlockedIds, setSelectedBlockedIds] = useState([]);
   const [bulkUnblocking, setBulkUnblocking] = useState(false);
@@ -82,14 +84,6 @@ const AccessDisciplinaryRecords = () => {
   const [dailyReportClusterFilter, setDailyReportClusterFilter] = useState('all');
   const [dailyReportFormatMode, setDailyReportFormatMode] = useState('compact');
   const [dailyReportCopied, setDailyReportCopied] = useState(false);
-
-  // Warning Pool Distribution (Top 3 Leaderboard - 50/30/20%) modal state
-  const [poolModalOpen, setPoolModalOpen] = useState(false);
-  const [poolLoading, setPoolLoading] = useState(false);
-  const [poolSubmitting, setPoolSubmitting] = useState(false);
-  const [poolData, setPoolData] = useState(null);
-  const [poolBatchId, setPoolBatchId] = useState('');
-  const [poolNote, setPoolNote] = useState('');
 
   // Sync global batch change
   useEffect(() => {
@@ -201,6 +195,21 @@ const AccessDisciplinaryRecords = () => {
     });
   }, [isStudent, studentStatus?.warningCards, overview.warnings, searchTerm]);
 
+  const filteredFines = useMemo(() => {
+    const list = isStudent ? (studentStatus?.fines || []) : (overview.fines || []);
+    const query = searchTerm.trim().toLowerCase();
+    return list.filter(f => {
+      if (!query) return true;
+      return (
+        (f.studentName || '').toLowerCase().includes(query) ||
+        (f.studentRollNumber || '').toLowerCase().includes(query) ||
+        (f.category || '').toLowerCase().includes(query) ||
+        (f.reason || '').toLowerCase().includes(query) ||
+        (f.issuedByName || '').toLowerCase().includes(query)
+      );
+    });
+  }, [isStudent, studentStatus?.fines, overview.fines, searchTerm]);
+
   const clusterOptions = useMemo(() => {
     const map = new Map();
     batchStudents.forEach(s => {
@@ -253,7 +262,7 @@ const AccessDisciplinaryRecords = () => {
       targetDateStr: dailyReportDateStr,
       batchLabel: activeReportBatchLabel,
       clusterLabel: activeReportClusterLabel,
-      maxWarningsLimit: activePolicy?.maxWarningsBeforeBlock || 3,
+      maxWarningsLimit: activePolicy?.maxWarningsBeforeBlock || 5,
       studentClusterMap,
       includeBatchPerRow: !effectiveReportBatchId,
       formatMode: dailyReportFormatMode
@@ -298,14 +307,81 @@ const AccessDisciplinaryRecords = () => {
     });
   }, [overview.blockedStudents, searchTerm]);
 
-  // Open searchable Issue Warning modal (for Mentor/Admin)
-  const handleIssueWarningModal = (preselectedStudentId = '') => {
+  // Open searchable Issue Warning or Money-Only Fine modal (for Mentor/Admin)
+  const handleIssueWarningModal = (preselectedStudentId = '', mode = 'warning') => {
     if (!batchStudents.length) {
       Swal.fire('No Students', 'No approved students found in the active batch filter.', 'info');
       return;
     }
+    setWarningModalMode(mode === 'fine' ? 'fine' : 'warning');
     setWarningPreselectId(preselectedStudentId || '');
     setWarningModalOpen(true);
+  };
+
+  const frozenBankStudentsCount = useMemo(
+    () => (batchStudents || []).filter(s => Boolean(s.isBankFrozen)).length,
+    [batchStudents]
+  );
+
+  const handleToggleStudentBankFreeze = async (student) => {
+    if (!student?._id) return;
+    const currentlyFrozen = Boolean(student.isBankFrozen);
+    const nextAction = currentlyFrozen ? 'unfreeze' : 'freeze';
+
+    let reason = '';
+    if (!currentlyFrozen) {
+      const promptRes = await Swal.fire({
+        icon: 'warning',
+        title: `Freeze ${student.name}'s SR Bank Account?`,
+        html: `
+          <div class="text-left text-xs space-y-2">
+            <p class="text-slate-600 dark:text-slate-300">
+              While frozen, <strong>${student.name}</strong> cannot spend or transfer their <strong>${(student.coins || 0).toLocaleString()} coins</strong> until you unfreeze the account.
+            </p>
+            <input id="swal-disc-freeze-reason" type="text" placeholder="Reason (optional, e.g., Disciplinary hold)" class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white" />
+          </div>
+        `,
+        showCancelButton: true,
+        confirmButtonText: 'Freeze Bank Account',
+        confirmButtonColor: '#0284c7',
+        background: document.documentElement.classList.contains('dark') ? '#0f172a' : '#ffffff',
+        color: document.documentElement.classList.contains('dark') ? '#f1f5f9' : '#0f172a',
+        preConfirm: () => document.getElementById('swal-disc-freeze-reason')?.value || ''
+      });
+      if (!promptRes.isConfirmed) return;
+      reason = promptRes.value || '';
+    } else {
+      const promptRes = await Swal.fire({
+        icon: 'question',
+        title: `Unfreeze ${student.name}'s SR Bank Account?`,
+        text: `Student will immediately be able to spend/transfer their ${(student.coins || 0).toLocaleString()} coins again.`,
+        showCancelButton: true,
+        confirmButtonText: 'Unfreeze Bank Account',
+        confirmButtonColor: '#10b981',
+        background: document.documentElement.classList.contains('dark') ? '#0f172a' : '#ffffff',
+        color: document.documentElement.classList.contains('dark') ? '#f1f5f9' : '#0f172a'
+      });
+      if (!promptRes.isConfirmed) return;
+    }
+
+    try {
+      const { data } = await axios.post('/gamification/bank/freeze', {
+        studentIds: [student._id],
+        action: nextAction,
+        reason
+      });
+      Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon: 'success',
+        title: data?.message || (currentlyFrozen ? 'SR Bank Account Unfrozen' : 'SR Bank Account Frozen'),
+        timer: 2200,
+        showConfirmButton: false
+      });
+      await fetchAllData(true);
+    } catch (err) {
+      Swal.fire('Action Failed', err.response?.data?.message || 'Could not update bank freeze status.', 'error');
+    }
   };
 
   // Review Appeal Letter (Approve -> Reopen Panel, Reject -> Keep Blocked)
@@ -547,7 +623,7 @@ const AccessDisciplinaryRecords = () => {
     const worksheet = XLSX.utils.json_to_sheet(exportData);
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, 'Disciplinary_Records');
-    XLSX.writeFile(workbook, `SSMS_Disciplinary_Records_${new Date().toISOString().split('T')[0]}.xlsx`);
+    XLSX.writeFile(workbook, `SRSMS_Disciplinary_Records_${new Date().toISOString().split('T')[0]}.xlsx`);
   };
 
   const copyTextToClipboard = async (text, markModalCopied = true) => {
@@ -588,56 +664,11 @@ const AccessDisciplinaryRecords = () => {
       warnings: todaysWarningCards,
       targetDateStr: getISTDateStrFromDate(),
       batchLabel: activeReportBatchLabel,
-      maxWarningsLimit: activePolicy?.maxWarningsBeforeBlock || 3,
+      maxWarningsLimit: activePolicy?.maxWarningsBeforeBlock || 5,
       studentClusterMap,
       includeBatchPerRow: !effectiveReportBatchId
     });
     copyTextToClipboard(text, false);
-  };
-
-  const loadPoolPreview = async (targetBatchId = '') => {
-    setPoolLoading(true);
-    try {
-      const effectiveBatch = targetBatchId || (batchFilter && batchFilter !== 'all' ? batchFilter : (selectedBatchId && selectedBatchId !== 'all' ? selectedBatchId : ''));
-      const qs = effectiveBatch ? `?batchId=${effectiveBatch}&refresh=1` : '?refresh=1';
-      const { data } = await axios.get(`/disciplinary/warning-pool/preview${qs}`);
-      setPoolData(data);
-      if (data?.batch?._id) {
-        setPoolBatchId(data.batch._id);
-      }
-    } catch (err) {
-      Swal.fire('Pool Preview Error', err.response?.data?.message || 'Failed to load warning coin pool.', 'error');
-      setPoolModalOpen(false);
-    } finally {
-      setPoolLoading(false);
-    }
-  };
-
-  const handleOpenPoolModal = () => {
-    setPoolNote('');
-    setPoolModalOpen(true);
-    loadPoolPreview('');
-  };
-
-  const handleDistributePool = async () => {
-    if (!poolData || (poolData.availablePoolCoins || 0) <= 0 || !(poolData.recipients || []).length) return;
-    setPoolSubmitting(true);
-    try {
-      const { data } = await axios.post('/disciplinary/warning-pool/distribute', {
-        batchId: poolBatchId || poolData.batch?._id,
-        note: poolNote.trim()
-      });
-      Swal.fire('Pool Distributed!', data.message || 'Top 3 leaderboard ranks have been credited.', 'success');
-      setPoolNote('');
-      await Promise.all([
-        fetchAllData(true),
-        loadPoolPreview(poolBatchId || poolData.batch?._id)
-      ]);
-    } catch (err) {
-      Swal.fire('Distribution Failed', err.response?.data?.message || 'Could not distribute warning pool.', 'error');
-    } finally {
-      setPoolSubmitting(false);
-    }
   };
 
   if (loading && !refreshing) {
@@ -650,7 +681,8 @@ const AccessDisciplinaryRecords = () => {
     ? (studentStatus?.warningCards?.length || 0)
     : (overview.stats?.totalWarningsIssued || 0);
   const totalCoinsPenalized = isStudent
-    ? (studentStatus?.warningCards || []).reduce((sum, w) => sum + (w.coinsDeducted || 0), 0)
+    ? (studentStatus?.warningCards || []).reduce((sum, w) => sum + (w.coinsDeducted || 0), 0) +
+      (studentStatus?.fines || []).reduce((sum, f) => sum + (f.coinsDeducted || 0), 0)
     : (overview.stats?.totalCoinsPenalized || 0);
 
   const studentObj = studentStatus?.student || user || {};
@@ -690,18 +722,6 @@ const AccessDisciplinaryRecords = () => {
             <>
               <button
                 type="button"
-                onClick={handleOpenPoolModal}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60 rounded-xl text-[11px] font-bold hover:bg-emerald-100 transition-colors cursor-pointer"
-                title="Distribute Warning Card penalty coins to Top 3 Leaderboard students (50%, 30%, 20%)"
-              >
-                <Trophy size={14} />
-                <span>
-                  Distribute Pool{(overview.stats?.availablePoolCoins || 0) > 0 ? ` (${(overview.stats.availablePoolCoins).toLocaleString()})` : ''}
-                </span>
-              </button>
-
-              <button
-                type="button"
                 onClick={() => {
                   setDailyReportDateStr(getISTDateStrFromDate());
                   setDailyReportClusterFilter('all');
@@ -727,7 +747,27 @@ const AccessDisciplinaryRecords = () => {
 
               <button
                 type="button"
-                onClick={() => handleIssueWarningModal('')}
+                onClick={() => setActiveTab('students')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800/60 rounded-xl text-[11px] font-bold hover:bg-sky-100 transition-colors cursor-pointer"
+                title="Freeze or unfreeze student SR Bank accounts"
+              >
+                <Snowflake size={14} />
+                <span>Freeze Banks ({frozenBankStudentsCount})</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleIssueWarningModal('', 'fine')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-[11px] font-black transition-all shadow-sm shadow-rose-600/20 cursor-pointer"
+                title="Deduct coins only to SR Bank Treasury without issuing a Warning Card or blocking panel"
+              >
+                <Coins size={14} />
+                <span>Money Fine (No Warning)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleIssueWarningModal('', 'warning')}
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-[11px] font-black transition-all shadow-sm shadow-amber-500/20 cursor-pointer"
               >
                 <Plus size={14} />
@@ -891,8 +931,8 @@ const AccessDisciplinaryRecords = () => {
             </div>
             <p className="text-[10px] text-slate-400 font-medium truncate mt-0.5">
               {isStudent
-                ? '50% per warning'
-                : `Pool: ${(overview.stats?.availablePoolCoins || 0).toLocaleString()} • Shared: ${(overview.stats?.totalPoolDistributed || 0).toLocaleString()}`}
+                ? '50% per warning + fines'
+                : `${overview.stats?.totalFinesIssued || 0} money fine(s) • Deposited to SR Bank`}
             </p>
           </div>
           <span className="text-xl font-black text-slate-800 dark:text-white shrink-0">-{totalCoinsPenalized}</span>
@@ -935,6 +975,19 @@ const AccessDisciplinaryRecords = () => {
           >
             <FileWarning size={13} />
             <span>Warning Cards ({filteredWarnings.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('fines')}
+            className={`px-3 py-1.5 rounded-xl text-[11px] font-black transition-all flex items-center gap-1.5 cursor-pointer ${
+              activeTab === 'fines'
+                ? 'bg-rose-600 text-white shadow-sm shadow-rose-600/20'
+                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+            }`}
+          >
+            <Coins size={13} />
+            <span>Monetary Fines ({filteredFines.length})</span>
           </button>
 
           {!isStudent ? (
@@ -1279,6 +1332,74 @@ const AccessDisciplinaryRecords = () => {
                             : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
                         }`}>
                           {w.status === 'resolved' ? 'Resolved' : 'Active'}
+                        </span>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* TAB: MONETARY FINES (Coins only — NO Warning Card / NO Panel Block) */}
+      {activeTab === 'fines' && (
+        <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-50 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800 text-slate-500 font-black uppercase text-[10px] tracking-wider">
+                  <th className="py-3.5 px-4">Date</th>
+                  {!isStudent && <th className="py-3.5 px-4">Student</th>}
+                  <th className="py-3.5 px-4">Category</th>
+                  <th className="py-3.5 px-4">Reason</th>
+                  <th className="py-3.5 px-4">Coin Fine</th>
+                  <th className="py-3.5 px-4">Issued By</th>
+                  <th className="py-3.5 px-4">Warning Impact</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
+                {filteredFines.length === 0 ? (
+                  <tr>
+                    <td colSpan={isStudent ? 6 : 7} className="py-16 text-center text-slate-400">
+                      <Coins size={32} className="mx-auto mb-3 opacity-40" />
+                      <p className="text-sm font-bold text-slate-700 dark:text-slate-200">No Monetary Fines Recorded</p>
+                      <p className="text-xs mt-1">Use Money Fine (No Warning) to deduct coins without issuing a warning card or blocking access.</p>
+                    </td>
+                  </tr>
+                ) : (
+                  filteredFines.map(f => (
+                    <tr key={f._id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors">
+                      <td className="py-3.5 px-4 whitespace-nowrap font-bold text-slate-700 dark:text-slate-200">
+                        {new Date(f.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                      </td>
+                      {!isStudent && (
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          <div className="font-extrabold text-slate-800 dark:text-white">{f.studentName}</div>
+                          <div className="text-[10px] font-mono text-slate-400">{f.studentRollNumber}</div>
+                        </td>
+                      )}
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        <span className="px-2 py-0.5 rounded-md bg-rose-500/10 text-rose-700 dark:text-rose-300 font-bold text-[10px]">
+                          {f.category}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-4 max-w-xs text-slate-700 dark:text-slate-300">{f.reason}</td>
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        <span className="font-black text-rose-600 dark:text-rose-400">-{f.coinsDeducted} Coins</span>
+                        <div className="text-[10px] text-slate-400">
+                          {f.fineMode === 'percent' ? `${f.fineValue}% wallet • ` : ''}
+                          {f.coinsBefore} → {f.coinsAfter}
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        <div className="font-bold text-slate-800 dark:text-white">{f.issuedByName}</div>
+                        <span className="text-[9px] uppercase font-black text-slate-400">{f.issuedByRole}</span>
+                      </td>
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        <span className="px-2.5 py-1 rounded-full text-[10px] font-black uppercase bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                          No Warning Card
                         </span>
                       </td>
                     </tr>
@@ -1638,7 +1759,7 @@ const AccessDisciplinaryRecords = () => {
                 ) : (
                   filteredBatchStudents.map(s => {
                     const warns = s.activeWarningCount || 0;
-                    const maxW = activePolicy?.maxWarningsBeforeBlock || 3;
+                    const maxW = activePolicy?.maxWarningsBeforeBlock || 5;
                     return (
                       <tr key={s._id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors">
                         <td className="py-3 px-4">
@@ -1666,9 +1787,32 @@ const AccessDisciplinaryRecords = () => {
                           {warns} / {maxW}
                         </td>
                         <td className="py-3 px-4 font-bold text-amber-600 dark:text-amber-400">
-                          {(s.coins || 0).toLocaleString()} Coins
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span>{(s.coins || 0).toLocaleString()} Coins</span>
+                            {s.isBankFrozen && (
+                              <span
+                                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-black uppercase bg-sky-500/15 text-sky-600 dark:text-sky-300 border border-sky-400/30"
+                                title={s.bankFrozenReason || 'SR Bank account frozen'}
+                              >
+                                <Snowflake size={9} /> Bank Frozen
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="py-3 px-4 text-right whitespace-nowrap space-x-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleStudentBankFreeze(s)}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-black text-white shadow-xs cursor-pointer ${
+                              s.isBankFrozen
+                                ? 'bg-emerald-600 hover:bg-emerald-700'
+                                : 'bg-sky-600 hover:bg-sky-700'
+                            }`}
+                            title={s.isBankFrozen ? 'Unfreeze student SR Bank account' : 'Freeze student SR Bank account so they cannot spend coins'}
+                          >
+                            {s.isBankFrozen ? <Unlock size={12} /> : <Snowflake size={12} />}
+                            {s.isBankFrozen ? 'Unfreeze' : 'Freeze Bank'}
+                          </button>
                           {s.isBlocked && (
                             <button
                               type="button"
@@ -1681,7 +1825,15 @@ const AccessDisciplinaryRecords = () => {
                           )}
                           <button
                             type="button"
-                            onClick={() => handleIssueWarningModal(s._id)}
+                            onClick={() => handleIssueWarningModal(s._id, 'fine')}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-black bg-rose-600 hover:bg-rose-700 text-white shadow-xs cursor-pointer"
+                            title="Deduct coin fine without issuing a warning card or blocking"
+                          >
+                            <Coins size={12} /> Fine
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleIssueWarningModal(s._id, 'warning')}
                             className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-[11px] font-black bg-amber-500 hover:bg-amber-600 text-white shadow-xs cursor-pointer"
                           >
                             <FileWarning size={12} /> Issue Warning
@@ -1717,14 +1869,16 @@ const AccessDisciplinaryRecords = () => {
       {!isStudent && (
         <IssueWarningModal
           isOpen={warningModalOpen}
+          modalMode={warningModalMode}
           onClose={() => {
             setWarningModalOpen(false);
             setWarningPreselectId('');
+            setWarningModalMode('warning');
           }}
           students={batchStudents}
           batchId={batchFilter || (selectedBatchId !== 'all' ? selectedBatchId : null)}
           preselectedStudentId={warningPreselectId}
-          maxWarningsBeforeBlock={activePolicy?.maxWarningsBeforeBlock || 3}
+          maxWarningsBeforeBlock={activePolicy?.maxWarningsBeforeBlock || 5}
           coinPenaltyPercent={activePolicy?.coinPenaltyPercent ?? 50}
           onSuccess={() => fetchAllData(true)}
         />
@@ -2079,196 +2233,6 @@ const AccessDisciplinaryRecords = () => {
                 >
                   {dailyReportCopied ? <Check size={14} /> : <Copy size={14} />}
                   <span>{dailyReportCopied ? 'Copied!' : 'Copy for WhatsApp'}</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* DISTRIBUTE WARNING CARD POOL TO TOP 3 LEADERBOARD MODAL */}
-      {poolModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 bg-gradient-to-r from-emerald-50 to-amber-50 dark:from-emerald-950/40 dark:to-amber-950/30">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
-                  <Trophy size={18} />
-                </div>
-                <div className="min-w-0">
-                  <h2 className="text-base font-black text-slate-900 dark:text-white truncate">
-                    Distribute Warning Coin Pool (Top 3 Leaderboard)
-                  </h2>
-                  <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
-                    Splits accumulated Warning Card coin penalties: Rank #1 (50%) &bull; Rank #2 (30%) &bull; Rank #3 (20%)
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPoolModalOpen(false)}
-                className="p-1.5 rounded-xl hover:bg-white/70 dark:hover:bg-slate-800 text-slate-500 cursor-pointer"
-              >
-                <XCircle size={19} />
-              </button>
-            </div>
-
-            {poolLoading ? (
-              <div className="p-10 flex items-center justify-center gap-2 text-xs font-bold text-slate-500">
-                <Loader2 size={18} className="animate-spin text-emerald-600" />
-                <span>Calculating batch warning pool &amp; live leaderboard Top 3...</span>
-              </div>
-            ) : poolData ? (
-              <div className="flex-1 overflow-y-auto p-5 space-y-4">
-                {/* Batch Selector + Pool Banner */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
-                  <div>
-                    <label className="block text-[10px] font-black uppercase tracking-wider text-slate-400 mb-1">
-                      Target Batch
-                    </label>
-                    <select
-                      value={poolBatchId || poolData.batch?._id || ''}
-                      onChange={(e) => {
-                        setPoolBatchId(e.target.value);
-                        loadPoolPreview(e.target.value);
-                      }}
-                      className="w-full rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-bold text-slate-900 dark:text-white cursor-pointer"
-                    >
-                      {(poolData.availableBatches || []).map(b => (
-                        <option key={b._id} value={b._id}>{b.batchName}</option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 flex items-center justify-between">
-                    <div>
-                      <div className="text-[10px] font-black uppercase text-amber-700 dark:text-amber-300">
-                        Available Pool ({poolData.undistributedCardsCount || 0} Cards)
-                      </div>
-                      <div className="text-xl font-black text-amber-800 dark:text-amber-200">
-                        {(poolData.availablePoolCoins || 0).toLocaleString()} Coins
-                      </div>
-                    </div>
-                    <Coins size={24} className="text-amber-500" />
-                  </div>
-                </div>
-
-                {/* Top 3 Leaderboard Breakdown */}
-                <div className="space-y-2">
-                  <div className="text-[11px] font-black uppercase tracking-wider text-slate-500">
-                    Leaderboard Top 3 Payout Preview ({poolData.batch?.batchName})
-                  </div>
-                  {(poolData.recipients || []).length === 0 ? (
-                    <div className="p-6 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 text-center text-xs text-slate-500">
-                      No ranked students found on the leaderboard for this batch yet.
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                      {poolData.recipients.map((rec) => {
-                        const rankColors = rec.rank === 1
-                          ? 'bg-amber-50/90 dark:bg-amber-950/30 border-amber-300 dark:border-amber-700/60'
-                          : rec.rank === 2
-                          ? 'bg-slate-50 dark:bg-slate-800/70 border-slate-300 dark:border-slate-700'
-                          : 'bg-orange-50/70 dark:bg-orange-950/25 border-orange-200 dark:border-orange-800/50';
-                        return (
-                          <div key={rec.rank} className={`p-3.5 rounded-2xl border space-y-2 ${rankColors}`}>
-                            <div className="flex items-center justify-between">
-                              <span className="px-2 py-0.5 rounded-full bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-[10px] font-black">
-                                Rank #{rec.rank}
-                              </span>
-                              <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-black">
-                                {rec.sharePercent}% Share
-                              </span>
-                            </div>
-                            <div className="min-w-0">
-                              <div className="text-xs font-black text-slate-900 dark:text-white truncate">{rec.studentName}</div>
-                              <div className="text-[10px] font-mono text-slate-500 truncate">
-                                {rec.studentRollNumber || '—'} {rec.clusterName ? `• ${rec.clusterName}` : ''}
-                              </div>
-                            </div>
-                            <div className="pt-1 border-t border-slate-200/70 dark:border-slate-700/70 flex items-baseline justify-between">
-                              <span className="text-[10px] font-bold text-slate-500">Score: {Math.round(rec.overallScore || 0)}</span>
-                              <span className="text-sm font-black text-emerald-700 dark:text-emerald-300">
-                                +{(rec.coinsAwarded || 0).toLocaleString()} Coins
-                              </span>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-
-                {/* Optional Note */}
-                <div>
-                  <label className="block text-[10px] font-black uppercase tracking-wider text-slate-400 mb-1">
-                    Distribution Note (Optional)
-                  </label>
-                  <input
-                    type="text"
-                    value={poolNote}
-                    onChange={(e) => setPoolNote(e.target.value)}
-                    placeholder="e.g., Weekly warning pool reward to Top 3 leaderboard toppers"
-                    className="w-full rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs text-slate-900 dark:text-white"
-                  />
-                </div>
-
-                {/* Past Pool Distribution History */}
-                {(poolData.history || []).length > 0 && (
-                  <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
-                    <div className="text-[11px] font-black uppercase tracking-wider text-slate-500">
-                      Recent Pool Distributions ({poolData.history.length})
-                    </div>
-                    <div className="space-y-2 max-h-48 overflow-y-auto">
-                      {poolData.history.map((h) => (
-                        <div key={h._id} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-[11px] space-y-1">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="font-black text-slate-900 dark:text-white">
-                              {(h.totalDistributedCoins || 0).toLocaleString()} Coins from {h.warningCardCount} Warning Card(s)
-                            </span>
-                            <span className="text-[10px] font-semibold text-slate-500">
-                              By {h.distributedByName} • {new Date(h.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
-                            </span>
-                          </div>
-                          <div className="flex flex-wrap gap-2 text-[10.5px] font-bold text-emerald-700 dark:text-emerald-300">
-                            {(h.recipients || []).map(r => (
-                              <span key={r.rank} className="px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/20">
-                                #{r.rank} {r.studentName} ({r.sharePercent}%: +{r.coinsAwarded.toLocaleString()})
-                              </span>
-                            ))}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            ) : null}
-
-            <div className="px-6 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 flex flex-wrap items-center justify-between gap-3">
-              <span className="text-[11px] text-slate-500">
-                Top 3 recipients receive instant coin credit and live notification.
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setPoolModalOpen(false)}
-                  className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer"
-                >
-                  Close
-                </button>
-                <button
-                  type="button"
-                  disabled={poolLoading || poolSubmitting || !poolData || (poolData.availablePoolCoins || 0) <= 0 || !(poolData.recipients || []).length}
-                  onClick={handleDistributePool}
-                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl text-xs font-black bg-emerald-600 hover:bg-emerald-700 text-white shadow-md shadow-emerald-600/20 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {poolSubmitting ? <Loader2 size={14} className="animate-spin" /> : <Trophy size={14} />}
-                  <span>
-                    {poolSubmitting
-                      ? 'Distributing...'
-                      : `Distribute ${(poolData?.availablePoolCoins || 0).toLocaleString()} Coins to Top 3`}
-                  </span>
                 </button>
               </div>
             </div>

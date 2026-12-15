@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="35%" r="75%">
+      <stop offset="0%" stop-color="#dc2626"/>
+      <stop offset="100%" stop-color="#7f1d1d"/>
+    </radialGradient>
+    <linearGradient id="shine" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="128" fill="url(#bg)"/>
+  <circle cx="128" cy="128" r="118" fill="none" stroke="#f87171" stroke-width="5" stroke-opacity="0.55"/>
+  <circle cx="88" cy="70" r="64" fill="url(#shine)"/>
+  
+    <path d="M52 246 C62 192 92 178 128 178 C164 178 194 192 204 246 Z" fill="#dc2626"/>
+    <path d="M108 180 L128 242 L148 180 Z" fill="#09090b"/>
+    <circle cx="128" cy="126" r="54" fill="#fed7aa"/>
+    <path d="M84 94 Q128 70 172 94" fill="none" stroke="#09090b" stroke-width="8" stroke-linecap="round"/>
+    <circle cx="106" cy="120" r="8" fill="#ffffff"/><circle cx="150" cy="120" r="8" fill="#ffffff"/>
+    <circle cx="106" cy="120" r="4" fill="#09090b"/><circle cx="150" cy="120" r="4" fill="#09090b"/>
+    <path d="M96 144 Q112 134 128 144 Q144 134 160 144 Q144 154 128 148 Q112 154 96 144 Z" fill="#09090b"/>
+  
+  <rect x="64" y="216" width="128" height="24" rx="12" fill="#0f172a" fill-opacity="0.78" stroke="#facc15" stroke-width="1.5"/>
+  <text x="128" y="232" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="11" font-weight="800" fill="#ffffff" letter-spacing="1">MOTU</text>
+</svg>

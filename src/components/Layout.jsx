@@ -5,8 +5,8 @@ import { useAuth } from '../context/AuthContext';
 import {
   LayoutDashboard, Users, BookOpen, FileText, CheckCircle,
   LogOut, Menu, X, User as UserIcon, Sun, Moon, Clock, Gamepad2, MessageCircle, Bell, BellOff, Code, Trophy, Calendar, Monitor,
-  Briefcase, ChevronDown, ChevronRight, Palette, Network, ShieldCheck, ShieldAlert, Activity, Sparkles, Lock, UserCheck, ArrowLeftRight,
-  AlertTriangle, Share2, Building2, BarChart3, Volume2, Play, RotateCcw, Layers, Scale, ClipboardCheck
+  Briefcase, ChevronDown, ChevronRight, Palette, Network, ShieldCheck, ShieldAlert, Activity, Lock, UserCheck, ArrowLeftRight,
+  AlertTriangle, Share2, Building2, BarChart3, Volume2, Play, RotateCcw, Layers, Scale, ClipboardCheck, Landmark, Wrench, Smartphone
 } from 'lucide-react';
 import { io } from 'socket.io-client';
 import Swal from 'sweetalert2';
@@ -17,78 +17,32 @@ import BatchSelectionModal from './BatchSelectionModal';
 import StudentMobileBlocker from './StudentMobileBlocker';
 import GoldCoinIcon, { getGoldCoinHtml } from './GoldCoinIcon';
 import ClusterBadge from './ClusterBadge';
-
-const getBorderPreviewClass = (value) => {
-  const map = {
-    'bronze-glow': 'border-amber-700 shadow-[0_0_12px_rgba(180,83,9,0.5)]',
-    'silver-pulse': 'border-slate-300 shadow-[0_0_15px_rgba(203,213,225,0.6)] animate-pulse',
-    'gold-shimmer': 'border-yellow-400 shadow-[0_0_20px_rgba(234,179,8,0.9)] bg-transparent',
-    'diamond-sparkle': 'border-cyan-300 shadow-[0_0_22px_rgba(34,211,238,0.8)] animate-pulse duration-700',
-    'fire-ring': 'border-red-500 shadow-[0_0_25px_rgba(239,68,68,0.9)] bg-gradient-to-tr from-orange-500 to-red-600 animate-pulse',
-    'lightning-arc': 'border-violet-500 shadow-[0_0_30px_rgba(139,92,246,0.95)] bg-gradient-to-tr from-violet-600 to-indigo-600 animate-pulse duration-500',
-    'galaxy-swirl': 'border-pink-500 shadow-[0_0_35px_rgba(236,72,153,1)] bg-gradient-to-tr from-fuchsia-600 via-pink-600 to-purple-600 animate-pulse duration-[2000ms]',
-    'rainbow-spin': 'border-transparent shadow-[0_0_25px_rgba(16,185,129,0.8)] bg-gradient-to-r from-red-500 via-green-500 via-blue-500 to-yellow-500 animate-spin',
-    'emerald-pulse': 'border-emerald-400 shadow-[0_0_25px_rgba(52,211,153,0.8)] animate-pulse duration-1000',
-    'ruby-fire': 'border-rose-600 shadow-[0_0_30px_rgba(225,29,72,0.9)] animate-ping duration-[2000ms]',
-    'nebula-cloud': 'border-indigo-400 shadow-[0_0_30px_rgba(129,140,248,0.9)] bg-gradient-to-tr from-indigo-500 via-purple-500 to-pink-500 animate-pulse',
-    'placement-ready': 'border-double border-4 border-yellow-400 shadow-[0_0_35px_rgba(250,204,21,1)] animate-bounce duration-[2000ms]',
-    'top-10-border': 'border-transparent bg-gradient-to-tr from-cyan-400 via-blue-500 to-purple-600 shadow-[0_0_30px_rgba(6,182,212,0.9)] animate-pulse',
-    'frozen-frost': 'border-sky-300 shadow-[0_0_18px_rgba(125,211,252,0.8)] animate-pulse bg-gradient-to-tr from-sky-400 to-blue-500',
-    'shadow-assassin': 'border-purple-950 shadow-[0_0_20px_rgba(88,28,135,0.7)] bg-gradient-to-tr from-zinc-950 via-purple-950 to-zinc-900 animate-pulse duration-[3000ms]',
-    'weekly-warrior-shield': 'border-emerald-500 shadow-[0_0_15px_rgba(16,185,129,0.8)] border-dashed animate-pulse',
-    'legend-league-crown': 'border-yellow-400 shadow-[0_0_25px_rgba(234,179,8,1)] bg-gradient-to-r from-yellow-300 via-amber-400 to-yellow-500 animate-pulse'
-  };
-  return map[value] || 'border-slate-500';
-};
+import SaruAiAvatar from './SaruAiAvatar';
+import {
+  PET_EMOJIS,
+  getBorderPreviewClass,
+  getEffectRingClass,
+  getTitleEffectClass
+} from '../utils/gamificationCosmetics';
 
 const themeDisplayNames = {
-  Emerald: 'Emerald Green',
-  Amethyst: 'Master Purple',
-  Crimson: 'Ruby Sovereign',
-  Ocean: 'Ocean Blue',
+  Emerald: 'Emerald Classic',
+  Ocean: 'Abyssal Atlantis',
+  Midnight: 'Astral Midnight',
+  Sakura: 'Kyoto Sakura',
+  Aurora: 'Aurora Borealis',
+  Solar: 'Solar Corona',
+  NeonTokyo: 'Neon Tokyo 2099',
+  Inferno: 'Flame Inferno',
+  Obsidian: 'Void Obsidian',
+  InfinityVoid: 'Infinity Domain',
+  SunBreathing: 'Sun Breathing',
+  ShadowMonarch: 'Shadow Monarch',
   Amber: 'Legendary Gold',
-  Rose: 'Rose Red',
-  Midnight: 'Midnight',
-  Sakura: 'Sakura Pink',
-  Mint: 'Forest Sovereign',
-  Slate: 'Slate',
-  Coral: 'Coral',
-  Cyber: 'Cosmic Diamond'
-};
-
-const PET_EMOJIS = {
-  Cat: '🐱',
-  Dog: '🐶',
-  Robot: '🤖',
-  Dragon: '🐲',
-  Panda: '🐼',
-  Tiger: '🐯',
-  Alien: '👽',
-  Phoenix: '🔥',
-  'Weekly Warrior Owl': '🦉'
-};
-
-const getEffectStyles = (effectName) => {
-  switch (effectName) {
-    case 'fire-aura':
-      return 'ring-2 ring-orange-500 ring-offset-1 shadow-[0_0_12px_#f97316] animate-pulse';
-    case 'lightning-aura':
-      return 'ring-2 ring-violet-500 ring-offset-1 shadow-[0_0_12px_#a855f7] animate-pulse';
-    case 'galaxy-aura':
-      return 'ring-2 ring-pink-500 ring-offset-1 shadow-[0_0_12px_#ec4899]';
-    case 'sparkles':
-      return 'ring-2 ring-yellow-400 ring-offset-1 shadow-[0_0_8px_#eab308]';
-    case 'snowstorm':
-      return 'ring-2 ring-sky-300 ring-offset-1 shadow-[0_0_8px_#38bdf8]';
-    case 'heartbeat':
-      return 'ring-2 ring-rose-500 ring-offset-1 shadow-[0_0_10px_#f43f5e]';
-    case 'cyber-grid':
-      return 'ring-2 ring-cyan-400 ring-offset-1 shadow-[0_0_12px_#22d3ee]';
-    case 'perfect-attendance-aura':
-      return 'ring-2 ring-amber-400 ring-offset-1 shadow-[0_0_15px_#f59e0b]';
-    default:
-      return '';
-  }
+  Amethyst: 'Master Purple',
+  Cyber: 'Cosmic Diamond',
+  Crimson: 'Ruby Sovereign',
+  Mint: 'Forest Sovereign'
 };
 
 const getNamecolorClass = (value) => {
@@ -119,7 +73,40 @@ const formatNotifTime = (time) => {
 };
 
 const Layout = () => {
-  const { user, logout, refreshUser, socket, customPanelName: authPanelName, customPanelSubheading: authPanelSubheading } = useAuth();
+  const {
+    user,
+    logout,
+    refreshUser,
+    socket,
+    maintenanceMode,
+    setMaintenanceMode,
+    refreshMaintenanceMode,
+    customPanelName: authPanelName,
+    customPanelSubheading: authPanelSubheading
+  } = useAuth();
+  const [maintenanceNowMs, setMaintenanceNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!maintenanceMode?.enabled) return;
+    setMaintenanceNowMs(Date.now());
+    const id = setInterval(() => {
+      const now = Date.now();
+      setMaintenanceNowMs(now);
+      if (maintenanceMode?.endsAt && now >= new Date(maintenanceMode.endsAt).getTime()) {
+        setMaintenanceMode({ enabled: false, endsAt: null, message: '', startedAt: null, startedByName: '' });
+        refreshMaintenanceMode?.();
+      }
+    }, 1000);
+    return () => clearInterval(id);
+  }, [maintenanceMode?.enabled, maintenanceMode?.endsAt]);
+
+  const maintenanceEndsMs = maintenanceMode?.endsAt ? new Date(maintenanceMode.endsAt).getTime() : null;
+  const maintenanceRemainingSec = maintenanceEndsMs ? Math.max(0, Math.ceil((maintenanceEndsMs - maintenanceNowMs) / 1000)) : 0;
+  const isStudentUnderMaintenance = Boolean(
+    user?.role === 'student' &&
+    maintenanceMode?.enabled &&
+    (!maintenanceEndsMs || maintenanceEndsMs > maintenanceNowMs)
+  );
   const { selectedBatchId, selectedBatchName, selectedBatch, batchesList, openBatchModal, isBatchClosed: contextIsBatchClosed } = useGlobalBatch();
   const activeBatch = selectedBatch || batchesList.find(b => b._id === selectedBatchId) || batchesList[0];
   const isBatchClosed = contextIsBatchClosed || (activeBatch 
@@ -128,13 +115,13 @@ const Layout = () => {
   const customPanelName = user?.role === 'admin' 
     ? 'SRAC 2.0' 
     : user?.role === 'mentor'
-    ? 'SSMS - Saran Students Management System'
-    : (authPanelName || activeBatch?.panelName?.trim() || 'SSMS 2.0');
+    ? "SRSMS - SaRu Student's Management System"
+    : (authPanelName || activeBatch?.panelName?.trim() || 'SRSMS');
   const customPanelSubheading = user?.role === 'admin' 
     ? 'SR Admin Console & Maintenance System' 
     : user?.role === 'mentor'
-    ? "Saran Student's Management System"
-    : (authPanelSubheading || activeBatch?.panelSubheading?.trim() || "Saran Student's Management System");
+    ? "SaRu Student's Management System"
+    : (authPanelSubheading || activeBatch?.panelSubheading?.trim() || "SaRu Student's Management System");
   const navigate = useNavigate();
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -282,152 +269,217 @@ const Layout = () => {
       speedMultiplier: '1.0'
     },
     {
-      name: 'Amethyst',
-      primary: '#8b5cf6',
-      accent: '#6366f1',
-      shades: { 50: '#f5f3ff', 100: '#ede9fe', 200: '#ddd6fe', 300: '#c4b5fd', 400: '#a78bfa', 500: '#8b5cf6', 600: '#7c3aed', 700: '#6d28d9', 800: '#5b21b6', 900: '#4c1d95' },
-      bgLight: { start: '#ede9fe', middle: '#f5f3ff', end: '#ffffff' },
-      bgDark: { start: '#120d2b', middle: '#070512', end: '#020106' },
-      font: "'Outfit', sans-serif",
-      radius: '16px',
-      btnRadius: '10px',
-      glow: '0 0 20px rgba(139, 92, 246, 0.5)',
-      speedMultiplier: '0.8'
-    },
-    {
-      name: 'Crimson',
-      primary: '#e11d48',
-      accent: '#f43f5e',
-      shades: { 50: '#fff1f2', 100: '#ffe4e6', 200: '#fecdd3', 300: '#fda4af', 400: '#fb7185', 500: '#e11d48', 600: '#be123c', 700: '#9f1239', 800: '#881337', 900: '#4c0519' },
-      bgLight: { start: '#ffe4e6', middle: '#fff1f2', end: '#ffffff' },
-      bgDark: { start: '#1c0309', middle: '#0e0104', end: '#040001' },
-      font: "'Outfit', sans-serif",
-      radius: '20px',
-      btnRadius: '14px',
-      glow: '0 0 30px rgba(244, 63, 94, 0.45), 0 0 60px rgba(225, 29, 72, 0.15)',
-      speedMultiplier: '0.7'
-    },
-    {
       name: 'Ocean',
       primary: '#0ea5e9',
-      accent: '#3b82f6',
+      accent: '#06b6d4',
       shades: { 50: '#f0f9ff', 100: '#e0f2fe', 200: '#bae6fd', 300: '#7dd3fc', 400: '#38bdf8', 500: '#0ea5e9', 600: '#0284c7', 700: '#0369a1', 800: '#075985', 900: '#0c4a6e' },
-      bgLight: { start: '#e0f2fe', middle: '#f0f9ff', end: '#ffffff' },
-      bgDark: { start: '#041727', middle: '#010911', end: '#000306' },
+      bgLight: { start: '#bae6fd', middle: '#e0f2fe', end: '#f8fafc' },
+      bgDark: { start: '#031d33', middle: '#020c1a', end: '#00040a' },
       font: "'Outfit', sans-serif",
       radius: '24px',
       btnRadius: '12px',
-      glow: '0 8px 30px rgba(14, 165, 233, 0.15)',
+      glow: '0 0 26px rgba(14, 165, 233, 0.35), 0 0 50px rgba(6, 182, 212, 0.15)',
       speedMultiplier: '1.0'
-    },
-    {
-      name: 'Amber',
-      primary: '#f59e0b',
-      accent: '#eab308',
-      shades: { 50: '#fffbeb', 100: '#fef3c7', 200: '#fde68a', 300: '#fcd34d', 400: '#fbbf24', 500: '#f59e0b', 600: '#d97706', 700: '#b45309', 800: '#92400e', 900: '#78350f' },
-      bgLight: { start: '#fef3c7', middle: '#fffbeb', end: '#ffffff' },
-      bgDark: { start: '#1a1000', middle: '#0d0800', end: '#050200' },
-      font: "'Cinzel', serif",
-      radius: '20px',
-      btnRadius: '14px',
-      glow: '0 0 30px rgba(245, 158, 11, 0.45), 0 0 60px rgba(234, 179, 8, 0.15)',
-      speedMultiplier: '0.7'
-    },
-    {
-      name: 'Rose',
-      primary: '#f43f5e',
-      accent: '#d946ef',
-      shades: { 50: '#fff1f2', 100: '#ffe4e6', 200: '#fecdd3', 300: '#fda4af', 400: '#fb7185', 500: '#f43f5e', 600: '#e11d48', 700: '#be123c', 800: '#9f1239', 900: '#881337' },
-      bgLight: { start: '#ffe4e6', middle: '#fff1f2', end: '#ffffff' },
-      bgDark: { start: '#22040b', middle: '#0e0104', end: '#040001' },
-      font: "'Playfair Display', serif",
-      radius: '32px',
-      btnRadius: '16px',
-      glow: '0 0 25px rgba(244, 63, 94, 0.5)',
-      speedMultiplier: '0.7'
     },
     {
       name: 'Midnight',
       primary: '#6366f1',
       accent: '#818cf8',
       shades: { 50: '#eef2ff', 100: '#e0e7ff', 200: '#c7d2fe', 300: '#a5b4fc', 400: '#818cf8', 500: '#6366f1', 600: '#4f46e5', 700: '#4338ca', 800: '#3730a3', 900: '#312e81' },
-      bgLight: { start: '#e0e7ff', middle: '#eef2ff', end: '#ffffff' },
-      bgDark: { start: '#0c0a2a', middle: '#050419', end: '#010106' },
-      font: "'Cinzel', serif",
-      radius: '12px',
-      btnRadius: '6px',
-      glow: '0 0 18px rgba(99, 102, 241, 0.5)',
-      speedMultiplier: '1.4'
+      bgLight: { start: '#c7d2fe', middle: '#e0e7ff', end: '#f8fafc' },
+      bgDark: { start: '#0c0a2e', middle: '#05041a', end: '#010107' },
+      font: "'Space Grotesk', sans-serif",
+      radius: '18px',
+      btnRadius: '10px',
+      glow: '0 0 24px rgba(99, 102, 241, 0.45), 0 0 48px rgba(129, 140, 248, 0.18)',
+      speedMultiplier: '1.1'
     },
     {
       name: 'Sakura',
       primary: '#ec4899',
-      accent: '#f472b6',
+      accent: '#fb7185',
       shades: { 50: '#fdf2f8', 100: '#fce7f3', 200: '#fbcfe8', 300: '#f9a8d4', 400: '#f472b6', 500: '#ec4899', 600: '#db2777', 700: '#be185d', 800: '#9d174d', 900: '#831843' },
-      bgLight: { start: '#fce7f3', middle: '#fdf2f8', end: '#ffffff' },
-      bgDark: { start: '#200716', middle: '#0e030a', end: '#040002' },
+      bgLight: { start: '#fbcfe8', middle: '#fce7f3', end: '#fff5f9' },
+      bgDark: { start: '#26081a', middle: '#12030c', end: '#050003' },
       font: "'Playfair Display', serif",
       radius: '28px',
       btnRadius: '14px',
-      glow: '0 0 22px rgba(236, 72, 153, 0.5)',
-      speedMultiplier: '0.8'
+      glow: '0 0 26px rgba(236, 72, 153, 0.45), 0 0 54px rgba(251, 113, 133, 0.18)',
+      speedMultiplier: '0.85'
     },
     {
-      name: 'Mint',
-      primary: '#2dd4bf',
-      accent: '#10b981',
+      name: 'Aurora',
+      primary: '#14b8a6',
+      accent: '#a855f7',
       shades: { 50: '#f0fdfa', 100: '#ccfbf1', 200: '#99f6e4', 300: '#5eead4', 400: '#2dd4bf', 500: '#14b8a6', 600: '#0d9488', 700: '#0f766e', 800: '#115e59', 900: '#134e4a' },
-      bgLight: { start: '#ccfbf1', middle: '#f0fdfa', end: '#ffffff' },
-      bgDark: { start: '#00140c', middle: '#000704', end: '#000201' },
+      bgLight: { start: '#99f6e4', middle: '#ede9fe', end: '#f8fafc' },
+      bgDark: { start: '#042228', middle: '#110a2c', end: '#020209' },
+      font: "'Space Grotesk', sans-serif",
+      radius: '22px',
+      btnRadius: '12px',
+      glow: '0 0 30px rgba(20, 184, 166, 0.45), 0 0 60px rgba(168, 85, 247, 0.28)',
+      speedMultiplier: '0.85'
+    },
+    {
+      name: 'Solar',
+      primary: '#f97316',
+      accent: '#facc15',
+      shades: { 50: '#fff7ed', 100: '#ffedd5', 200: '#fed7aa', 300: '#fdba74', 400: '#fb923c', 500: '#f97316', 600: '#ea580c', 700: '#c2410c', 800: '#9a3412', 900: '#7c2d12' },
+      bgLight: { start: '#fed7aa', middle: '#fef3c7', end: '#fffdf7' },
+      bgDark: { start: '#291202', middle: '#140801', end: '#050200' },
       font: "'Space Grotesk', sans-serif",
       radius: '20px',
-      btnRadius: '14px',
-      glow: '0 0 30px rgba(45, 212, 191, 0.45), 0 0 60px rgba(16, 185, 129, 0.15)',
+      btnRadius: '12px',
+      glow: '0 0 30px rgba(249, 115, 22, 0.5), 0 0 58px rgba(250, 204, 21, 0.25)',
+      speedMultiplier: '0.9'
+    },
+    {
+      name: 'NeonTokyo',
+      primary: '#ec4899',
+      accent: '#06b6d4',
+      shades: { 50: '#fdf2f8', 100: '#fce7f3', 200: '#fbcfe8', 300: '#f9a8d4', 400: '#f472b6', 500: '#ec4899', 600: '#db2777', 700: '#be185d', 800: '#9d174d', 900: '#831843' },
+      bgLight: { start: '#f5d0fe', middle: '#cffafe', end: '#faf5ff' },
+      bgDark: { start: '#21042c', middle: '#061529', end: '#020208' },
+      font: "'Share Tech Mono', monospace",
+      radius: '16px',
+      btnRadius: '10px',
+      glow: '0 0 30px rgba(236, 72, 153, 0.55), 0 0 60px rgba(6, 182, 212, 0.32)',
       speedMultiplier: '0.8'
     },
     {
-      name: 'Slate',
-      primary: '#64748b',
-      accent: '#94a3b8',
-      shades: { 50: '#f8fafc', 100: '#f1f5f9', 200: '#e2e8f0', 300: '#cbd5e1', 400: '#94a3b8', 500: '#64748b', 600: '#475569', 700: '#334155', 800: '#1e293b', 900: '#0f172a' },
-      bgLight: { start: '#f1f5f9', middle: '#f8fafc', end: '#ffffff' },
-      bgDark: { start: '#0a0f18', middle: '#05080e', end: '#020305' },
-      font: "'Inter', sans-serif",
-      radius: '8px',
-      btnRadius: '6px',
-      glow: '0 0 10px rgba(100, 116, 139, 0.3)',
-      speedMultiplier: '1.5'
+      name: 'Inferno',
+      primary: '#ef4444',
+      accent: '#fb923c',
+      shades: { 50: '#fef2f2', 100: '#fee2e2', 200: '#fecaca', 300: '#fca5a5', 400: '#f87171', 500: '#ef4444', 600: '#dc2626', 700: '#b91c1c', 800: '#991b1b', 900: '#7f1d1d' },
+      bgLight: { start: '#fecaca', middle: '#ffedd5', end: '#fff8f6' },
+      bgDark: { start: '#2b0505', middle: '#160302', end: '#050101' },
+      font: "'Cinzel', serif",
+      radius: '16px',
+      btnRadius: '10px',
+      glow: '0 0 32px rgba(239, 68, 68, 0.58), 0 0 62px rgba(251, 146, 60, 0.28)',
+      speedMultiplier: '0.8'
     },
     {
-      name: 'Coral',
-      primary: '#fb7185',
-      accent: '#f97316',
-      shades: { 50: '#fff1f2', 100: '#ffe4e6', 200: '#fecdd3', 300: '#fda4af', 400: '#fb7185', 500: '#f43f5e', 600: '#e11d48', 700: '#be123c', 800: '#9f1239', 900: '#881337' },
-      bgLight: { start: '#ffe4e6', middle: '#fff1f2', end: '#ffffff' },
-      bgDark: { start: '#220812', middle: '#0e0308', end: '#040002' },
+      name: 'Obsidian',
+      primary: '#8b5cf6',
+      accent: '#c084fc',
+      shades: { 50: '#f5f3ff', 100: '#ede9fe', 200: '#ddd6fe', 300: '#c4b5fd', 400: '#a78bfa', 500: '#8b5cf6', 600: '#7c3aed', 700: '#6d28d9', 800: '#5b21b6', 900: '#4c1d95' },
+      bgLight: { start: '#ddd6fe', middle: '#f1f5f9', end: '#ffffff' },
+      bgDark: { start: '#0d061c', middle: '#05020d', end: '#000002' },
       font: "'Space Grotesk', sans-serif",
-      radius: '14px',
-      btnRadius: '8px',
-      glow: '0 0 18px rgba(251, 113, 133, 0.4)',
-      speedMultiplier: '0.7'
+      radius: '18px',
+      btnRadius: '10px',
+      glow: '0 0 30px rgba(139, 92, 246, 0.55), 0 0 56px rgba(192, 132, 252, 0.25)',
+      speedMultiplier: '1.0'
+    },
+    {
+      name: 'InfinityVoid',
+      primary: '#38bdf8',
+      accent: '#818cf8',
+      shades: { 50: '#f0f9ff', 100: '#e0f2fe', 200: '#bae6fd', 300: '#7dd3fc', 400: '#38bdf8', 500: '#0284c7', 600: '#0369a1', 700: '#1d4ed8', 800: '#1e3a8a', 900: '#0f172a' },
+      bgLight: { start: '#bae6fd', middle: '#e0e7ff', end: '#f8faff' },
+      bgDark: { start: '#03152e', middle: '#0b0a2a', end: '#010107' },
+      font: "'Outfit', sans-serif",
+      radius: '22px',
+      btnRadius: '14px',
+      glow: '0 0 34px rgba(56, 189, 248, 0.55), 0 0 68px rgba(129, 140, 248, 0.3)',
+      speedMultiplier: '0.75'
+    },
+    {
+      name: 'SunBreathing',
+      primary: '#dc2626',
+      accent: '#f59e0b',
+      shades: { 50: '#fef2f2', 100: '#fee2e2', 200: '#fecaca', 300: '#fca5a5', 400: '#f87171', 500: '#dc2626', 600: '#b91c1c', 700: '#991b1b', 800: '#7f1d1d', 900: '#450a0a' },
+      bgLight: { start: '#fecaca', middle: '#fef3c7', end: '#fffbf5' },
+      bgDark: { start: '#2d0606', middle: '#1c0b02', end: '#060101' },
+      font: "'Cinzel', serif",
+      radius: '20px',
+      btnRadius: '12px',
+      glow: '0 0 34px rgba(220, 38, 38, 0.6), 0 0 68px rgba(245, 158, 11, 0.32)',
+      speedMultiplier: '0.75'
+    },
+    {
+      name: 'ShadowMonarch',
+      primary: '#7c3aed',
+      accent: '#3b82f6',
+      shades: { 50: '#f5f3ff', 100: '#ede9fe', 200: '#ddd6fe', 300: '#c4b5fd', 400: '#a78bfa', 500: '#7c3aed', 600: '#6d28d9', 700: '#5b21b6', 800: '#3b0764', 900: '#1e1b4b' },
+      bgLight: { start: '#ddd6fe', middle: '#dbeafe', end: '#f8f7ff' },
+      bgDark: { start: '#120329', middle: '#04081c', end: '#000003' },
+      font: "'Outfit', sans-serif",
+      radius: '18px',
+      btnRadius: '12px',
+      glow: '0 0 36px rgba(124, 58, 237, 0.62), 0 0 70px rgba(59, 130, 246, 0.3)',
+      speedMultiplier: '0.75'
+    },
+    {
+      name: 'Amber',
+      primary: '#f59e0b',
+      accent: '#eab308',
+      shades: { 50: '#fffbeb', 100: '#fef3c7', 200: '#fde68a', 300: '#fcd34d', 400: '#fbbf24', 500: '#f59e0b', 600: '#d97706', 700: '#b45309', 800: '#92400e', 900: '#78350f' },
+      bgLight: { start: '#fde68a', middle: '#fef3c7', end: '#fffdf7' },
+      bgDark: { start: '#211300', middle: '#110a00', end: '#050200' },
+      font: "'Cinzel', serif",
+      radius: '20px',
+      btnRadius: '14px',
+      glow: '0 0 30px rgba(245, 158, 11, 0.5), 0 0 60px rgba(234, 179, 8, 0.2)',
+      speedMultiplier: '0.75'
+    },
+    {
+      name: 'Amethyst',
+      primary: '#8b5cf6',
+      accent: '#6366f1',
+      shades: { 50: '#f5f3ff', 100: '#ede9fe', 200: '#ddd6fe', 300: '#c4b5fd', 400: '#a78bfa', 500: '#8b5cf6', 600: '#7c3aed', 700: '#6d28d9', 800: '#5b21b6', 900: '#4c1d95' },
+      bgLight: { start: '#ddd6fe', middle: '#ede9fe', end: '#faf8ff' },
+      bgDark: { start: '#160d33', middle: '#080518', end: '#020106' },
+      font: "'Outfit', sans-serif",
+      radius: '18px',
+      btnRadius: '12px',
+      glow: '0 0 28px rgba(139, 92, 246, 0.5)',
+      speedMultiplier: '0.8'
     },
     {
       name: 'Cyber',
       primary: '#22d3ee',
       accent: '#a78bfa',
       shades: { 50: '#ecfeff', 100: '#cffafe', 200: '#a5f3fc', 300: '#67e8f9', 400: '#22d3ee', 500: '#06b6d4', 600: '#0891b2', 700: '#0e7490', 800: '#155e75', 900: '#164e63' },
-      bgLight: { start: '#cffafe', middle: '#ecfeff', end: '#ffffff' },
-      bgDark: { start: '#061320', middle: '#030910', end: '#010305' },
+      bgLight: { start: '#a5f3fc', middle: '#e0f2fe', end: '#f8feff' },
+      bgDark: { start: '#061829', middle: '#030b14', end: '#010305' },
       font: "'Share Tech Mono', monospace",
       radius: '20px',
       btnRadius: '14px',
-      glow: '0 0 30px rgba(34, 211, 238, 0.45), 0 0 60px rgba(167, 139, 250, 0.15)',
-      speedMultiplier: '0.9'
+      glow: '0 0 32px rgba(34, 211, 238, 0.5), 0 0 62px rgba(167, 139, 250, 0.22)',
+      speedMultiplier: '0.85'
+    },
+    {
+      name: 'Crimson',
+      primary: '#e11d48',
+      accent: '#f43f5e',
+      shades: { 50: '#fff1f2', 100: '#ffe4e6', 200: '#fecdd3', 300: '#fda4af', 400: '#fb7185', 500: '#e11d48', 600: '#be123c', 700: '#9f1239', 800: '#881337', 900: '#4c0519' },
+      bgLight: { start: '#fecdd3', middle: '#ffe4e6', end: '#fff8f9' },
+      bgDark: { start: '#24040c', middle: '#110206', end: '#040001' },
+      font: "'Outfit', sans-serif",
+      radius: '20px',
+      btnRadius: '14px',
+      glow: '0 0 30px rgba(244, 63, 94, 0.5), 0 0 60px rgba(225, 29, 72, 0.2)',
+      speedMultiplier: '0.75'
+    },
+    {
+      name: 'Mint',
+      primary: '#2dd4bf',
+      accent: '#10b981',
+      shades: { 50: '#f0fdfa', 100: '#ccfbf1', 200: '#99f6e4', 300: '#5eead4', 400: '#2dd4bf', 500: '#14b8a6', 600: '#0d9488', 700: '#0f766e', 800: '#115e59', 900: '#134e4a' },
+      bgLight: { start: '#99f6e4', middle: '#ccfbf1', end: '#f4fffd' },
+      bgDark: { start: '#021e14', middle: '#010d08', end: '#000302' },
+      font: "'Space Grotesk', sans-serif",
+      radius: '20px',
+      btnRadius: '14px',
+      glow: '0 0 30px rgba(45, 212, 191, 0.45), 0 0 60px rgba(16, 185, 129, 0.2)',
+      speedMultiplier: '0.8'
     }
   ];
 
   const [themeColor, setThemeColor] = useState(() => {
-    return localStorage.getItem('theme-color') || 'Ocean';
+    return localStorage.getItem('theme-color') || 'Emerald';
   });
   const [customColor, setCustomColor] = useState(() => {
     return localStorage.getItem('custom-theme-color') || '#6366f1';
@@ -443,13 +495,16 @@ const Layout = () => {
   const themeMenuRef = useRef(null);
 
   const applyThemeColor = (themeName) => {
+    const resolvedInput = themeName || 'Emerald';
     let selected;
-    if (themeName === 'Custom') {
+    if (resolvedInput === 'Custom') {
       const savedCustom = localStorage.getItem('custom-theme-color') || customColor;
       selected = generateThemeFromHex(savedCustom);
     } else {
-      selected = themes.find(t => t.name === themeName) || themes[0];
+      selected = themes.find(t => t.name === resolvedInput) || themes[0];
     }
+    const resolvedName = selected.name || resolvedInput;
+    document.documentElement.setAttribute('data-theme', resolvedName);
     document.documentElement.style.setProperty('--color-theme-primary', selected.primary);
     document.documentElement.style.setProperty('--color-theme-accent', selected.accent);
     
@@ -492,8 +547,8 @@ const Layout = () => {
     document.documentElement.style.setProperty('--dark-bg-gradient-middle', selected.bgDark.middle);
     document.documentElement.style.setProperty('--dark-bg-gradient-end', selected.bgDark.end);
     
-    localStorage.setItem('theme-color', themeName);
-    setThemeColor(themeName);
+    localStorage.setItem('theme-color', resolvedName);
+    setThemeColor(resolvedName);
   };
 
   const handleCustomColorChange = (hex) => {
@@ -660,6 +715,7 @@ const Layout = () => {
   const [currentAccessType, setCurrentAccessType] = useState(() => initialCachedStudent?.currentAccessType || 'on-site');
   const [checkInAccess, setCheckInAccess] = useState(() => initialCachedStudent?.checkInAccess || { hasAccess: false, accessType: null });
   const [attendanceLimits, setAttendanceLimits] = useState(() => initialCachedStudent?.attendanceLimits || null);
+  const [failedAvatarSrcs, setFailedAvatarSrcs] = useState({});
   const currentAccessTypeRef = useRef('on-site');
   useEffect(() => { currentAccessTypeRef.current = currentAccessType; }, [currentAccessType]);
   const [isSyncing, setIsSyncing] = useState(user?.role === 'student');
@@ -685,17 +741,27 @@ const Layout = () => {
   const syncRetryCountRef = useRef(0);
 
   useEffect(() => {
-    const savedTheme = localStorage.getItem('theme-color') || user?.currentTheme || 'Emerald';
-    if (gamificationData?.currentTheme) {
-      applyThemeColor(gamificationData.currentTheme);
+    if (gamificationData) {
+      applyThemeColor(gamificationData.currentTheme || 'Emerald');
     } else {
+      const savedTheme = localStorage.getItem('theme-color') || user?.currentTheme || 'Emerald';
       applyThemeColor(savedTheme);
     }
-  }, [gamificationData?.currentTheme, user?.currentTheme]);
+  }, [gamificationData, gamificationData?.currentTheme, user?.currentTheme]);
+
+  useEffect(() => {
+    const handleShopThemeChange = (e) => {
+      const nextTheme = e?.detail?.theme || 'Emerald';
+      applyThemeColor(nextTheme);
+      setGamificationData(prev => (prev ? { ...prev, currentTheme: nextTheme } : prev));
+    };
+    window.addEventListener('ssms-theme-change', handleShopThemeChange);
+    return () => window.removeEventListener('ssms-theme-change', handleShopThemeChange);
+  }, []);
 
   useEffect(() => {
     if (user?.role === 'mentor') {
-      document.title = 'SSMS - Saran Students Management System';
+      document.title = "SRSMS - SaRu Student's Management System";
       return;
     }
     if (customPanelName && customPanelSubheading) {
@@ -703,7 +769,7 @@ const Layout = () => {
     } else if (customPanelName) {
       document.title = customPanelName;
     } else {
-      document.title = 'SSMS (Saran Students Management System)';
+      document.title = "SRSMS - SaRu Student's Management System";
     }
   }, [user?.role, customPanelName, customPanelSubheading]);
 
@@ -1064,7 +1130,13 @@ const Layout = () => {
     if (location.pathname.startsWith('/enrollments')) updateSeen('joins', joinsCount);
     if (location.pathname.startsWith('/leaves')) updateSeen('leaves', leavesCount);
     if (location.pathname.startsWith('/access-logs')) updateSeen('disciplinaryAppeals', disciplinaryAppealsCount);
-    if (location.pathname.startsWith('/cluster-requests')) updateSeen('clusterRequests', clusterRequestsCount);
+    if (
+      location.pathname.startsWith('/cluster-requests') ||
+      location.pathname.startsWith('/cluster-applications') ||
+      location.pathname.startsWith('/clusters')
+    ) {
+      updateSeen('clusterRequests', clusterRequestsCount);
+    }
   }, [location.pathname, pendingCount, chatCount, joinsCount, leavesCount, disciplinaryAppealsCount, clusterRequestsCount, seenCounts]);
 
   // Global Click Sound & Particle Effect Listener
@@ -1860,7 +1932,7 @@ const Layout = () => {
       showGlossyNotification({
         typeLabel: 'Coins Received',
         title: `+${data.amount} Coins`,
-        subtitle: data.sender?.name || 'SSMS Rewards',
+        subtitle: data.sender?.name || 'SRSMS Rewards',
         text: data.reason || `${data.sender?.name || 'A friend'} shared ${data.amount} gamification coins with you!`,
         iconLetter: <GoldCoinIcon size={22} />,
         gradient: 'linear-gradient(135deg, #f59e0b, #d97706)',
@@ -1940,6 +2012,22 @@ const Layout = () => {
     const handleCheckInAccessUpdated = () => {
       syncAttendanceSession();
     };
+    const handleClustersUpdated = (payload) => {
+      syncAttendanceSession();
+      if (user?.role === 'student' && payload?.resetAll) {
+        playNotifSound('announcement');
+        showGlossyNotification({
+          typeLabel: 'Cluster Reset',
+          title: 'Re-Apply for Your Cluster',
+          subtitle: 'Updated by Mentor',
+          text: 'Your batch mentor reset cluster assignments. Open My Batches to select and apply for your cluster.',
+          iconLetter: '🔄',
+          gradient: 'linear-gradient(135deg, #4f46e5, #0ea5e9)',
+          actionText: 'Open My Batches',
+          onConfirm: () => navigate('/student/batches')
+        });
+      }
+    };
     const handleTempAccessUpdated = (payload) => {
       refreshUser?.();
       syncAttendanceSession();
@@ -1958,17 +2046,44 @@ const Layout = () => {
     };
     socket.on('checkin-access-updated', handleCheckInAccessUpdated);
     socket.on('checkin_access_updated', handleCheckInAccessUpdated);
+    socket.on('mobile-collection-updated', handleCheckInAccessUpdated);
     socket.on('daily-workload-updated', handleCheckInAccessUpdated);
     socket.on('attendance_policy_updated', handleCheckInAccessUpdated);
     socket.on('attendance_updated', handleCheckInAccessUpdated);
-    socket.on('clusters_updated', handleCheckInAccessUpdated);
+    socket.on('clusters_updated', handleClustersUpdated);
     socket.on('temp-access-updated', handleTempAccessUpdated);
 
-    const handleClusterRequestSync = () => {
+    const handleClusterRequestSync = (payload) => {
       if (user?.role === 'admin' || user?.role === 'mentor') {
         fetchCounts();
       } else {
         handleCheckInAccessUpdated();
+        fetchCounts();
+        const reqObj = payload?.request;
+        if (payload?.status && reqObj) {
+          const isApproved = payload.status === 'approved';
+          const isChange = reqObj.requestType === 'preference_update' || reqObj.requestType === 'shift';
+          const pct = reqObj.approvedPreferences?.workloadPercent || reqObj.requestedPreferences?.workloadPercent || 100;
+          const clusterName = reqObj.targetClusterNameSnapshot || reqObj.targetClusterId?.name || 'Cluster';
+          playNotifSound(isApproved ? 'task_graded' : 'announcement');
+          showGlossyNotification({
+            typeLabel: isApproved
+              ? (isChange ? 'Preference Change Approved' : 'Preferences Approved')
+              : 'Preference Rejected',
+            title: isApproved
+              ? (isChange ? `Preference Change Approved (${pct}%)` : `${clusterName} Approved (${pct}%)`)
+              : `${clusterName} Request Rejected`,
+            subtitle: reqObj.batchId?.batchName || 'Cluster Workload',
+            text: isApproved
+              ? `Active workload rules (${pct}%)${reqObj.effectiveFromDateStr ? ` take effect ${reqObj.effectiveFromDateStr}` : ' are updated'}.`
+              : (reqObj.reviewNote || 'Your cluster preference request was rejected by mentor.'),
+            iconLetter: isApproved ? '✅' : '⚠️',
+            gradient: isApproved
+              ? 'linear-gradient(135deg, #10b981, #059669)'
+              : 'linear-gradient(135deg, #e11d48, #f59e0b)',
+            route: '/student/tasks'
+          });
+        }
       }
     };
     socket.on('cluster_request_created', handleClusterRequestSync);
@@ -1988,10 +2103,11 @@ const Layout = () => {
       socket.off('task-graded', handleTaskGraded);
       socket.off('checkin-access-updated', handleCheckInAccessUpdated);
       socket.off('checkin_access_updated', handleCheckInAccessUpdated);
+      socket.off('mobile-collection-updated', handleCheckInAccessUpdated);
       socket.off('daily-workload-updated', handleCheckInAccessUpdated);
       socket.off('attendance_policy_updated', handleCheckInAccessUpdated);
       socket.off('attendance_updated', handleCheckInAccessUpdated);
-      socket.off('clusters_updated', handleCheckInAccessUpdated);
+      socket.off('clusters_updated', handleClustersUpdated);
       socket.off('temp-access-updated', handleTempAccessUpdated);
     };
   }, [socket, user, location.pathname, navigate, fetchCounts, syncAttendanceSession]);
@@ -2128,12 +2244,14 @@ const Layout = () => {
     {
       label: 'Academic',
       links: [
+        { name: 'SaRu AI Workload', path: '/workload-dashboard', icon: <SaruAiAvatar size={20} /> },
         { name: 'Task Management', path: '/tasks', icon: <FileText size={20} /> },
         { name: 'Review Submissions', path: '/reviews', icon: <CheckCircle size={20} />, badge: getBadge('reviews', pendingCount) },
         { name: 'LeetCode Challenges', path: '/leetcode', icon: <Code size={20} /> },
         { name: 'Quiz Tests', path: '/quizzes', icon: <ClipboardCheck size={20} /> },
         { name: 'Mock Drives', path: '/mock-drives', icon: <Briefcase size={20} /> },
         { name: 'Leaderboard', path: '/student/leaderboard', icon: <Trophy size={20} /> },
+        { name: 'Cluster Leaderboard', path: '/student/cluster-leaderboard', icon: <Layers size={20} /> },
         { name: 'Study Notes', path: '/admin/notes', icon: <BookOpen size={20} /> },
         { name: 'Syllabus Tracker', path: '/syllabus-tracker', icon: <BookOpen size={20} /> },
       ]
@@ -2143,6 +2261,7 @@ const Layout = () => {
       links: [
         { name: 'Mentor Management', path: '/mentors', icon: <UserCheck size={20} /> },
         { name: 'Batch & Student Setup', path: '/batches', icon: <BookOpen size={20} /> },
+        { name: 'Cluster Management', path: '/clusters', icon: <Layers size={20} />, badge: getBadge('clusterRequests', clusterRequestsCount) },
         { name: 'Student Directory', path: '/students', icon: <Users size={20} /> },
         { name: 'Task Tracker', path: '/batch-tracker', icon: <BookOpen size={20} /> },
         { name: 'Gamification Shop Management', path: '/admin/gamification', icon: <Gamepad2 size={20} /> },
@@ -2155,13 +2274,15 @@ const Layout = () => {
         { name: 'Attendance', path: '/attendance-logs', icon: <Clock size={20} /> },
         { name: 'Classroom Attendance', path: '/classroom-attendance', icon: <Users size={20} /> },
         { name: 'Check-In Permissions', path: '/checkin-permissions', icon: <ShieldCheck size={20} /> },
+        { name: 'Mobile Collection', path: '/mobile-collection', icon: <Smartphone size={20} /> },
         { name: 'Attendance Tracker', path: '/attendance-tracker', icon: <Clock size={20} /> },
         { name: 'Performance Reports', path: '/performance-reports', icon: <BarChart3 size={20} /> },
-        { name: 'Cluster Requests', path: '/cluster-requests', icon: <Layers size={20} />, badge: getBadge('clusterRequests', clusterRequestsCount) },
+        { name: 'Cluster Applications', path: '/cluster-applications', icon: <Layers size={20} />, badge: getBadge('clusterRequests', clusterRequestsCount) },
         { name: 'Leave Requests', path: '/leaves', icon: <Calendar size={20} />, badge: getBadge('leaves', leavesCount) },
         { name: 'Batch Chat', path: '/chat', icon: <MessageCircle size={20} />, badge: getBadge('chats', chatCount) },
         { name: 'Activity Logs', path: '/activity-logs', icon: <Activity size={20} /> },
         { name: 'Disciplinary & Appeals', path: '/access-logs', icon: <ShieldAlert size={20} />, badge: getBadge('disciplinaryAppeals', disciplinaryAppealsCount) },
+        { name: 'SR Bank', path: '/mentor-treasury', icon: <Landmark size={20} /> },
         { name: 'Rules & Regulations', path: '/rules-regulations', icon: <Scale size={20} /> },
       ]
     },
@@ -2179,17 +2300,20 @@ const Layout = () => {
       links: [
         { name: 'Dashboard', path: '/', icon: <LayoutDashboard size={20} /> },
         { name: 'Disciplinary & Appeals', path: '/access-logs', icon: <ShieldAlert size={20} />, badge: getBadge('disciplinaryAppeals', disciplinaryAppealsCount) },
+        { name: 'SR Bank', path: '/mentor-treasury', icon: <Landmark size={20} /> },
       ]
     },
     {
       label: 'Academic',
       links: [
+        { name: 'SaRu AI Workload', path: '/workload-dashboard', icon: <SaruAiAvatar size={20} /> },
         { name: 'Task Management', path: '/tasks', icon: <FileText size={20} /> },
         { name: 'Review Submissions', path: '/reviews', icon: <CheckCircle size={20} />, badge: getBadge('reviews', pendingCount) },
         { name: 'LeetCode Challenges', path: '/leetcode', icon: <Code size={20} /> },
         { name: 'Quiz Tests', path: '/quizzes', icon: <ClipboardCheck size={20} /> },
         { name: 'Mock Drives', path: '/mock-drives', icon: <Briefcase size={20} /> },
         { name: 'Leaderboard', path: '/student/leaderboard', icon: <Trophy size={20} /> },
+        { name: 'Cluster Leaderboard', path: '/student/cluster-leaderboard', icon: <Layers size={20} /> },
         { name: 'Study Notes', path: '/admin/notes', icon: <BookOpen size={20} /> },
         { name: 'Syllabus Tracker', path: '/syllabus-tracker', icon: <BookOpen size={20} /> },
       ]
@@ -2198,6 +2322,7 @@ const Layout = () => {
       label: 'Management',
       links: [
         { name: 'My Assigned Batches', path: '/batches', icon: <BookOpen size={20} /> },
+        { name: 'Cluster Management', path: '/clusters', icon: <Layers size={20} />, badge: getBadge('clusterRequests', clusterRequestsCount) },
         { name: 'Batch Students', path: '/students', icon: <Users size={20} /> },
         { name: 'Task Tracker', path: '/batch-tracker', icon: <BookOpen size={20} /> },
         { name: 'Gamification Hub (Free)', path: '/student/wardrobe', icon: <Gamepad2 size={20} /> },
@@ -2209,9 +2334,10 @@ const Layout = () => {
         { name: 'Attendance Logs', path: '/attendance-logs', icon: <Clock size={20} /> },
         { name: 'Classroom Attendance', path: '/classroom-attendance', icon: <Users size={20} /> },
         { name: 'Check-In Permissions', path: '/checkin-permissions', icon: <ShieldCheck size={20} /> },
+        { name: 'Mobile Collection', path: '/mobile-collection', icon: <Smartphone size={20} /> },
         { name: 'Attendance Tracker', path: '/attendance-tracker', icon: <Clock size={20} /> },
         { name: 'Performance Reports', path: '/performance-reports', icon: <BarChart3 size={20} /> },
-        { name: 'Cluster Requests', path: '/cluster-requests', icon: <Layers size={20} />, badge: getBadge('clusterRequests', clusterRequestsCount) },
+        { name: 'Cluster Applications', path: '/cluster-applications', icon: <Layers size={20} />, badge: getBadge('clusterRequests', clusterRequestsCount) },
         { name: 'Leave Requests', path: '/leaves', icon: <Calendar size={20} />, badge: getBadge('leaves', leavesCount) },
         { name: 'Batch Chat', path: '/chat', icon: <MessageCircle size={20} />, badge: getBadge('chats', chatCount) },
         { name: 'Activity Logs', path: '/activity-logs', icon: <Activity size={20} /> },
@@ -2231,7 +2357,9 @@ const Layout = () => {
       label: 'Main',
       links: [
         { name: 'Dashboard', path: '/student', icon: <LayoutDashboard size={20} /> },
+        { name: 'Mobile Collection', path: '/student/mobile-collection', icon: <Smartphone size={20} /> },
         { name: 'Gamification Hub', path: '/student/wardrobe', icon: <Gamepad2 size={20} /> },
+        { name: 'SR Bank of India', path: '/student/bank', icon: <Landmark size={20} /> },
         { name: 'Rules & Regulations', path: '/rules-regulations', icon: <Scale size={20} /> },
         { name: 'Disciplinary Records', path: '/student/disciplinary', icon: <ShieldAlert size={20} /> },
       ]
@@ -2253,6 +2381,7 @@ const Layout = () => {
         { name: 'My Grades', path: '/student/grades', icon: <CheckCircle size={20} /> },
         { name: 'Mock Drives', path: '/student/grades?tab=mockDrives', icon: <Briefcase size={20} /> },
         { name: 'Leaderboard', path: '/student/leaderboard', icon: <Trophy size={20} /> },
+        { name: 'Cluster Leaderboard', path: '/student/cluster-leaderboard', icon: <Layers size={20} /> },
         { name: 'Attendance Tracker', path: '/attendance-tracker', icon: <Clock size={20} /> },
       ]
     },
@@ -2342,142 +2471,35 @@ const Layout = () => {
 
   return (
     <div className={`transition-colors duration-500 flex bg-transparent relative ${location.pathname.includes('/chat') ? 'h-screen overflow-hidden' : 'min-h-screen'}`}>
-      {/* Premium Theme Card Shimmer & Legibility Style Overrides */}
-      {['Amber', 'Cyber', 'Crimson', 'Mint'].includes(themeColor) && (() => {
-        let cardBgDark, cardBgLight, borderColor, borderColorLight, shimmerColor, highlightDark, highlightLight, glassBgDark, glassBgLight, buttonGradient, glowShadow;
-        
-        if (themeColor === 'Amber') {
-          cardBgDark = 'linear-gradient(135deg, rgba(24, 16, 4, 0.8) 0%, rgba(13, 8, 2, 0.9) 100%)';
-          cardBgLight = 'linear-gradient(135deg, rgba(255, 252, 245, 0.9) 0%, rgba(254, 243, 205, 0.8) 100%)';
-          borderColor = 'rgba(245, 158, 11, 0.3)';
-          borderColorLight = 'rgba(217, 119, 6, 0.35)';
-          shimmerColor = 'rgba(251, 191, 36, 0.2)';
-          highlightDark = '#fbbf24';
-          highlightLight = '#b45309';
-          glassBgDark = 'rgba(20, 13, 3, 0.55)';
-          glassBgLight = 'rgba(254, 243, 202, 0.45)';
-          buttonGradient = 'linear-gradient(135deg, #f59e0b, #d97706)';
-          glowShadow = '0 0 30px rgba(245, 158, 11, 0.45), 0 0 60px rgba(234, 179, 8, 0.15)';
-        } else if (themeColor === 'Cyber') {
-          cardBgDark = 'linear-gradient(135deg, rgba(4, 16, 24, 0.8) 0%, rgba(2, 8, 13, 0.9) 100%)';
-          cardBgLight = 'linear-gradient(135deg, rgba(245, 253, 255, 0.9) 0%, rgba(207, 250, 254, 0.8) 100%)';
-          borderColor = 'rgba(34, 211, 238, 0.3)';
-          borderColorLight = 'rgba(8, 145, 178, 0.35)';
-          shimmerColor = 'rgba(34, 211, 238, 0.2)';
-          highlightDark = '#22d3ee';
-          highlightLight = '#0891b2';
-          glassBgDark = 'rgba(3, 13, 20, 0.55)';
-          glassBgLight = 'rgba(207, 250, 254, 0.45)';
-          buttonGradient = 'linear-gradient(135deg, #22d3ee, #0891b2)';
-          glowShadow = '0 0 30px rgba(34, 211, 238, 0.45), 0 0 60px rgba(167, 139, 250, 0.15)';
-        } else if (themeColor === 'Crimson') {
-          cardBgDark = 'linear-gradient(135deg, rgba(24, 4, 10, 0.8) 0%, rgba(13, 2, 5, 0.9) 100%)';
-          cardBgLight = 'linear-gradient(135deg, rgba(255, 245, 247, 0.9) 0%, rgba(254, 228, 232, 0.8) 100%)';
-          borderColor = 'rgba(225, 29, 72, 0.3)';
-          borderColorLight = 'rgba(225, 29, 72, 0.35)';
-          shimmerColor = 'rgba(244, 63, 94, 0.2)';
-          highlightDark = '#f43f5e';
-          highlightLight = '#be123c';
-          glassBgDark = 'rgba(20, 3, 10, 0.55)';
-          glassBgLight = 'rgba(254, 228, 232, 0.45)';
-          buttonGradient = 'linear-gradient(135deg, #f43f5e, #be123c)';
-          glowShadow = '0 0 30px rgba(244, 63, 94, 0.45), 0 0 60px rgba(225, 29, 72, 0.15)';
-        } else if (themeColor === 'Mint') {
-          cardBgDark = 'linear-gradient(135deg, rgba(4, 24, 16, 0.8) 0%, rgba(2, 13, 8, 0.9) 100%)';
-          cardBgLight = 'linear-gradient(135deg, rgba(240, 253, 250, 0.9) 0%, rgba(204, 251, 241, 0.8) 100%)';
-          borderColor = 'rgba(45, 212, 191, 0.3)';
-          borderColorLight = 'rgba(13, 148, 136, 0.35)';
-          shimmerColor = 'rgba(45, 212, 191, 0.2)';
-          highlightDark = '#2dd4bf';
-          highlightLight = '#0d9488';
-          glassBgDark = 'rgba(3, 20, 13, 0.55)';
-          glassBgLight = 'rgba(204, 251, 241, 0.45)';
-          buttonGradient = 'linear-gradient(135deg, #2dd4bf, #0d9488)';
-          glowShadow = '0 0 30px rgba(45, 212, 191, 0.45), 0 0 60px rgba(16, 185, 129, 0.15)';
-        }
+      {/* Signature Theme Card Shimmer, Surface Tint & Button Glow Overrides across ALL Equipped Themes */}
+      {themeColor && themeColor !== 'Emerald' && themeColor !== 'Custom' && (() => {
+        const activeThemeObj = themes.find(t => t.name === themeColor) || themes[0];
+        const p = activeThemeObj.primary;
+        const a = activeThemeObj.accent;
+        const dkStart = activeThemeObj.bgDark.start;
+        const dkMid = activeThemeObj.bgDark.middle;
+        const ltStart = activeThemeObj.bgLight.start;
+        const ltMid = activeThemeObj.bgLight.middle;
 
         return (
           <style>{`
-            /* Dark Mode: Make premium cards look beautiful glassmorphic */
-            .dark [class*="bg-gradient-to-br"][class*="from-primary-"],
-            .dark [class*="bg-gradient-to-br"][class*="from-amber-500"],
-            .dark [class*="bg-gradient-to-br"][class*="from-emerald-"] {
-              background: ${cardBgDark} !important;
-              border: 1px solid ${borderColor} !important;
-              box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.7), 0 0 25px ${borderColor.replace('0.3', '0.12')} !important;
+            .dark .glass-panel {
+              background: linear-gradient(145deg, color-mix(in srgb, ${dkStart} 72%, rgba(15, 23, 42, 0.72)) 0%, color-mix(in srgb, ${dkMid} 84%, rgba(2, 6, 23, 0.85)) 100%) !important;
+              border-color: color-mix(in srgb, ${p} 34%, rgba(255, 255, 255, 0.12)) !important;
+              box-shadow: 0 12px 34px -8px rgba(0, 0, 0, 0.6), 0 0 22px color-mix(in srgb, ${p} 18%, transparent) !important;
+            }
+            .glass-panel {
+              background: linear-gradient(145deg, rgba(255, 255, 255, 0.84) 0%, color-mix(in srgb, ${ltMid} 70%, rgba(255, 255, 255, 0.88)) 100%) !important;
+              border-color: color-mix(in srgb, ${p} 32%, rgba(255, 255, 255, 0.75)) !important;
+              box-shadow: 0 10px 30px -10px color-mix(in srgb, ${p} 22%, rgba(15, 23, 42, 0.08)) !important;
+            }
+            [class*="bg-gradient-to-br"][class*="from-primary-"] {
+              background: linear-gradient(135deg, ${p}, ${a}) !important;
+              box-shadow: 0 12px 32px -8px color-mix(in srgb, ${p} 48%, transparent) !important;
               position: relative !important;
               overflow: hidden !important;
             }
-
-            /* Light Mode: Make premium cards look beautiful glassmorphic */
-            [class*="bg-gradient-to-br"][class*="from-primary-"],
-            [class*="bg-gradient-to-br"][class*="from-amber-500"],
-            [class*="bg-gradient-to-br"][class*="from-emerald-"] {
-              background: ${cardBgLight} !important;
-              border: 1px solid ${borderColorLight} !important;
-              box-shadow: 0 10px 30px -10px rgba(180, 83, 9, 0.08), 0 0 20px ${borderColor.replace('0.3', '0.08')} !important;
-              position: relative !important;
-              overflow: hidden !important;
-            }
-
-            /* Ensure text color inside light-mode cards has maximum contrast */
-            [class*="bg-gradient-to-br"][class*="from-primary-"] h3,
-            [class*="bg-gradient-to-br"][class*="from-primary-"] p,
-            [class*="bg-gradient-to-br"][class*="from-primary-"] span,
-            [class*="bg-gradient-to-br"][class*="from-primary-"] div,
-            [class*="bg-gradient-to-br"][class*="from-amber-500"] h3,
-            [class*="bg-gradient-to-br"][class*="from-amber-500"] p,
-            [class*="bg-gradient-to-br"][class*="from-amber-500"] span,
-            [class*="bg-gradient-to-br"][class*="from-amber-500"] div,
-            [class*="bg-gradient-to-br"][class*="from-emerald-"] h3,
-            [class*="bg-gradient-to-br"][class*="from-emerald-"] p,
-            [class*="bg-gradient-to-br"][class*="from-emerald-"] span,
-            [class*="bg-gradient-to-br"][class*="from-emerald-"] div {
-              color: #1e293b !important;
-            }
-
-            /* Reset text colors in Dark Mode */
-            .dark [class*="bg-gradient-to-br"][class*="from-primary-"] h3,
-            .dark [class*="bg-gradient-to-br"][class*="from-primary-"] p,
-            .dark [class*="bg-gradient-to-br"][class*="from-primary-"] span,
-            .dark [class*="bg-gradient-to-br"][class*="from-primary-"] div,
-            .dark [class*="bg-gradient-to-br"][class*="from-amber-500"] h3,
-            .dark [class*="bg-gradient-to-br"][class*="from-amber-500"] p,
-            .dark [class*="bg-gradient-to-br"][class*="from-amber-500"] span,
-            .dark [class*="bg-gradient-to-br"][class*="from-amber-500"] div,
-            .dark [class*="bg-gradient-to-br"][class*="from-emerald-"] h3,
-            .dark [class*="bg-gradient-to-br"][class*="from-emerald-"] p,
-            .dark [class*="bg-gradient-to-br"][class*="from-emerald-"] span,
-            .dark [class*="bg-gradient-to-br"][class*="from-emerald-"] div {
-              color: #ffffff !important;
-            }
-
-            /* Style labels/subtext in Light Mode */
-            [class*="bg-gradient-to-br"][class*="from-primary-"] [class*="text-primary-"],
-            [class*="bg-gradient-to-br"][class*="from-primary-"] [class*="text-emerald-"],
-            [class*="bg-gradient-to-br"][class*="from-primary-"] [class*="text-indigo-"],
-            [class*="bg-gradient-to-br"][class*="from-primary-"] [class*="text-teal-"],
-            [class*="bg-gradient-to-br"][class*="from-primary-"] [class*="text-purple-"],
-            [class*="bg-gradient-to-br"][class*="from-amber-500"] [class*="text-primary-"],
-            [class*="bg-gradient-to-br"][class*="from-emerald-"] [class*="text-indigo-"] {
-              color: ${highlightLight} !important;
-            }
-
-            /* Style labels/subtext in Dark Mode */
-            .dark [class*="bg-gradient-to-br"][class*="from-primary-"] [class*="text-primary-"],
-            .dark [class*="bg-gradient-to-br"][class*="from-primary-"] [class*="text-emerald-"],
-            .dark [class*="bg-gradient-to-br"][class*="from-primary-"] [class*="text-indigo-"],
-            .dark [class*="bg-gradient-to-br"][class*="from-primary-"] [class*="text-teal-"],
-            .dark [class*="bg-gradient-to-br"][class*="from-primary-"] [class*="text-purple-"],
-            .dark [class*="bg-gradient-to-br"][class*="from-amber-500"] [class*="text-primary-"],
-            .dark [class*="bg-gradient-to-br"][class*="from-emerald-"] [class*="text-indigo-"] {
-              color: ${highlightDark} !important;
-            }
-
-            /* Individual components shine effect */
-            [class*="bg-gradient-to-br"][class*="from-primary-"]::after,
-            [class*="bg-gradient-to-br"][class*="from-amber-500"]::after,
-            [class*="bg-gradient-to-br"][class*="from-emerald-"]::after {
+            [class*="bg-gradient-to-br"][class*="from-primary-"]::after {
               content: '';
               position: absolute;
               top: 0;
@@ -2487,54 +2509,94 @@ const Layout = () => {
               background: linear-gradient(
                 90deg,
                 rgba(255, 255, 255, 0) 0%,
-                ${shimmerColor} 50%,
+                color-mix(in srgb, ${ltStart} 35%, rgba(255, 255, 255, 0.25)) 50%,
                 rgba(255, 255, 255, 0) 100%
               );
               transform: skewX(-25deg);
-              animation: card-sweeping-shine 7s infinite ease-in-out;
+              animation: card-sweeping-shine 6.5s infinite ease-in-out;
               pointer-events: none;
               z-index: 5;
             }
-
             @keyframes card-sweeping-shine {
               0% { left: -150%; }
               30% { left: 150%; }
               100% { left: 150%; }
             }
-
-            /* Dark Mode Premium overrides for General Glass Panels */
-            .dark .glass-panel {
-              background: ${glassBgDark} !important;
-              border-color: ${borderColor} !important;
-              box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.4), 0 0 20px ${borderColor.replace('0.3', '0.08')} !important;
-            }
-            
-            /* Light Mode Premium overrides for General Glass Panels */
-            .glass-panel {
-              background: ${glassBgLight} !important;
-              border-color: ${borderColorLight} !important;
-              box-shadow: 0 8px 32px 0 rgba(180, 83, 9, 0.08), 0 0 20px ${borderColor.replace('0.3', '0.1')} !important;
-            }
-
-            /* Primary buttons styling: Dynamic gradient */
             .btn-primary {
-              background: ${buttonGradient} !important;
-              border-color: ${borderColorLight} !important;
-              box-shadow: 0 4px 15px ${borderColor.replace('0.3', '0.4')} !important;
+              background: linear-gradient(135deg, ${p}, ${a}) !important;
+              border-color: color-mix(in srgb, ${a} 45%, white) !important;
+              box-shadow: 0 6px 20px -4px color-mix(in srgb, ${p} 52%, transparent) !important;
               color: #ffffff !important;
             }
             .btn-primary:hover {
-              box-shadow: 0 6px 20px ${borderColor.replace('0.3', '0.6')} !important;
+              box-shadow: ${activeThemeObj.glow || `0 8px 26px ${p}66`} !important;
             }
           `}</style>
         );
       })()}
-      {/* Background Animated Dots */}
+      {/* Background Signature Theme Atmosphere + Animated Canvas */}
       <div className="fixed inset-0 overflow-hidden pointer-events-none z-0">
-        {/* Large blurry spots */}
-        <div className="absolute top-1/4 left-1/4 w-[500px] h-[500px] bg-theme-primary/5 dark:bg-theme-primary/3 rounded-full blur-[100px] animate-float-slow"></div>
-        <div className="absolute bottom-1/3 right-1/4 w-[400px] h-[400px] bg-theme-accent/5 dark:bg-theme-accent/3 rounded-full blur-[80px] animate-float-medium"></div>
-        <div className="absolute top-1/2 right-1/3 w-[300px] h-[300px] bg-theme-primary/4 dark:bg-theme-primary/3 rounded-full blur-[60px] animate-float-fast"></div>
+        {/* Base Ambient Theme Orbs */}
+        <div className="absolute top-1/4 left-1/4 w-[520px] h-[520px] bg-theme-primary/10 dark:bg-theme-primary/10 rounded-full blur-[110px] animate-float-slow"></div>
+        <div className="absolute bottom-1/4 right-1/5 w-[440px] h-[440px] bg-theme-accent/10 dark:bg-theme-accent/10 rounded-full blur-[90px] animate-float-medium"></div>
+        <div className="absolute top-1/2 right-1/3 w-[320px] h-[320px] bg-theme-primary/8 dark:bg-theme-primary/8 rounded-full blur-[70px] animate-float-fast"></div>
+
+        {/* Theme-Specific Signature Effects */}
+        {(themeColor === 'Aurora' || themeColor === 'Mint') && (
+          <>
+            <div className="absolute -top-32 -left-24 w-[85vw] h-[360px] rounded-full blur-[95px] opacity-45 dark:opacity-55 animate-aurora-1" style={{ background: 'linear-gradient(110deg, rgba(20,184,166,0.42), rgba(56,189,248,0.32), rgba(168,85,247,0.38))' }} />
+            <div className="absolute top-1/3 -right-28 w-[70vw] h-[300px] rounded-full blur-[110px] opacity-35 dark:opacity-45 animate-aurora-2" style={{ background: 'linear-gradient(110deg, rgba(168,85,247,0.34), rgba(16,185,129,0.32), rgba(34,211,238,0.28))' }} />
+          </>
+        )}
+
+        {(themeColor === 'NeonTokyo' || themeColor === 'Cyber') && (
+          <>
+            <div className="absolute inset-0 theme-cyber-grid opacity-55 dark:opacity-75" />
+            <div className="absolute inset-x-0 h-[2px] animate-scanline" style={{ background: 'linear-gradient(90deg, transparent, var(--color-theme-primary), var(--color-theme-accent), transparent)', boxShadow: '0 0 18px var(--color-theme-primary)' }} />
+          </>
+        )}
+
+        {(themeColor === 'Solar' || themeColor === 'Amber' || themeColor === 'SunBreathing') && (
+          <>
+            <div className="absolute -top-40 -right-40 w-[560px] h-[560px] rounded-full blur-[75px] opacity-40 dark:opacity-50 animate-orbit-slow" style={{ background: 'conic-gradient(from 0deg, rgba(245,158,11,0.45), rgba(220,38,38,0.18), rgba(250,204,21,0.48), rgba(245,158,11,0.15), rgba(245,158,11,0.45))' }} />
+            {themeColor === 'SunBreathing' && (
+              <div className="absolute top-[12%] right-[10%] w-64 h-64 rounded-full border-2 border-amber-400/20 dark:border-amber-400/25 animate-orbit-slow shadow-[0_0_60px_rgba(245,158,11,0.25)]" />
+            )}
+          </>
+        )}
+
+        {(themeColor === 'Inferno' || themeColor === 'Crimson' || themeColor === 'SunBreathing') && (
+          <>
+            <div className="absolute inset-x-0 bottom-0 h-56 opacity-45 dark:opacity-60" style={{ background: 'radial-gradient(ellipse at 50% 100%, rgba(239,68,68,0.35) 0%, rgba(249,115,22,0.18) 45%, transparent 75%)' }} />
+            {[12, 28, 46, 67, 83].map((leftPct, idx) => (
+              <div key={leftPct} className="absolute bottom-6 w-2 h-2 rounded-full bg-orange-400/80 shadow-[0_0_12px_#fb923c] animate-ember" style={{ left: `${leftPct}%`, animationDelay: `${idx * 0.9}s` }} />
+            ))}
+          </>
+        )}
+
+        {themeColor === 'Sakura' && (
+          <>
+            {[10, 26, 44, 62, 78, 90].map((leftPct, idx) => (
+              <div key={leftPct} className="absolute top-10 w-3.5 h-2.5 rounded-full bg-pink-400/60 dark:bg-pink-300/60 shadow-[0_0_10px_rgba(244,114,182,0.5)] animate-petal" style={{ left: `${leftPct}%`, animationDelay: `${idx * 1.15}s` }} />
+            ))}
+          </>
+        )}
+
+        {(themeColor === 'InfinityVoid' || themeColor === 'Obsidian' || themeColor === 'ShadowMonarch' || themeColor === 'Amethyst') && (
+          <>
+            <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[640px] h-[640px] rounded-full border border-theme-primary/15 dark:border-theme-primary/25 animate-orbit-slow" />
+            <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[420px] h-[420px] rounded-full border border-dashed border-theme-accent/20 dark:border-theme-accent/30 animate-orbit-slow" style={{ animationDirection: 'reverse' }} />
+            {themeColor === 'ShadowMonarch' && (
+              <div className="absolute inset-x-0 bottom-0 h-60 opacity-50 dark:opacity-70" style={{ background: 'radial-gradient(ellipse at 50% 100%, rgba(124,58,237,0.42) 0%, rgba(59,130,246,0.18) 50%, transparent 78%)' }} />
+            )}
+          </>
+        )}
+
+        {(themeColor === 'Midnight' || themeColor === 'Ocean') && (
+          <>
+            <div className="absolute inset-x-0 top-0 h-64 opacity-35 dark:opacity-50" style={{ background: 'radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--color-theme-primary) 35%, transparent) 0%, transparent 72%)' }} />
+          </>
+        )}
         {/* Floating Tech Logos */}
         {/* Python */}
         <svg className="absolute w-10 h-10 opacity-20 dark:opacity-35 animate-bubble-1 top-[12%] left-[8%]" viewBox="0 0 24 24" fill="var(--color-theme-primary)">
@@ -2663,15 +2725,15 @@ const Layout = () => {
             <div className="relative shrink-0">
               <div className="absolute inset-0 bg-theme-primary/20 blur-xl rounded-full scale-150 group-hover:bg-theme-primary/30 transition-all duration-500"></div>
               <div className="relative w-11 h-11 rounded-xl bg-white shadow-[0_4px_12px_-2px_rgba(0,0,0,0.5)] border-t border-white/80 border-b-[3px] border-slate-300 dark:border-b-slate-900/80 p-0.5 flex items-center justify-center transition-all duration-300 group-hover:-translate-y-0.5 overflow-hidden">
-                <img src="/logo.png" alt="SSMS Logo" className="w-full h-full object-contain rounded-lg" />
+                <img src="/logo.png" alt="SRSMS Logo" className="w-full h-full object-contain rounded-lg" />
               </div>
             </div>
             <div className="flex flex-col relative z-10 min-w-0 flex-1 justify-center">
-              <span className="font-extrabold text-[19px] leading-tight tracking-tight text-slate-800 dark:text-white transition-all group-hover:text-theme-primary truncate" title={user?.role === 'mentor' ? 'SSMS - Saran Students Management System' : (customPanelName || 'SSMS 2.0')}>
-                {user?.role === 'mentor' ? 'SSMS' : (customPanelName || 'SSMS 2.0')}
+              <span className="font-extrabold text-[19px] leading-tight tracking-tight text-slate-800 dark:text-white transition-all group-hover:text-theme-primary truncate" title={user?.role === 'mentor' ? "SRSMS - SaRu Student's Management System" : (customPanelName || 'SRSMS')}>
+                {user?.role === 'mentor' ? 'SRSMS' : (customPanelName || 'SRSMS')}
               </span>
-              <span className="text-[9px] font-black tracking-wider text-theme-primary uppercase leading-[1.2] line-clamp-2" title={customPanelSubheading || "Saran Student's Management System"}>
-                {customPanelSubheading || "Saran Student's Management System"}
+              <span className="text-[9px] font-black tracking-wider text-theme-primary uppercase leading-[1.2] line-clamp-2" title={customPanelSubheading || "SaRu Student's Management System"}>
+                {customPanelSubheading || "SaRu Student's Management System"}
               </span>
             </div>
           </div>
@@ -2770,7 +2832,7 @@ const Layout = () => {
                 <img src="/logo.png" alt="Logo" className="w-full h-full object-contain" />
               </div>
               <span className="hidden sm:inline font-black text-xs tracking-tight text-slate-800 dark:text-white uppercase truncate max-w-[120px]">
-                {user?.role === 'admin' ? 'SRAC 2.0' : (user?.role === 'mentor' ? 'SSMS' : 'SSMS 2.0')}
+                {user?.role === 'admin' ? 'SRAC 2.0' : 'SRSMS'}
               </span>
             </div>
 
@@ -2988,13 +3050,13 @@ const Layout = () => {
                             ? 'bg-slate-100 dark:bg-slate-700 ring-2 ring-offset-1 dark:ring-offset-slate-800'
                             : 'hover:bg-slate-50 dark:hover:bg-slate-700/50'
                         } ${!isThemeUnlocked(t.name) ? 'opacity-60' : ''}`}
-                        style={themeColor === t.name ? { ringColor: t.primary } : {}}
+                        style={themeColor === t.name ? { '--tw-ring-color': t.primary } : {}}
                         title={themeDisplayNames[t.name] || t.name}
                       >
                         <div className="relative">
                           <span
                             className="w-7 h-7 rounded-full border-2 border-white dark:border-slate-600 shadow-md block group-hover:scale-110 transition-transform"
-                            style={{ backgroundColor: t.primary, boxShadow: `0 2px 8px ${t.primary}40` }}
+                            style={{ background: `linear-gradient(135deg, ${t.primary}, ${t.accent})`, boxShadow: `0 2px 10px ${t.primary}55` }}
                           />
                           {themeColor === t.name && (
                             <svg className="absolute inset-0 w-7 h-7 text-white drop-shadow" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
@@ -3177,9 +3239,9 @@ const Layout = () => {
 
             <div className="hidden md:block text-right border-l border-slate-200 dark:border-white/10 pl-4 pr-2">
               <p className={`text-sm font-bold leading-tight ${getNamecolorClass(gamificationData?.currentNamecolor || user?.currentNamecolor) || 'text-slate-800 dark:text-white'} namecolor-shine`}>{user?.name}</p>
-              <p className={`text-[10px] font-bold capitalize ${
+              <p className={`text-[10px] font-bold capitalize mt-0.5 ${
                 (gamificationData?.equippedTitle || gamificationData?.currentTitle || user?.equippedTitle || user?.currentTitle)
-                  ? 'text-violet-400 dark:text-violet-300 font-extrabold animate-pulse'
+                  ? `inline-flex items-center px-2 py-0.5 rounded-full border ${getTitleEffectClass(gamificationData?.equippedTitle || gamificationData?.currentTitle || user?.equippedTitle || user?.currentTitle)}`
                   : 'text-slate-400 dark:text-slate-500'
               }`}>
                 {(gamificationData?.equippedTitle || gamificationData?.currentTitle || user?.equippedTitle || user?.currentTitle) ? `🏆 ${gamificationData?.equippedTitle || gamificationData?.currentTitle || user?.equippedTitle || user?.currentTitle}` : user?.role}
@@ -3190,19 +3252,24 @@ const Layout = () => {
                 (gamificationData?.profileBorder || user?.profileBorder)
                   ? `border-2 sm:border-3 p-0.5 ${getBorderPreviewClass(gamificationData?.profileBorder || user?.profileBorder)}` 
                   : 'bg-gradient-to-br from-theme-primary to-theme-accent text-white shadow-md'
-              } ${getEffectStyles(gamificationData?.equippedEffect || user?.equippedEffect)}`}>
+              } ${getEffectRingClass(gamificationData?.equippedEffect || user?.equippedEffect)}`}>
                 <div className="w-full h-full rounded-md sm:rounded-lg overflow-hidden flex items-center justify-center">
                   {(() => {
                     const avatarRaw = gamificationData?.equippedAvatar || user?.equippedAvatar || user?.profileImage;
-                    const avatarSrc = (!avatarRaw || avatarRaw === 'default.jpg' || avatarRaw.includes('dicebear') || avatarRaw.includes('bottts'))
+                    const resolvedSrc = (!avatarRaw || avatarRaw === 'default.jpg' || avatarRaw.includes('dicebear') || avatarRaw.includes('bottts'))
                       ? '/logo.png'
                       : (avatarRaw.startsWith('/uploads') ? `${import.meta.env.VITE_API_URL || ''}${avatarRaw}` : avatarRaw);
+                    const avatarSrc = failedAvatarSrcs[resolvedSrc] ? '/logo.png' : resolvedSrc;
                     return (
                       <img 
                         src={avatarSrc} 
                         alt="Profile" 
                         className="w-full h-full object-cover object-top" 
-                        onError={(e) => { e.target.src = '/logo.png'; }}
+                        onError={() => {
+                          if (avatarSrc !== '/logo.png') {
+                            setFailedAvatarSrcs(prev => (prev[avatarSrc] ? prev : { ...prev, [avatarSrc]: true }));
+                          }
+                        }}
                       />
                     );
                   })()}
@@ -3280,6 +3347,87 @@ const Layout = () => {
         })()}
       </main>
 
+      {/* Global Student Panel Under Maintenance Overlay with Live Countdown */}
+      {isStudentUnderMaintenance && (() => {
+        const hrs = Math.floor(maintenanceRemainingSec / 3600);
+        const mins = Math.floor((maintenanceRemainingSec % 3600) / 60);
+        const secs = maintenanceRemainingSec % 60;
+        const pad = (n) => String(n).padStart(2, '0');
+        const untilFormatted = maintenanceEndsMs
+          ? new Date(maintenanceEndsMs).toLocaleString('en-IN', {
+              timeZone: 'Asia/Kolkata',
+              day: '2-digit',
+              month: 'short',
+              hour: '2-digit',
+              minute: '2-digit',
+              second: '2-digit'
+            })
+          : 'Shortly';
+
+        return (
+          <div className="fixed inset-0 z-[1000] bg-slate-950/95 backdrop-blur-xl flex items-center justify-center p-4">
+            <div className="w-full max-w-lg rounded-3xl bg-slate-900 border border-amber-500/30 shadow-2xl p-6 sm:p-8 text-center space-y-5 relative overflow-hidden">
+              <div className="absolute -top-24 -right-24 w-56 h-56 rounded-full bg-amber-500/10 blur-3xl pointer-events-none" />
+              <div className="absolute -bottom-24 -left-24 w-56 h-56 rounded-full bg-indigo-500/10 blur-3xl pointer-events-none" />
+
+              <div className="relative flex flex-col items-center gap-3">
+                <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 text-white flex items-center justify-center shadow-lg shadow-amber-500/30 animate-pulse">
+                  <Wrench size={32} />
+                </div>
+                <span className="px-3 py-1 rounded-full bg-amber-500/15 border border-amber-400/30 text-[11px] font-black uppercase tracking-widest text-amber-300">
+                  SRSMS • Scheduled Maintenance
+                </span>
+                <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
+                  System Under Maintenance
+                </h1>
+                <p className="text-xs sm:text-sm text-slate-300 font-medium leading-relaxed max-w-md">
+                  {maintenanceMode.message || 'We are upgrading SRSMS to serve you better. Your portal will automatically return to normal once the countdown completes.'}
+                </p>
+              </div>
+
+              <div className="relative rounded-2xl bg-black/40 border border-white/10 p-5 space-y-2">
+                <p className="text-[11px] font-extrabold uppercase tracking-widest text-slate-400">
+                  Estimated Return Time: <span className="text-amber-300">{untilFormatted} IST</span>
+                </p>
+                <div className="flex items-center justify-center gap-2 sm:gap-3 pt-1">
+                  <div className="min-w-[68px] px-3 py-2 rounded-xl bg-slate-800/90 border border-slate-700">
+                    <div className="font-mono text-2xl sm:text-3xl font-black text-white">{pad(hrs)}</div>
+                    <div className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Hours</div>
+                  </div>
+                  <span className="text-2xl font-black text-amber-400">:</span>
+                  <div className="min-w-[68px] px-3 py-2 rounded-xl bg-slate-800/90 border border-slate-700">
+                    <div className="font-mono text-2xl sm:text-3xl font-black text-white">{pad(mins)}</div>
+                    <div className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Minutes</div>
+                  </div>
+                  <span className="text-2xl font-black text-amber-400">:</span>
+                  <div className="min-w-[68px] px-3 py-2 rounded-xl bg-slate-800/90 border border-slate-700">
+                    <div className="font-mono text-2xl sm:text-3xl font-black text-amber-300">{pad(secs)}</div>
+                    <div className="text-[9px] font-bold uppercase tracking-wider text-slate-400">Seconds</div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="relative flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => refreshMaintenanceMode?.()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-extrabold cursor-pointer transition-colors"
+                >
+                  <RotateCcw size={14} /> Check Status
+                </button>
+                <button
+                  type="button"
+                  onClick={logout}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold cursor-pointer transition-colors"
+                >
+                  <LogOut size={14} /> Logout
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Mobile More Menu Overlay */}
       {mobileMoreOpen && (
         <div className="fixed inset-0 z-[60] lg:hidden" onClick={() => setMobileMoreOpen(false)}>
@@ -3291,11 +3439,11 @@ const Layout = () => {
               <div className="flex items-center justify-between mb-3 pb-2 border-b border-slate-700/40">
                 <div className="flex items-center gap-2.5">
                   <div className="w-8 h-8 rounded-lg bg-white shadow p-0.5 flex items-center justify-center overflow-hidden shrink-0">
-                    <img src="/logo.png" alt="SSMS" className="w-full h-full object-contain rounded" />
+                    <img src="/logo.png" alt="SRSMS" className="w-full h-full object-contain rounded" />
                   </div>
                   <div>
-                    <span className="font-bold text-sm text-white leading-tight">{customPanelName || 'SSMS 2.0'}</span>
-                    <span className="block text-[8px] font-bold tracking-wider text-theme-primary uppercase">{customPanelSubheading || "Saran Student's Management System"}</span>
+                    <span className="font-bold text-sm text-white leading-tight">{customPanelName || 'SRSMS'}</span>
+                    <span className="block text-[8px] font-bold tracking-wider text-theme-primary uppercase">{customPanelSubheading || "SaRu Student's Management System"}</span>
                   </div>
                 </div>
                 <button onClick={() => setMobileMoreOpen(false)} className="p-1.5 text-slate-400 hover:text-white rounded-lg bg-slate-800/60 border border-slate-700/30 cursor-pointer">

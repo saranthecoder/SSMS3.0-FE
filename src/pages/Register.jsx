@@ -46,7 +46,7 @@ const Register = () => {
             <div className="w-12 h-12 bg-white/20 backdrop-blur-md rounded-2xl flex items-center justify-center border border-white/30 shadow-xl">
               <Code2 size={24} className="text-white" />
             </div>
-            <span className="text-2xl font-black tracking-tight">SSMS Platform</span>
+            <span className="text-2xl font-black tracking-tight">SRSMS Platform</span>
           </div>
 
           <div className="space-y-8 animate-fade-in-up">
@@ -73,7 +73,7 @@ const Register = () => {
           </div>
           
           <div className="animate-fade-in">
-            <p className="text-sm font-medium text-indigo-200/80">© {new Date().getFullYear()} SSMS. All rights reserved.</p>
+            <p className="text-sm font-medium text-indigo-200/80">© {new Date().getFullYear()} SRSMS - SaRu Student's Management System. All rights reserved.</p>
           </div>
         </div>
       </div>
@@ -90,7 +90,7 @@ const Register = () => {
              <div className="w-12 h-12 bg-indigo-600 rounded-2xl flex items-center justify-center shadow-lg">
               <Code2 size={24} className="text-white" />
             </div>
-            <span className="text-2xl font-black tracking-tight text-slate-800 dark:text-white">SSMS Platform</span>
+            <span className="text-2xl font-black tracking-tight text-slate-800 dark:text-white">SRSMS Platform</span>
           </div>
 
           <div className="text-center lg:text-left mb-10">

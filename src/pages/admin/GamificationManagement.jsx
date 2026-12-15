@@ -56,8 +56,19 @@ const getThemeGradient = (themeName) => {
     'Sunset': 'from-pink-500 via-red-500 to-yellow-500',
     'Matrix': 'from-green-950 via-black to-green-950',
     'Cyberpunk': 'from-fuchsia-600 via-pink-600 to-cyan-500',
+    'Cyber': 'from-cyan-500 via-sky-500 to-purple-600',
     'Ocean': 'from-sky-500 via-blue-600 to-indigo-700',
-    'Obsidian': 'from-neutral-900 to-neutral-950 border-neutral-800'
+    'Sakura': 'from-pink-500 via-rose-400 to-fuchsia-500',
+    'Rose': 'from-rose-600 via-pink-500 to-red-500',
+    'Mint': 'from-teal-500 via-emerald-500 to-green-500',
+    'Crimson': 'from-rose-700 via-red-600 to-orange-600',
+    'Coral': 'from-rose-400 via-orange-400 to-red-500',
+    'Slate': 'from-slate-600 to-slate-800',
+    'Aurora': 'from-teal-500 via-cyan-500 to-violet-600',
+    'Solar': 'from-orange-500 via-amber-400 to-yellow-500',
+    'NeonTokyo': 'from-fuchsia-600 via-pink-500 to-cyan-500',
+    'Inferno': 'from-red-700 via-orange-600 to-amber-500',
+    'Obsidian': 'from-neutral-900 via-violet-950 to-slate-950 border-violet-700/40'
   };
   return gradients[themeName] || 'from-slate-700 to-slate-800';
 };
@@ -1009,7 +1020,7 @@ const GamificationManagement = () => {
           <div className="bg-gradient-to-r from-amber-500/10 via-purple-500/10 to-indigo-500/10 border border-amber-500/20 rounded-3xl p-6">
             <h2 className="text-lg font-black text-slate-800 dark:text-white flex items-center gap-2 mb-2">
               <Shield size={20} className="text-amber-500" />
-              SSMS 2.0 Institutional Gamification Rules & Economics
+              SRSMS Institutional Gamification Rules & Economics
             </h2>
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed max-w-3xl">
               The gamification engine translates student academic effort, consistency, problem solving, and classroom attendance into RPG leveling progression, unlockable cosmetics, and badges. Below are the official rules enforced across all backend controllers.

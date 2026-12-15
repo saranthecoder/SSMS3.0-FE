@@ -1,0 +1,1424 @@
+import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useOutletContext } from 'react-router-dom';
+import axios from 'axios';
+import QRCode from 'qrcode';
+import Swal from 'sweetalert2';
+import {
+  Smartphone, QrCode, RefreshCw, CheckCircle2, Clock, AlertTriangle, Users,
+  ShieldCheck, ShieldAlert, Search, Maximize2, Minimize2, Pause, Play,
+  History, Download, Eye, Undo2, CheckSquare, Square, Lock, Unlock, XCircle,
+  Loader2, Sparkles, Copy, Check
+} from 'lucide-react';
+import Loader from '../../components/Loader';
+import ClusterBadge from '../../components/ClusterBadge';
+import { useAuth } from '../../context/AuthContext';
+
+const STATUS_META = {
+  deposited: {
+    label: 'Deposited',
+    badgeClass: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
+    icon: CheckCircle2
+  },
+  awaiting_deposit: {
+    label: 'Awaiting Deposit',
+    badgeClass: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30',
+    icon: Clock
+  },
+  not_brought_pending: {
+    label: 'Not Brought (Admin Pending)',
+    badgeClass: 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30',
+    icon: AlertTriangle
+  },
+  not_brought_approved: {
+    label: 'Not Brought (Approved)',
+    badgeClass: 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30',
+    icon: ShieldCheck
+  },
+  not_brought_rejected: {
+    label: 'Not Brought (Rejected)',
+    badgeClass: 'bg-rose-500/20 text-rose-800 dark:text-rose-200 border-rose-500/40',
+    icon: XCircle
+  },
+  not_scanned: {
+    label: 'Not Scanned',
+    badgeClass: 'bg-slate-500/10 text-slate-600 dark:text-slate-300 border-slate-500/20',
+    icon: Smartphone
+  }
+};
+
+const formatISTTime = (iso) => {
+  if (!iso) return '—';
+  try {
+    return new Date(iso).toLocaleTimeString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit'
+    });
+  } catch {
+    return '—';
+  }
+};
+
+const formatISTDateTime = (iso) => {
+  if (!iso) return '—';
+  try {
+    return new Date(iso).toLocaleString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit'
+    });
+  } catch {
+    return '—';
+  }
+};
+
+const MobileCollectionDashboard = () => {
+  const { user, selectedBatchId, setSelectedBatchId, batchesList, fetchGlobalBatches, socket } = useAuth();
+  const { activeTheme } = useOutletContext() || {};
+  const isAdmin = user?.role === 'admin';
+
+  const [batches, setBatches] = useState(() => (Array.isArray(batchesList) ? batchesList : []));
+  const [batchId, setBatchId] = useState(selectedBatchId || '');
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [generatingQr, setGeneratingQr] = useState(false);
+
+  const [liveData, setLiveData] = useState(null);
+  const [qrDataUrl, setQrDataUrl] = useState('');
+  const [fullscreenQr, setFullscreenQr] = useState(false);
+  const [secondsLeft, setSecondsLeft] = useState(0);
+  const [rotationInterval, setRotationInterval] = useState(30);
+  const [copiedToken, setCopiedToken] = useState(false);
+
+  const [activeTab, setActiveTab] = useState('live'); // 'live' | 'history'
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedStudentIds, setSelectedStudentIds] = useState([]);
+  const [confirmingBulk, setConfirmingBulk] = useState(false);
+  const [confirmingRowId, setConfirmingRowId] = useState('');
+  const [reviewingId, setReviewingId] = useState('');
+  const [auditModalRecord, setAuditModalRecord] = useState(null);
+
+  // History tab state
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyRecords, setHistoryRecords] = useState([]);
+  const [historySessions, setHistorySessions] = useState([]);
+  const [historyStatus, setHistoryStatus] = useState('all');
+  const [historySearch, setHistorySearch] = useState('');
+  const [historyStartDate, setHistoryStartDate] = useState('');
+  const [historyEndDate, setHistoryEndDate] = useState('');
+
+  // Load Mentor/Admin accessible batches (with retry fallback if backend restarts transiently)
+  const loadBatchesList = useCallback(async () => {
+    try {
+      const { data } = await axios.get('/batches');
+      const list = Array.isArray(data) ? data : [];
+      setBatches(list);
+      const preferred = list.find(b => b._id === selectedBatchId)
+        || list.find(b => b.status === 'Active')
+        || list[0];
+      if (preferred) {
+        setBatchId(prev => prev || preferred._id);
+        if (!selectedBatchId && setSelectedBatchId) {
+          setSelectedBatchId(preferred._id);
+        }
+      }
+      return list;
+    } catch (err) {
+      console.error('Failed to load batches:', err);
+      if (Array.isArray(batchesList) && batchesList.length > 0) {
+        setBatches(batchesList);
+        const preferred = batchesList.find(b => b._id === selectedBatchId)
+          || batchesList.find(b => b.status === 'Active')
+          || batchesList[0];
+        if (preferred) setBatchId(prev => prev || preferred._id);
+      }
+      return null;
+    } finally {
+      setLoading(false);
+    }
+  }, [selectedBatchId, setSelectedBatchId, batchesList]);
+
+  useEffect(() => {
+    let retryTimer = null;
+    loadBatchesList().then((list) => {
+      if (!list) {
+        retryTimer = setTimeout(() => {
+          loadBatchesList();
+          if (fetchGlobalBatches) fetchGlobalBatches();
+        }, 4000);
+      }
+    });
+    return () => {
+      if (retryTimer) clearTimeout(retryTimer);
+    };
+  }, [loadBatchesList, fetchGlobalBatches]);
+
+  useEffect(() => {
+    if (Array.isArray(batchesList) && batchesList.length > 0 && batches.length === 0) {
+      setBatches(batchesList);
+      const preferred = batchesList.find(b => b._id === selectedBatchId)
+        || batchesList.find(b => b.status === 'Active')
+        || batchesList[0];
+      if (preferred) setBatchId(prev => prev || preferred._id);
+    }
+  }, [batchesList, batches.length, selectedBatchId]);
+
+  useEffect(() => {
+    if (selectedBatchId && selectedBatchId !== batchId) {
+      setBatchId(selectedBatchId);
+    }
+  }, [selectedBatchId, batchId]);
+
+  const fetchLiveDashboard = useCallback(async (silent = false) => {
+    if (!batchId) return;
+    try {
+      if (!silent) setRefreshing(true);
+      const { data } = await axios.get('/mobile-collection/session/live', {
+        params: { batchId }
+      });
+      setLiveData(data);
+      if (data?.session?.rotationIntervalSeconds) {
+        setRotationInterval(data.session.rotationIntervalSeconds);
+      }
+    } catch (err) {
+      console.error('Live mobile collection fetch failed:', err);
+    } finally {
+      setRefreshing(false);
+      setLoading(false);
+    }
+  }, [batchId]);
+
+  const fetchHistory = useCallback(async () => {
+    if (!batchId) return;
+    try {
+      setHistoryLoading(true);
+      const { data } = await axios.get('/mobile-collection/history', {
+        params: {
+          batchId,
+          status: historyStatus,
+          search: historySearch,
+          startDate: historyStartDate || undefined,
+          endDate: historyEndDate || undefined
+        }
+      });
+      setHistoryRecords(data?.records || []);
+      setHistorySessions(data?.sessions || []);
+    } catch (err) {
+      console.error('History fetch failed:', err);
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, [batchId, historyStatus, historySearch, historyStartDate, historyEndDate]);
+
+  useEffect(() => {
+    if (batchId) {
+      fetchLiveDashboard(false);
+      setSelectedStudentIds([]);
+    }
+  }, [batchId, fetchLiveDashboard]);
+
+  useEffect(() => {
+    if (activeTab === 'history' && batchId) {
+      fetchHistory();
+    }
+  }, [activeTab, batchId, fetchHistory]);
+
+  const resolvedScanUrl = useMemo(() => {
+    const token = liveData?.qr?.token;
+    if (token && typeof window !== 'undefined' && window.location?.origin) {
+      return `${window.location.origin}/student/mobile-scan?t=${encodeURIComponent(token)}`;
+    }
+    return liveData?.qr?.scanUrl || '';
+  }, [liveData?.qr?.token, liveData?.qr?.scanUrl]);
+
+  // Render QR Code Data URL whenever resolvedScanUrl changes
+  useEffect(() => {
+    if (!resolvedScanUrl) {
+      setQrDataUrl('');
+      return;
+    }
+    let cancelled = false;
+    QRCode.toDataURL(resolvedScanUrl, {
+      width: 360,
+      margin: 2,
+      errorCorrectionLevel: 'M',
+      color: {
+        dark: '#0f172a',
+        light: '#ffffff'
+      }
+    })
+      .then((url) => {
+        if (!cancelled) setQrDataUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setQrDataUrl('');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [resolvedScanUrl]);
+
+  // Dynamic QR countdown & auto-refresh when due
+  useEffect(() => {
+    const nextRotateIso = liveData?.qr?.nextRotateAt;
+    const isActiveSession = Boolean(liveData?.session?.isActive);
+    if (!nextRotateIso || !isActiveSession) {
+      setSecondsLeft(0);
+      return;
+    }
+
+    let triggeredRefresh = false;
+    const tick = () => {
+      const rem = Math.max(0, Math.ceil((new Date(nextRotateIso).getTime() - Date.now()) / 1000));
+      setSecondsLeft(rem);
+      if (rem === 0 && !triggeredRefresh) {
+        triggeredRefresh = true;
+        fetchLiveDashboard(true);
+      }
+    };
+    tick();
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, [liveData?.qr?.nextRotateAt, liveData?.session?.isActive, fetchLiveDashboard]);
+
+  // Real-time Socket.io sync
+  useEffect(() => {
+    if (!socket || !batchId) return;
+    const handleUpdate = (payload) => {
+      if (!payload?.batchId || String(payload.batchId) === String(batchId)) {
+        fetchLiveDashboard(true);
+        if (activeTab === 'history') fetchHistory();
+      }
+    };
+    socket.on('mobile-collection-updated', handleUpdate);
+    return () => {
+      socket.off('mobile-collection-updated', handleUpdate);
+    };
+  }, [socket, batchId, activeTab, fetchLiveDashboard, fetchHistory]);
+
+  const handleGenerateQr = async (regenerate = true) => {
+    if (!batchId) {
+      await loadBatchesList();
+      Swal.fire({
+        icon: 'warning',
+        title: 'Select Batch First',
+        text: 'Please wait for batches to finish loading and try again.'
+      });
+      return;
+    }
+    try {
+      setGeneratingQr(true);
+      const { data } = await axios.post('/mobile-collection/session/generate', {
+        batchId,
+        rotationIntervalSeconds: rotationInterval,
+        regenerate
+      });
+      await fetchLiveDashboard(true);
+      Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon: 'success',
+        title: regenerate ? 'Dynamic QR generated & active!' : 'QR session refreshed',
+        text: `Session Code: ${data?.session?.sessionCode || ''}`,
+        showConfirmButton: false,
+        timer: 2600
+      });
+    } catch (err) {
+      const isNetworkDown = !err.response;
+      Swal.fire({
+        icon: 'error',
+        title: 'QR Generation Failed',
+        text: isNetworkDown
+          ? 'Backend server is currently restarting or unreachable. Please wait 3–5 seconds and click Refresh.'
+          : (err.response?.data?.message || 'Unable to generate daily QR session.')
+      });
+    } finally {
+      setGeneratingQr(false);
+    }
+  };
+
+  const handleToggleSessionField = async (patch) => {
+    if (!liveData?.session?._id) return;
+    try {
+      await axios.patch(`/mobile-collection/session/${liveData.session._id}/toggle`, patch);
+      await fetchLiveDashboard(true);
+    } catch (err) {
+      Swal.fire({
+        icon: 'error',
+        title: 'Update Failed',
+        text: err.response?.data?.message || 'Failed to update session settings.'
+      });
+    }
+  };
+
+  const handleConfirmSingle = async (student) => {
+    try {
+      const result = await Swal.fire({
+        title: 'Confirm Physical Mobile Submission',
+        html: `<p class="text-sm text-slate-600 mb-2">Confirm that <strong>${student.name}</strong> (${student.rollNumber || 'No Roll'}) handed over their mobile phone at the front bench.</p>`,
+        input: 'text',
+        inputLabel: 'Bench Slot / Device Tag (Optional)',
+        inputPlaceholder: 'e.g., Tray A - Slot 14',
+        inputValue: student.record?.deviceTag || '',
+        icon: 'question',
+        showCancelButton: true,
+        confirmButtonText: 'Confirm Deposit & Enable Check-In',
+        confirmButtonColor: '#10b981'
+      });
+      if (!result.isConfirmed) return;
+
+      setConfirmingRowId(student.studentId);
+      const payload = student.record?._id
+        ? { recordId: student.record._id, deviceTag: result.value }
+        : { batchId, studentId: student.studentId, deviceTag: result.value };
+
+      await axios.post('/mobile-collection/confirm-deposit', payload);
+      await fetchLiveDashboard(true);
+      Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon: 'success',
+        title: `${student.name} marked Deposited`,
+        text: 'Daily On-Site check-in enabled.',
+        showConfirmButton: false,
+        timer: 2500
+      });
+    } catch (err) {
+      Swal.fire({
+        icon: 'error',
+        title: 'Confirmation Failed',
+        text: err.response?.data?.message || 'Could not confirm physical deposit.'
+      });
+    } finally {
+      setConfirmingRowId('');
+    }
+  };
+
+  const handleBulkConfirm = async () => {
+    if (selectedStudentIds.length === 0) return;
+    try {
+      const confirm = await Swal.fire({
+        title: `Confirm ${selectedStudentIds.length} Mobile Submission(s)?`,
+        text: 'Only confirm after physically receiving their mobile phones at the front bench. Their daily check-in will be enabled.',
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonText: 'Confirm All Selected',
+        confirmButtonColor: '#10b981'
+      });
+      if (!confirm.isConfirmed) return;
+
+      setConfirmingBulk(true);
+      await axios.post('/mobile-collection/confirm-deposit', {
+        batchId,
+        studentIds: selectedStudentIds
+      });
+      setSelectedStudentIds([]);
+      await fetchLiveDashboard(true);
+      Swal.fire({
+        icon: 'success',
+        title: 'Deposits Confirmed',
+        text: 'Physical mobile submissions confirmed and daily check-in unlocked.',
+        timer: 2500,
+        showConfirmButton: false
+      });
+    } catch (err) {
+      Swal.fire({
+        icon: 'error',
+        title: 'Bulk Confirmation Failed',
+        text: err.response?.data?.message || 'Error confirming selected deposits.'
+      });
+    } finally {
+      setConfirmingBulk(false);
+    }
+  };
+
+  const handleReviewNotBrought = async (student, decision) => {
+    if (!isAdmin) return;
+    if (!student.record?._id) return;
+    try {
+      const res = await Swal.fire({
+        title: decision === 'approve' ? 'Approve Mobile Not Brought?' : 'Reject Mobile Not Brought?',
+        html: `<p class="text-sm text-slate-600 mb-2">Student: <strong>${student.name}</strong><br/>Reason: <em>"${student.record.notBroughtReason || '—'}"</em></p>`,
+        input: 'text',
+        inputLabel: decision === 'approve' ? 'Approval Note (Optional)' : 'Rejection Reason (Required)',
+        inputPlaceholder: decision === 'approve' ? 'Verified at desk' : 'Why is this exception rejected?',
+        inputValidator: (val) => {
+          if (decision === 'reject' && (!val || val.trim().length < 3)) {
+            return 'Please provide a rejection reason.';
+          }
+          return null;
+        },
+        icon: decision === 'approve' ? 'question' : 'warning',
+        showCancelButton: true,
+        confirmButtonText: decision === 'approve' ? 'Approve & Unlock Check-In' : 'Reject Request',
+        confirmButtonColor: decision === 'approve' ? '#0284c7' : '#e11d48'
+      });
+      if (!res.isConfirmed) return;
+
+      setReviewingId(student.record._id);
+      await axios.put(`/mobile-collection/not-brought/${student.record._id}/review`, {
+        decision,
+        note: res.value || ''
+      });
+      await fetchLiveDashboard(true);
+      Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon: 'success',
+        title: decision === 'approve' ? 'Exception Approved' : 'Exception Rejected',
+        showConfirmButton: false,
+        timer: 2500
+      });
+    } catch (err) {
+      Swal.fire({
+        icon: 'error',
+        title: 'Review Failed',
+        text: err.response?.data?.message || 'Could not process Admin review.'
+      });
+    } finally {
+      setReviewingId('');
+    }
+  };
+
+  const handleMarkReturned = async (recordIds) => {
+    if (!recordIds || recordIds.length === 0) return;
+    try {
+      await axios.post('/mobile-collection/mark-returned', {
+        batchId,
+        recordIds
+      });
+      await fetchLiveDashboard(true);
+      Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon: 'success',
+        title: 'Marked as Returned',
+        showConfirmButton: false,
+        timer: 2200
+      });
+    } catch (err) {
+      Swal.fire({
+        icon: 'error',
+        title: 'Return Update Failed',
+        text: err.response?.data?.message || 'Unable to mark mobile as returned.'
+      });
+    }
+  };
+
+  const handleCopyToken = () => {
+    if (!liveData?.qr?.token && !resolvedScanUrl) return;
+    navigator.clipboard?.writeText(resolvedScanUrl || liveData?.qr?.scanUrl || liveData?.qr?.token);
+    setCopiedToken(true);
+    setTimeout(() => setCopiedToken(false), 2000);
+  };
+
+  const handleExportCsv = () => {
+    const rows = activeTab === 'history' ? historyRecords : (liveData?.students || []);
+    const headers = ['Date', 'Name', 'Roll Number', 'Status', 'Scanned At', 'Confirmed At', 'Device Tag', 'Not Brought Reason', 'Admin Review'];
+    const csvRows = [headers.join(',')];
+
+    for (const item of rows) {
+      const rec = activeTab === 'history' ? item : item.record;
+      const name = activeTab === 'history' ? (item.studentId?.name || '') : item.name;
+      const roll = activeTab === 'history' ? (item.studentId?.rollNumber || '') : item.rollNumber;
+      const dateVal = activeTab === 'history' ? (item.dateStr || '') : (liveData?.dateStr || '');
+      const st = activeTab === 'history' ? item.status : item.status;
+      const fields = [
+        dateVal,
+        `"${String(name).replace(/"/g, '""')}"`,
+        `"${String(roll).replace(/"/g, '""')}"`,
+        st,
+        rec?.scannedAt ? formatISTDateTime(rec.scannedAt) : '',
+        rec?.confirmedAt ? formatISTDateTime(rec.confirmedAt) : '',
+        `"${String(rec?.deviceTag || '').replace(/"/g, '""')}"`,
+        `"${String(rec?.notBroughtReason || '').replace(/"/g, '""')}"`,
+        `"${String(rec?.adminReviewNote || '').replace(/"/g, '""')}"`
+      ];
+      csvRows.push(fields.join(','));
+    }
+
+    const blob = new Blob([csvRows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `mobile-collection-${liveData?.dateStr || 'report'}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const studentsList = useMemo(() => liveData?.students || [], [liveData]);
+  const counts = liveData?.counts || {
+    totalStudents: 0,
+    deposited: 0,
+    awaitingDeposit: 0,
+    notBrought: 0,
+    notBroughtPending: 0,
+    notBroughtApproved: 0,
+    notBroughtRejected: 0,
+    notScanned: 0,
+    returned: 0
+  };
+
+  const filteredStudents = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return studentsList.filter(s => {
+      if (statusFilter === 'awaiting_deposit' && s.status !== 'awaiting_deposit') return false;
+      if (statusFilter === 'deposited' && s.status !== 'deposited') return false;
+      if (statusFilter === 'not_brought' && !s.status.startsWith('not_brought')) return false;
+      if (statusFilter === 'not_scanned' && s.status !== 'not_scanned') return false;
+      if (!q) return true;
+      return (
+        (s.name || '').toLowerCase().includes(q) ||
+        (s.rollNumber || '').toLowerCase().includes(q) ||
+        (s.email || '').toLowerCase().includes(q) ||
+        (s.record?.deviceTag || '').toLowerCase().includes(q)
+      );
+    });
+  }, [studentsList, statusFilter, searchQuery]);
+
+  const selectableAwaiting = useMemo(
+    () => filteredStudents.filter(s => s.status !== 'deposited' && !s.status.startsWith('not_brought_approved')),
+    [filteredStudents]
+  );
+
+  const toggleSelectAll = () => {
+    if (selectedStudentIds.length === selectableAwaiting.length && selectableAwaiting.length > 0) {
+      setSelectedStudentIds([]);
+    } else {
+      setSelectedStudentIds(selectableAwaiting.map(s => s.studentId));
+    }
+  };
+
+  const toggleSelectOne = (sId) => {
+    setSelectedStudentIds(prev =>
+      prev.includes(sId) ? prev.filter(id => id !== sId) : [...prev, sId]
+    );
+  };
+
+  if (loading && batches.length === 0) {
+    return <Loader />;
+  }
+
+  const session = liveData?.session;
+  const qr = liveData?.qr;
+
+  return (
+    <div className="space-y-3.5 animate-fadeIn">
+      {/* Compact Header Bar */}
+      <div className="glass-panel rounded-2xl p-3 sm:p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 border border-slate-200/70 dark:border-white/10">
+        <div className="flex items-center gap-3 min-w-0">
+          <div
+            className="w-9 h-9 rounded-xl flex items-center justify-center text-white shadow-md shrink-0"
+            style={{ background: `linear-gradient(135deg, ${activeTheme?.primary || '#10b981'}, ${activeTheme?.accent || '#0d9488'})` }}
+          >
+            <Smartphone size={18} />
+          </div>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <h1 className="text-base sm:text-lg font-black text-slate-900 dark:text-white tracking-tight">
+                Daily Mobile Collection
+              </h1>
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+                {liveData?.dateStr || 'Today'} IST
+              </span>
+              {session?.isActive && (
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30 flex items-center gap-1">
+                  <Sparkles size={10} /> Live QR Active
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              Dynamic classroom QR, front-bench deposit confirmation before check-in &amp; Admin exceptions.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <select
+            value={batchId}
+            onChange={(e) => {
+              setBatchId(e.target.value);
+              if (setSelectedBatchId) setSelectedBatchId(e.target.value);
+            }}
+            className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 max-w-[230px]"
+          >
+            {batches.map(b => (
+              <option key={b._id} value={b._id}>
+                {b.batchName} ({b.status})
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab(activeTab === 'live' ? 'history' : 'live')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border cursor-pointer transition-all ${
+              activeTab === 'history'
+                ? 'bg-indigo-600 text-white border-indigo-500 shadow-sm'
+                : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <History size={13} />
+            {activeTab === 'history' ? 'Live View' : 'History & Logs'}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center gap-1 hover:bg-slate-50 cursor-pointer"
+          >
+            <Download size={13} /> CSV
+          </button>
+
+          <button
+            type="button"
+            onClick={async () => {
+              await loadBatchesList();
+              if (activeTab === 'live') await fetchLiveDashboard(false);
+              else await fetchHistory();
+            }}
+            disabled={refreshing}
+            className="p-1.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 cursor-pointer"
+            title="Refresh"
+          >
+            <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} />
+          </button>
+        </div>
+      </div>
+
+      {/* Compact Live Dashboard Count Cards */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+        <div
+          onClick={() => { setActiveTab('live'); setStatusFilter('all'); }}
+          className={`glass-panel rounded-xl px-3.5 py-2.5 border cursor-pointer transition-all hover:-translate-y-0.5 ${
+            statusFilter === 'all' && activeTab === 'live' ? 'ring-2 ring-indigo-500 border-indigo-400/40' : 'border-slate-200/70 dark:border-white/10'
+          }`}
+        >
+          <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            <span>Total Students</span>
+            <Users size={14} className="text-indigo-500" />
+          </div>
+          <div className="flex items-baseline justify-between gap-2 mt-1">
+            <p className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white leading-none">{counts.totalStudents}</p>
+            <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">Enrolled</p>
+          </div>
+        </div>
+
+        <div
+          onClick={() => { setActiveTab('live'); setStatusFilter('deposited'); }}
+          className={`glass-panel rounded-xl px-3.5 py-2.5 border cursor-pointer transition-all hover:-translate-y-0.5 ${
+            statusFilter === 'deposited' && activeTab === 'live' ? 'ring-2 ring-emerald-500 border-emerald-400/40' : 'border-slate-200/70 dark:border-white/10'
+          }`}
+        >
+          <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+            <span>Deposited</span>
+            <CheckCircle2 size={14} />
+          </div>
+          <div className="flex items-baseline justify-between gap-2 mt-1">
+            <p className="text-xl sm:text-2xl font-black text-emerald-600 dark:text-emerald-300 leading-none">{counts.deposited}</p>
+            <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+              {counts.returned > 0 ? `${counts.returned} returned` : 'Confirmed'}
+            </p>
+          </div>
+        </div>
+
+        <div
+          onClick={() => { setActiveTab('live'); setStatusFilter('awaiting_deposit'); }}
+          className={`glass-panel rounded-xl px-3.5 py-2.5 border cursor-pointer transition-all hover:-translate-y-0.5 ${
+            statusFilter === 'awaiting_deposit' && activeTab === 'live' ? 'ring-2 ring-amber-500 border-amber-400/40' : 'border-slate-200/70 dark:border-white/10'
+          }`}
+        >
+          <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-amber-600 dark:text-amber-400">
+            <span>Awaiting Deposit</span>
+            <Clock size={14} />
+          </div>
+          <div className="flex items-baseline justify-between gap-2 mt-1">
+            <p className="text-xl sm:text-2xl font-black text-amber-600 dark:text-amber-300 leading-none">{counts.awaitingDeposit}</p>
+            <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">At bench</p>
+          </div>
+        </div>
+
+        <div
+          onClick={() => { setActiveTab('live'); setStatusFilter('not_brought'); }}
+          className={`glass-panel rounded-xl px-3.5 py-2.5 border cursor-pointer transition-all hover:-translate-y-0.5 ${
+            statusFilter === 'not_brought' && activeTab === 'live' ? 'ring-2 ring-rose-500 border-rose-400/40' : 'border-slate-200/70 dark:border-white/10'
+          }`}
+        >
+          <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-rose-600 dark:text-rose-400">
+            <span>Not Brought</span>
+            <AlertTriangle size={14} />
+          </div>
+          <div className="flex items-baseline justify-between gap-2 mt-1">
+            <p className="text-xl sm:text-2xl font-black text-rose-600 dark:text-rose-300 leading-none">{counts.notBrought}</p>
+            <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+              {counts.notBroughtPending}P • {counts.notBroughtApproved}A
+            </p>
+          </div>
+        </div>
+
+        <div
+          onClick={() => { setActiveTab('live'); setStatusFilter('not_scanned'); }}
+          className={`glass-panel rounded-xl px-3.5 py-2.5 border cursor-pointer transition-all hover:-translate-y-0.5 col-span-2 sm:col-span-1 ${
+            statusFilter === 'not_scanned' && activeTab === 'live' ? 'ring-2 ring-slate-500 border-slate-400/40' : 'border-slate-200/70 dark:border-white/10'
+          }`}
+        >
+          <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            <span>Not Scanned</span>
+            <Smartphone size={14} />
+          </div>
+          <div className="flex items-baseline justify-between gap-2 mt-1">
+            <p className="text-xl sm:text-2xl font-black text-slate-700 dark:text-slate-200 leading-none">{counts.notScanned}</p>
+            <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">Pending</p>
+          </div>
+        </div>
+      </div>
+
+      {activeTab === 'live' ? (
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+          {/* Left Panel: Dynamic QR Code & Controls */}
+          <div className="xl:col-span-4 glass-panel rounded-2xl p-4 border border-slate-200/70 dark:border-white/10 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <QrCode size={16} className="text-emerald-600 dark:text-emerald-400" />
+                <h2 className="font-black text-sm text-slate-900 dark:text-white">
+                  Dynamic Collection QR
+                </h2>
+              </div>
+              {session?.isActive && (
+                <button
+                  type="button"
+                  onClick={() => setFullscreenQr(true)}
+                  className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-200 flex items-center gap-1 cursor-pointer"
+                >
+                  <Maximize2 size={12} /> Projector
+                </button>
+              )}
+            </div>
+
+            {!session || !qrDataUrl ? (
+              <div className="rounded-2xl border-2 border-dashed border-slate-300 dark:border-slate-700 p-5 text-center space-y-2.5 bg-slate-50/60 dark:bg-slate-900/40">
+                <div className="w-12 h-12 mx-auto rounded-2xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+                  <QrCode size={24} />
+                </div>
+                <div>
+                  <p className="font-black text-slate-800 dark:text-white text-sm">
+                    {session && !session.isActive ? 'QR Session Paused' : 'No Daily QR Generated Yet'}
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                    Generate today&apos;s dynamic QR code for Google Lens / Student Portal scanning.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleGenerateQr(true)}
+                  disabled={generatingQr || !batchId}
+                  className="w-full py-2 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs flex items-center justify-center gap-2 shadow-md shadow-emerald-600/25 cursor-pointer disabled:opacity-60"
+                >
+                  {generatingQr ? <Loader2 size={14} className="animate-spin" /> : <QrCode size={14} />}
+                  {session ? 'Resume & Rotate QR' : 'Generate Today\'s QR Code'}
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="relative bg-white rounded-2xl p-3 border border-slate-200 shadow-inner flex flex-col items-center">
+                  <img
+                    src={qrDataUrl}
+                    alt="Daily Mobile Collection QR Code"
+                    className="w-44 h-44 sm:w-48 sm:h-48 object-contain select-none"
+                  />
+                  <div className="mt-1.5 flex items-center gap-2 text-[11px] font-mono font-bold text-slate-700">
+                    <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200">
+                      {session.sessionCode}
+                    </span>
+                    <span className={`px-2 py-0.5 rounded border ${
+                      session.isActive
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : 'bg-amber-50 text-amber-700 border-amber-200'
+                    }`}>
+                      {session.isActive ? `Rotates in ${secondsLeft}s` : 'Paused'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Quick QR Action Row */}
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleGenerateQr(true)}
+                    disabled={generatingQr}
+                    className="py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  >
+                    <RefreshCw size={13} className={generatingQr ? 'animate-spin' : ''} /> Rotate QR Now
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleToggleSessionField({ isActive: !session.isActive })}
+                    className={`py-2 px-3 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer border ${
+                      session.isActive
+                        ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-300/60'
+                        : 'bg-indigo-600 text-white border-indigo-500'
+                    }`}
+                  >
+                    {session.isActive ? <><Pause size={13} /> Pause QR</> : <><Play size={13} /> Resume QR</>}
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleCopyToken}
+                  className="w-full py-2 px-3 rounded-xl bg-slate-100 dark:bg-slate-800/80 hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer border border-slate-200 dark:border-slate-700"
+                >
+                  {copiedToken ? <Check size={13} className="text-emerald-500" /> : <Copy size={13} />}
+                  {copiedToken ? 'Copied Live Scan Link!' : 'Copy Live QR Scan Link (Fallback)'}
+                </button>
+
+                {/* Session Configuration Controls */}
+                <div className="rounded-2xl bg-slate-50/80 dark:bg-slate-900/50 border border-slate-200/80 dark:border-slate-800 p-3.5 space-y-2.5 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-slate-700 dark:text-slate-200">QR Rotation Interval</span>
+                    <select
+                      value={session.rotationIntervalSeconds || 30}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        setRotationInterval(val);
+                        handleToggleSessionField({ rotationIntervalSeconds: val });
+                      }}
+                      className="px-2 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-bold text-xs"
+                    >
+                      <option value={15}>Every 15s</option>
+                      <option value={30}>Every 30s</option>
+                      <option value={60}>Every 60s</option>
+                      <option value={120}>Every 120s</option>
+                    </select>
+                  </div>
+
+                  <label className="flex items-center justify-between cursor-pointer pt-1">
+                    <span className="font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                      {session.isEnforced !== false ? <Lock size={13} className="text-rose-500" /> : <Unlock size={13} className="text-slate-400" />}
+                      Block On-Site Check-In Until Confirmed
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={session.isEnforced !== false}
+                      onChange={(e) => handleToggleSessionField({ isEnforced: e.target.checked })}
+                      className="w-4 h-4 accent-emerald-600"
+                    />
+                  </label>
+
+                  <label className="flex items-center justify-between cursor-pointer">
+                    <span className="font-bold text-slate-700 dark:text-slate-200">
+                      Auto-Enable On-Site Check-In on Confirm
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={session.autoEnableCheckInOnConfirm !== false}
+                      onChange={(e) => handleToggleSessionField({ autoEnableCheckInOnConfirm: e.target.checked })}
+                      className="w-4 h-4 accent-emerald-600"
+                    />
+                  </label>
+
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed pt-1 border-t border-slate-200/70 dark:border-slate-800">
+                    Security rule: Scanning the QR sets status to <strong>Awaiting Deposit</strong> only. Student On-Site check-in stays blocked on the backend until physical deposit is confirmed.
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Right Panel: Live Verification & Approval Queue */}
+          <div className="xl:col-span-8 glass-panel rounded-2xl p-4 border border-slate-200/70 dark:border-white/10 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h2 className="font-black text-sm sm:text-base text-slate-900 dark:text-white flex items-center gap-1.5">
+                  <ShieldCheck size={16} className="text-emerald-600 dark:text-emerald-400" />
+                  Front-Bench Confirmation &amp; Student Statuses
+                </h2>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {isAdmin
+                    ? 'Confirm physical mobile deposits and approve/reject Admin "Mobile Not Brought" requests.'
+                    : 'Mentors confirm physical deposits. "Mobile Not Brought" requires Admin approval.'}
+                </p>
+              </div>
+
+              {selectedStudentIds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleBulkConfirm}
+                  disabled={confirmingBulk}
+                  className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black flex items-center gap-1.5 shadow-md cursor-pointer disabled:opacity-60 shrink-0"
+                >
+                  {confirmingBulk ? <Loader2 size={13} className="animate-spin" /> : <CheckCircle2 size={13} />}
+                  Confirm Deposit ({selectedStudentIds.length})
+                </button>
+              )}
+            </div>
+
+            {/* Filter & Search Bar */}
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1">
+                {[
+                  { id: 'all', label: `All (${studentsList.length})` },
+                  { id: 'awaiting_deposit', label: `Awaiting (${counts.awaitingDeposit})` },
+                  { id: 'not_brought', label: `Not Brought (${counts.notBrought})` },
+                  { id: 'deposited', label: `Deposited (${counts.deposited})` },
+                  { id: 'not_scanned', label: `Not Scanned (${counts.notScanned})` }
+                ].map(tab => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => {
+                      setStatusFilter(tab.id);
+                      setSelectedStudentIds([]);
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-all ${
+                      statusFilter === tab.id
+                        ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-sm'
+                        : 'bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 hover:bg-slate-200/70'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="relative min-w-[200px]">
+                <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search student, roll no, slot..."
+                  className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+            </div>
+
+            {/* Internal Scroller Roster Table */}
+            <div className="overflow-auto max-h-[440px] rounded-2xl border border-slate-200/80 dark:border-slate-800">
+              <table className="w-full text-left border-collapse">
+                <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-900 shadow-[0_1px_0_0_rgba(148,163,184,0.2)]">
+                  <tr className="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    <th className="py-3 px-3 w-9">
+                      <button
+                        type="button"
+                        onClick={toggleSelectAll}
+                        className="text-slate-500 hover:text-emerald-600 cursor-pointer"
+                        title="Select all awaiting/pending"
+                      >
+                        {selectedStudentIds.length > 0 && selectedStudentIds.length === selectableAwaiting.length
+                          ? <CheckSquare size={16} className="text-emerald-600" />
+                          : <Square size={16} />}
+                      </button>
+                    </th>
+                    <th className="py-3 px-3">Student</th>
+                    <th className="py-3 px-3">Mobile Status</th>
+                    <th className="py-3 px-3">Timestamps / Details</th>
+                    <th className="py-3 px-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
+                  {filteredStudents.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-10 text-center text-slate-500 dark:text-slate-400 font-medium">
+                        No students match the current filter.
+                      </td>
+                    </tr>
+                  ) : filteredStudents.map((s) => {
+                    const meta = STATUS_META[s.status] || STATUS_META.not_scanned;
+                    const StatusIcon = meta.icon;
+                    const rec = s.record;
+                    const canSelect = s.status !== 'deposited' && s.status !== 'not_brought_approved';
+                    const isSelected = selectedStudentIds.includes(s.studentId);
+
+                    return (
+                      <tr key={s.studentId} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors">
+                        <td className="py-3 px-3 align-top">
+                          {canSelect && (
+                            <button
+                              type="button"
+                              onClick={() => toggleSelectOne(s.studentId)}
+                              className="mt-1 text-slate-400 hover:text-emerald-600 cursor-pointer"
+                            >
+                              {isSelected ? <CheckSquare size={16} className="text-emerald-600" /> : <Square size={16} />}
+                            </button>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 align-top">
+                          <div className="flex items-start gap-2.5">
+                            <img
+                              src={s.profileImage || '/logo.png'}
+                              alt={s.name}
+                              onError={(e) => { e.currentTarget.src = '/logo.png'; }}
+                              className="w-8 h-8 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                            />
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-bold text-slate-900 dark:text-white">{s.name}</span>
+                                {s.clusterName && <ClusterBadge name={s.clusterName} color={s.clusterColor} />}
+                              </div>
+                              <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                                {s.rollNumber || s.email}
+                              </p>
+                              {s.onApprovedLeave && (
+                                <span className="inline-block mt-1 px-2 py-0.5 rounded bg-sky-500/15 text-sky-600 dark:text-sky-300 text-[10px] font-bold">
+                                  On Approved Leave
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-3 px-3 align-top space-y-1">
+                          <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-black border ${meta.badgeClass}`}>
+                            <StatusIcon size={12} />
+                            {meta.label}
+                          </span>
+                          {rec?.deviceTag && (
+                            <p className="text-[11px] font-mono text-indigo-600 dark:text-indigo-300">
+                              Slot/Tag: {rec.deviceTag}
+                            </p>
+                          )}
+                          {rec?.returnedAt && (
+                            <p className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                              Returned @ {formatISTTime(rec.returnedAt)}
+                            </p>
+                          )}
+                          {s.isCheckedInActive && (
+                            <span className="inline-block px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
+                              Checked-In Live
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 align-top text-[11px] text-slate-600 dark:text-slate-300 space-y-0.5">
+                          {rec?.scannedAt && (
+                            <p>Scanned: <strong className="font-mono">{formatISTTime(rec.scannedAt)}</strong></p>
+                          )}
+                          {rec?.confirmedAt && (
+                            <p>
+                              Confirmed: <strong className="font-mono">{formatISTTime(rec.confirmedAt)}</strong>
+                              {rec.confirmedBy?.name ? ` (${rec.confirmedBy.name})` : ''}
+                            </p>
+                          )}
+                          {rec?.notBroughtReason && (
+                            <p className="text-rose-600 dark:text-rose-300 max-w-xs">
+                              Reason: &ldquo;{rec.notBroughtReason}&rdquo;
+                            </p>
+                          )}
+                          {rec?.adminReviewNote && (
+                            <p className="text-sky-600 dark:text-sky-300 max-w-xs">
+                              Admin Note: {rec.adminReviewNote}
+                            </p>
+                          )}
+                          {!rec && <span className="text-slate-400">Waiting for scan</span>}
+                        </td>
+                        <td className="py-3 px-3 align-top text-right">
+                          <div className="flex flex-wrap items-center justify-end gap-1.5">
+                            {/* Confirm Deposit button (Mentor/Admin) */}
+                            {s.status === 'awaiting_deposit' && (
+                              <button
+                                type="button"
+                                onClick={() => handleConfirmSingle(s)}
+                                disabled={confirmingRowId === s.studentId}
+                                className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-black text-[11px] flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                              >
+                                {confirmingRowId === s.studentId ? <Loader2 size={12} className="animate-spin" /> : <CheckCircle2 size={12} />}
+                                Confirm Deposit
+                              </button>
+                            )}
+
+                            {/* Walk-up direct confirm for Not Scanned */}
+                            {s.status === 'not_scanned' && (
+                              <button
+                                type="button"
+                                onClick={() => handleConfirmSingle(s)}
+                                disabled={confirmingRowId === s.studentId}
+                                className="px-2.5 py-1.5 rounded-lg bg-slate-800 dark:bg-slate-700 hover:bg-emerald-600 text-white font-bold text-[11px] flex items-center gap-1 cursor-pointer transition-colors"
+                              >
+                                <CheckCircle2 size={12} /> Desk Confirm
+                              </button>
+                            )}
+
+                            {/* Admin-only Mobile Not Brought Review */}
+                            {s.status === 'not_brought_pending' && (
+                              isAdmin ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleReviewNotBrought(s, 'approve')}
+                                    disabled={reviewingId === rec?._id}
+                                    className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-black text-[11px] cursor-pointer disabled:opacity-60"
+                                  >
+                                    Approve Check-In
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleReviewNotBrought(s, 'reject')}
+                                    disabled={reviewingId === rec?._id}
+                                    className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-black text-[11px] cursor-pointer disabled:opacity-60"
+                                  >
+                                    Reject
+                                  </button>
+                                </>
+                              ) : (
+                                <span className="px-2 py-1 rounded-lg bg-rose-500/10 border border-rose-500/25 text-rose-600 dark:text-rose-300 text-[10px] font-bold flex items-center gap-1">
+                                  <ShieldAlert size={11} /> Admin Only
+                                </span>
+                              )
+                            )}
+
+                            {/* Mark Returned when class ends */}
+                            {s.status === 'deposited' && rec && !rec.returnedAt && (
+                              <button
+                                type="button"
+                                onClick={() => handleMarkReturned([rec._id])}
+                                className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-indigo-600 hover:text-white text-slate-700 dark:text-slate-200 font-bold text-[11px] flex items-center gap-1 cursor-pointer border border-slate-200 dark:border-slate-700 transition-colors"
+                              >
+                                <Undo2 size={12} /> Return Mobile
+                              </button>
+                            )}
+
+                            {rec && (
+                              <button
+                                type="button"
+                                onClick={() => setAuditModalRecord({ ...rec, studentName: s.name, studentRoll: s.rollNumber })}
+                                className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-600 dark:text-slate-300 cursor-pointer"
+                                title="View Audit Log"
+                              >
+                                <Eye size={13} />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      ) : (
+        /* History & Audit Logs View */
+        <div className="glass-panel rounded-3xl p-5 sm:p-6 border border-slate-200/70 dark:border-white/10 space-y-4">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div>
+              <h2 className="font-black text-base sm:text-lg text-slate-900 dark:text-white flex items-center gap-2">
+                <History size={18} className="text-indigo-500" />
+                Daily Mobile Collection History & Audit Trail
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Complete record of daily QR sessions, scan timestamps, front-bench confirmations, and Admin exception approvals.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="date"
+                value={historyStartDate}
+                onChange={(e) => setHistoryStartDate(e.target.value)}
+                className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold"
+              />
+              <span className="text-xs text-slate-400">to</span>
+              <input
+                type="date"
+                value={historyEndDate}
+                onChange={(e) => setHistoryEndDate(e.target.value)}
+                className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold"
+              />
+              <select
+                value={historyStatus}
+                onChange={(e) => setHistoryStatus(e.target.value)}
+                className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold"
+              >
+                <option value="all">All Statuses</option>
+                <option value="deposited">Deposited</option>
+                <option value="awaiting_deposit">Awaiting Deposit</option>
+                <option value="not_brought_pending">Not Brought (Pending)</option>
+                <option value="not_brought_approved">Not Brought (Approved)</option>
+                <option value="not_brought_rejected">Not Brought (Rejected)</option>
+              </select>
+              <input
+                type="text"
+                value={historySearch}
+                onChange={(e) => setHistorySearch(e.target.value)}
+                placeholder="Search student/roll..."
+                className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-medium"
+              />
+            </div>
+          </div>
+
+          {historySessions.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {historySessions.slice(0, 7).map(hs => (
+                <div key={hs._id} className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 text-[11px]">
+                  <span className="font-black text-slate-800 dark:text-white">{hs.dateStr}</span>
+                  <span className="mx-1.5 text-slate-400">•</span>
+                  <span className="font-mono text-indigo-600 dark:text-indigo-300">{hs.sessionCode}</span>
+                  <span className="mx-1.5 text-slate-400">•</span>
+                  <span className="text-slate-500">By {hs.createdBy?.name || 'Staff'}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {historyLoading ? (
+            <div className="py-12 flex items-center justify-center">
+              <Loader2 size={24} className="animate-spin text-emerald-500" />
+            </div>
+          ) : (
+            <div className="overflow-x-auto rounded-2xl border border-slate-200/80 dark:border-slate-800">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-50 dark:bg-slate-900/70 border-b border-slate-200 dark:border-slate-800 text-[11px] font-black uppercase tracking-wider text-slate-500">
+                    <th className="py-3 px-3">Date</th>
+                    <th className="py-3 px-3">Student</th>
+                    <th className="py-3 px-3">Status</th>
+                    <th className="py-3 px-3">Scanned At</th>
+                    <th className="py-3 px-3">Confirmed / Reviewed</th>
+                    <th className="py-3 px-3">Audit Trail</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {historyRecords.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-10 text-center text-slate-500">
+                        No historical mobile collection records found for this filter.
+                      </td>
+                    </tr>
+                  ) : historyRecords.map(rec => {
+                    const meta = STATUS_META[rec.status] || STATUS_META.not_scanned;
+                    return (
+                      <tr key={rec._id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                        <td className="py-3 px-3 font-mono font-bold text-slate-700 dark:text-slate-200">{rec.dateStr}</td>
+                        <td className="py-3 px-3">
+                          <div className="font-bold text-slate-900 dark:text-white">{rec.studentId?.name || 'Student'}</div>
+                          <div className="text-[11px] font-mono text-slate-500">{rec.studentId?.rollNumber || rec.studentId?.email}</div>
+                        </td>
+                        <td className="py-3 px-3">
+                          <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-black border ${meta.badgeClass}`}>
+                            {meta.label}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3 font-mono text-[11px]">{formatISTDateTime(rec.scannedAt)}</td>
+                        <td className="py-3 px-3 text-[11px]">
+                          {rec.confirmedAt && (
+                            <div>
+                              Confirmed: <span className="font-mono font-bold">{formatISTDateTime(rec.confirmedAt)}</span>
+                              {rec.confirmedBy?.name ? ` by ${rec.confirmedBy.name}` : ''}
+                            </div>
+                          )}
+                          {rec.adminReviewedAt && (
+                            <div>
+                              Admin Review: <span className="font-mono font-bold">{formatISTDateTime(rec.adminReviewedAt)}</span>
+                              {rec.adminReviewedBy?.name ? ` by ${rec.adminReviewedBy.name}` : ''}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-3">
+                          <button
+                            type="button"
+                            onClick={() => setAuditModalRecord({ ...rec, studentName: rec.studentId?.name, studentRoll: rec.studentId?.rollNumber })}
+                            className="px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-300 font-bold text-[11px] flex items-center gap-1 cursor-pointer"
+                          >
+                            <Eye size={12} /> View ({rec.auditLogs?.length || 0})
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Fullscreen Projector QR Modal */}
+      {fullscreenQr && qrDataUrl && (
+        <div className="fixed inset-0 z-[900] bg-slate-950/95 backdrop-blur-xl flex flex-col items-center justify-center p-6 text-white">
+          <button
+            type="button"
+            onClick={() => setFullscreenQr(false)}
+            className="absolute top-6 right-6 px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+          >
+            <Minimize2 size={15} /> Exit Projector View
+          </button>
+          <div className="max-w-lg w-full text-center space-y-5">
+            <span className="px-4 py-1.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-xs font-black uppercase tracking-widest">
+              {liveData?.batch?.batchName} • {liveData?.dateStr}
+            </span>
+            <h2 className="text-3xl font-black tracking-tight">Scan Daily Mobile Collection QR</h2>
+            <p className="text-sm text-slate-300">
+              Scan using <strong>Google Lens</strong> / Phone Camera or your SRSMS Student Portal, enter your Roll Number and click <strong>Submit</strong> — then drop your mobile at the front bench for Mentor/Admin confirmation.
+            </p>
+            <div className="bg-white rounded-3xl p-6 inline-block shadow-2xl">
+              <img src={qrDataUrl} alt="Projector QR" className="w-80 h-80 object-contain" />
+            </div>
+            <div className="flex items-center justify-center gap-4 text-sm font-mono font-bold">
+              <span className="px-3 py-1 rounded-xl bg-white/10">Code: {session?.sessionCode}</span>
+              <span className="px-3 py-1 rounded-xl bg-emerald-500/20 text-emerald-300">
+                Auto-refreshes in {secondsLeft}s
+              </span>
+              <span className="px-3 py-1 rounded-xl bg-amber-500/20 text-amber-300">
+                Awaiting Deposit: {counts.awaitingDeposit}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Audit Log Inspection Modal */}
+      {auditModalRecord && (
+        <div className="fixed inset-0 z-[850] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setAuditModalRecord(null)}>
+          <div className="w-full max-w-xl bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-700 p-6 shadow-2xl space-y-4 max-h-[85vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="font-black text-lg text-slate-900 dark:text-white">
+                  Audit Trail — {auditModalRecord.studentName || 'Student'}
+                </h3>
+                <p className="text-xs font-mono text-slate-500 dark:text-slate-400">
+                  {auditModalRecord.studentRoll} • Date: {auditModalRecord.dateStr}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAuditModalRecord(null)}
+                className="px-3 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+
+            <div className="space-y-2.5">
+              {(auditModalRecord.auditLogs || []).slice().reverse().map((log, idx) => (
+                <div key={idx} className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/70 text-xs space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-black text-indigo-600 dark:text-indigo-300">{log.action}</span>
+                    <span className="font-mono text-[11px] text-slate-500">{formatISTDateTime(log.timestamp)}</span>
+                  </div>
+                  {(log.fromStatus || log.toStatus) && (
+                    <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                      Status: <span className="font-mono">{log.fromStatus || 'none'}</span> → <span className="font-mono font-bold">{log.toStatus}</span>
+                    </p>
+                  )}
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                    Actor: <strong>{log.actorName || 'System'}</strong> ({log.actorRole || 'system'})
+                  </p>
+                  {log.note && <p className="text-[11px] text-slate-500 dark:text-slate-400 italic">{log.note}</p>}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default MobileCollectionDashboard;

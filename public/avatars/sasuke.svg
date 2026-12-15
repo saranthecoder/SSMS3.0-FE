@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="35%" r="75%">
+      <stop offset="0%" stop-color="#312e81"/>
+      <stop offset="100%" stop-color="#09090b"/>
+    </radialGradient>
+    <linearGradient id="shine" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="128" fill="url(#bg)"/>
+  <circle cx="128" cy="128" r="118" fill="none" stroke="#a855f7" stroke-width="5" stroke-opacity="0.55"/>
+  <circle cx="88" cy="70" r="64" fill="url(#shine)"/>
+  
+    <path d="M52 246 C62 190 92 178 128 178 C164 178 194 190 204 246 Z" fill="#1e1b4b"/>
+    <path d="M98 176 L128 212 L158 176 Z" fill="#f8fafc"/>
+    <path d="M56 126 L44 76 L72 86 L62 46 L104 68 L130 38 L156 68 L194 48 L184 86 L212 76 L198 126 L186 154 L172 112 L128 106 L84 112 L70 154 Z" fill="#0f172a"/>
+    <circle cx="128" cy="128" r="52" fill="#fde6d8"/>
+    <path d="M92 94 L128 120 L164 94 L152 80 L104 80 Z" fill="#0f172a"/>
+    <circle cx="105" cy="130" r="8" fill="#dc2626"/><circle cx="105" cy="130" r="3" fill="#09090b"/>
+    <circle cx="151" cy="130" r="8" fill="#dc2626"/><circle cx="151" cy="130" r="3" fill="#09090b"/>
+    <path d="M116 155 Q128 159 140 155" fill="none" stroke="#7c2d12" stroke-width="3" stroke-linecap="round"/>
+  
+  <rect x="64" y="216" width="128" height="24" rx="12" fill="#0f172a" fill-opacity="0.78" stroke="#ef4444" stroke-width="1.5"/>
+  <text x="128" y="232" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="11" font-weight="800" fill="#ffffff" letter-spacing="1">SASUKE</text>
+</svg>

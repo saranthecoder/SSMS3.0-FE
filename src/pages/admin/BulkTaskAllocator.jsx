@@ -7,7 +7,7 @@ import 'react-quill-new/dist/quill.snow.css';
 import {
   FileSpreadsheet, CalendarClock, Play,
   Trash2, CheckCircle2, AlertTriangle, ArrowLeft, Plus, Sparkles,
-  Edit3, UploadCloud, X, FileText, RefreshCw, CalendarRange, Copy, FileEdit, Search
+  Edit3, UploadCloud, X, FileText, RefreshCw, CalendarRange, Copy, FileEdit, Search, Code2, Download
 } from 'lucide-react';
 import { useGlobalBatch } from '../../context/GlobalBatchContext';
 import {
@@ -93,13 +93,17 @@ const BulkTaskAllocator = () => {
       scheduledAt: formatDatetimeLocalIST(d.scheduledAt),
       dueDate: formatDatetimeLocalIST(d.dueDate),
       requiredLinks: Array.isArray(d.requiredLinks) ? d.requiredLinks.map(l => l.label || l).filter(Boolean).join(', ') : '',
-      clusterId: d.clusterId?._id || d.clusterId || 'common'
+      clusterId: d.clusterId?._id || d.clusterId || 'common',
+      workloadCategory: d.workloadCategory || 'auto',
+      isOptional: Boolean(d.isOptional),
+      codingSpec: d.codingSpec || null
     }));
   });
   const [clusters, setClusters] = useState([]);
   const [defaultClusterId, setDefaultClusterId] = useState('');
   const [defaultCategory, setDefaultCategory] = useState('General');
   const [defaultMarks, setDefaultMarks] = useState(10);
+  const [defaultIsOptional, setDefaultIsOptional] = useState(false);
   const [editingDescRow, setEditingDescRow] = useState(null);
   const [uploadingRowId, setUploadingRowId] = useState(null);
   const [seqInfo, setSeqInfo] = useState(null);
@@ -115,6 +119,10 @@ const BulkTaskAllocator = () => {
   const [cloneStatusFilter, setCloneStatusFilter] = useState('all');
   const [cloneOpenedAtMs, setCloneOpenedAtMs] = useState(0);
   const [cloneTargetClusterId, setCloneTargetClusterId] = useState('__default__');
+  const [codingSheetModalOpen, setCodingSheetModalOpen] = useState(false);
+  const [codingSheetUrl, setCodingSheetUrl] = useState('');
+  const [parsingCodingSheet, setParsingCodingSheet] = useState(false);
+  const [editingCodingRow, setEditingCodingRow] = useState(null);
 
   useEffect(() => {
     if (!effectiveBatchId) {
@@ -124,7 +132,15 @@ const BulkTaskAllocator = () => {
       return;
     }
     axios.get(`/clusters?batchId=${effectiveBatchId}`)
-      .then(res => setClusters(res.data?.clusters || []))
+      .then(res => {
+        const list = res.data?.clusters || [];
+        setClusters(list);
+        const clusterA = list.find(c => c.workloadType === 'A' || /cluster\s*a/i.test(c.name || ''));
+        if (clusterA) {
+          setDefaultClusterId(clusterA._id);
+          setTasks(prev => prev.map(r => ({ ...r, clusterId: clusterA._id, clusterName: clusterA.name })));
+        }
+      })
       .catch(() => setClusters([]));
   }, [effectiveBatchId]);
 
@@ -269,6 +285,11 @@ const BulkTaskAllocator = () => {
     }
   };
 
+  const handleDefaultOptionalChange = (checked) => {
+    setDefaultIsOptional(checked);
+    setTasks(prev => prev.map(t => ({ ...t, isOptional: checked })));
+  };
+
   const removeTaskRow = (localId) => {
     setTasks(prev => prev.filter(t => t._localId !== localId));
   };
@@ -324,7 +345,9 @@ const BulkTaskAllocator = () => {
           scheduledAt: staggerStart,
           dueDate: '',
           requiredLinks: '',
-          clusterId: ''
+          clusterId: '',
+          workloadCategory: 'auto',
+          isOptional: defaultIsOptional
         }
       ];
     });
@@ -463,7 +486,9 @@ const BulkTaskAllocator = () => {
           scheduledAt: staggerStart,
           dueDate: formatDatetimeLocalIST(src.dueDate),
           requiredLinks: Array.isArray(src.requiredLinks) ? src.requiredLinks.map(l => l.label || l).filter(Boolean).join(', ') : '',
-          clusterId: targetRowClusterId
+          clusterId: targetRowClusterId,
+          isOptional: Boolean(src.isOptional),
+          codingSpec: src.codingSpec || null
         };
         running.push(built);
         return built;
@@ -479,6 +504,76 @@ const BulkTaskAllocator = () => {
       timer: 1800,
       showConfirmButton: false
     });
+  };
+
+  const handleParseCodingSheet = async (e) => {
+    e.preventDefault();
+    if (!codingSheetUrl.trim()) {
+      return Swal.fire('Missing Sheet URL', 'Paste a shared Google Sheet link first.', 'warning');
+    }
+    try {
+      setParsingCodingSheet(true);
+      const { data } = await axios.post('/tasks/parse-coding-gsheet', { sheetUrl: codingSheetUrl.trim() });
+      const parsedTasks = Array.isArray(data?.tasks) ? data.tasks : [];
+      if (parsedTasks.length === 0) {
+        return Swal.fire('No Coding Rows', 'Could not extract coding questions from this sheet.', 'warning');
+      }
+      setTasks((prev) => [
+        ...prev,
+        ...parsedTasks.map((pt, idx) => ({
+          _localId: `gs_coding_${Date.now()}_${idx}`,
+          title: pt.title || `Coding Problem ${idx + 1}`,
+          description: pt.description || '',
+          category: pt.category || defaultCategory,
+          taskType: 'coding',
+          linkUrl: '',
+          fileUrl: '',
+          maxMarks: Number(pt.maxMarks) > 0 ? Number(pt.maxMarks) : (Number(defaultMarks) || 10),
+          scheduledAt: pt.scheduledAt ? formatDatetimeLocalIST(pt.scheduledAt) : staggerStart,
+          dueDate: pt.dueDate ? formatDatetimeLocalIST(pt.dueDate) : '',
+          requiredLinks: '',
+          clusterId: '',
+          workloadCategory: 'auto',
+          isOptional: defaultIsOptional,
+          codingSpec: pt.codingSpec || {
+            difficulty: 'Medium',
+            allowedLanguages: ['python', 'cpp', 'java', 'c', 'javascript'],
+            defaultLanguage: 'python',
+            expectedTimeComplexity: 'O(N)',
+            expectedSpaceComplexity: 'O(1)',
+            optimalApproach: '',
+            constraints: '',
+            testCases: []
+          }
+        }))
+      ]);
+      setCodingSheetModalOpen(false);
+      setCodingSheetUrl('');
+      Swal.fire({
+        icon: data.warnings?.length ? 'info' : 'success',
+        title: `Imported ${parsedTasks.length} Coding Problem(s)`,
+        text: data.warnings?.length ? data.warnings[0] : 'Set schedule/deadlines (or Apply Schedule) and schedule tasks.',
+        confirmButtonColor: '#4f46e5'
+      });
+    } catch (err) {
+      Swal.fire('Parse Failed', err.response?.data?.message || 'Unable to parse coding Google Sheet.', 'error');
+    } finally {
+      setParsingCodingSheet(false);
+    }
+  };
+
+  const handleDownloadCodingTemplate = () => {
+    const csv = [
+      'Title,Description,Constraints,Difficulty,Category,MaxMarks,Languages,ExpectedTimeComplexity,ExpectedSpaceComplexity,OptimalApproach,SampleTestCases,HiddenTestCases',
+      '"Two Sum","Given n, n integers, and target k, print 0-based indices i j such that nums[i]+nums[j]=k.","2 <= n <= 10^5",Easy,CW,10,"python,cpp,java,c,javascript",O(N),O(N),"Use a HashMap storing seen value -> index in one linear pass.","4\\n2 7 11 15\\n9 => 0 1","3\\n3 2 4\\n6 => 1 2 ;; 2\\n3 3\\n6 => 0 1"'
+    ].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'SRSMS_Coding_Questions_Template.csv';
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const validationStats = useMemo(() => {
@@ -526,14 +621,19 @@ const BulkTaskAllocator = () => {
         batchId: effectiveBatchId,
         clusterId: defaultClusterId || null,
         status: targetStatus,
+        defaultIsOptional,
         tasks
       });
+      const auto = data?.saruAutoAllocation;
+      const autoText = !isDraftSave && auto?.triggered
+        ? ` SaRu AI auto-split & assigned ${auto.totalTasksAllocated || 0} task(s) across ${auto.totalClusterBStudents || 0} Cluster B student(s).`
+        : '';
       await Swal.fire({
         icon: 'success',
         title: isDraftSave ? 'Saved as Drafts!' : 'Bulk Tasks Scheduled!',
         text: isDraftSave
           ? `${data.createdCount} draft task(s) saved for "${effectiveBatchName}".`
-          : `${data.createdCount} task(s) scheduled successfully for "${effectiveBatchName}".`,
+          : `${data.createdCount} task(s) scheduled successfully for "${effectiveBatchName}".${autoText}`,
         confirmButtonColor: '#10b981'
       });
       localStorage.setItem('task_management_refresh', Date.now().toString());
@@ -571,23 +671,29 @@ const BulkTaskAllocator = () => {
       {/* Compact Single Control Strip: Defaults + Stagger Schedule */}
       <div className="glass-panel p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700/70">
         <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-12 gap-2.5 items-end text-xs">
-          {clusters.length > 0 && (
-            <div className="col-span-2 sm:col-span-2 lg:col-span-2">
-              <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                Default Cluster
-              </label>
-              <select
-                value={defaultClusterId}
-                onChange={(e) => handleDefaultClusterChange(e.target.value)}
-                className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-800 dark:text-white cursor-pointer"
-              >
-                <option value="">All Clusters</option>
-                {clusters.map(c => (
-                  <option key={c._id} value={c._id}>{c.name} ({c.studentCount || 0})</option>
-                ))}
-              </select>
-            </div>
-          )}
+          {clusters.length > 0 && (() => {
+            const clusterA = clusters.find(c => c.workloadType === 'A' || /cluster\s*a/i.test(c.name || ''));
+            const selectableClusters = clusterA ? [clusterA] : clusters;
+            return (
+              <div className="col-span-2 sm:col-span-2 lg:col-span-2">
+                <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                  Target Cluster {clusterA ? '(Cluster A Only)' : ''}
+                </label>
+                <select
+                  value={clusterA ? clusterA._id : defaultClusterId}
+                  onChange={(e) => handleDefaultClusterChange(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-800 dark:text-white cursor-pointer"
+                >
+                  {!clusterA && <option value="">All Clusters</option>}
+                  {selectableClusters.map(c => (
+                    <option key={c._id} value={c._id}>
+                      {c.name} ({c.studentCount || 0}){clusterA ? ' → Auto Cluster B' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            );
+          })()}
 
           <div className="col-span-1 lg:col-span-1">
             <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
@@ -741,6 +847,30 @@ const BulkTaskAllocator = () => {
                 <RefreshCw size={13} /> Auto-Sequence ({`W${activeWeekNum}D${activeDayNum}`})
               </button>
             )}
+            <label
+              className={`px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer select-none transition-colors ${
+                defaultIsOptional
+                  ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700 text-amber-700 dark:text-amber-300'
+                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+              title="Mark all tasks in this batch as Optional so they don't count as pending in Check-In Permissions"
+            >
+              <input
+                type="checkbox"
+                checked={defaultIsOptional}
+                onChange={(e) => handleDefaultOptionalChange(e.target.checked)}
+                className="w-3.5 h-3.5 rounded border-slate-300 text-amber-600 focus:ring-amber-500 cursor-pointer"
+              />
+              <span>All Optional</span>
+            </label>
+            <button
+              type="button"
+              onClick={() => setCodingSheetModalOpen(true)}
+              className="px-3 py-1.5 rounded-xl bg-violet-50 dark:bg-violet-950/50 hover:bg-violet-100 border border-violet-200 dark:border-violet-700 text-xs font-bold text-violet-700 dark:text-violet-300 flex items-center gap-1 cursor-pointer"
+              title="Bulk parse Coding Questions, Test Cases & Expected TC/SC from Google Sheet"
+            >
+              <Code2 size={13} /> Import Coding Sheet
+            </button>
             <button
               type="button"
               onClick={handleOpenCloneModal}
@@ -790,9 +920,27 @@ const BulkTaskAllocator = () => {
                 {/* Row 1: Index, Title, Target Cluster, Category, Type, Marks, Remove */}
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
                   <div className={clusters.length > 0 ? 'md:col-span-4' : 'md:col-span-6'}>
-                    <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                      #{seqNum} Task Title *
-                    </label>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label className="block text-[10px] font-bold uppercase text-slate-400">
+                        #{seqNum} Task Title *
+                      </label>
+                      <label
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black cursor-pointer select-none border transition-colors ${
+                          t.isOptional
+                            ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-400/50'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700 hover:text-slate-700'
+                        }`}
+                        title="Optional tasks do not reflect as pending tasks in Check-In Permissions"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={Boolean(t.isOptional)}
+                          onChange={(e) => updateTaskRow(t._localId, 'isOptional', e.target.checked)}
+                          className="w-3 h-3 rounded border-slate-300 text-amber-600 focus:ring-amber-500 cursor-pointer"
+                        />
+                        <span>Optional</span>
+                      </label>
+                    </div>
                     <input
                       type="text"
                       value={t.title}
@@ -803,26 +951,32 @@ const BulkTaskAllocator = () => {
                       }`}
                     />
                   </div>
-                  {clusters.length > 0 && (
-                    <div className="md:col-span-2">
-                      <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">Cluster</label>
-                      <select
-                        value={t.clusterId || (t.clusterName ? (clusters.find(c => c.name.trim().toLowerCase() === t.clusterName.trim().toLowerCase())?._id || '') : '')}
-                        onChange={(e) => updateTaskRow(t._localId, 'clusterId', e.target.value)}
-                        className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold cursor-pointer"
-                      >
-                        <option value="">
-                          {defaultClusterId
-                            ? `Default (${clusters.find(c => c._id === defaultClusterId)?.name || 'Cluster'})`
-                            : 'Common (All)'}
-                        </option>
-                        {defaultClusterId && <option value="common">Common (All)</option>}
-                        {clusters.map(c => (
-                          <option key={c._id} value={c._id}>{c.name}</option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
+                  {clusters.length > 0 && (() => {
+                    const clusterA = clusters.find(c => c.workloadType === 'A' || /cluster\s*a/i.test(c.name || ''));
+                    const selectableClusters = clusterA ? [clusterA] : clusters;
+                    return (
+                      <div className="md:col-span-2">
+                        <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">Cluster</label>
+                        <select
+                          value={clusterA ? clusterA._id : (t.clusterId || (t.clusterName ? (clusters.find(c => c.name.trim().toLowerCase() === t.clusterName.trim().toLowerCase())?._id || '') : ''))}
+                          onChange={(e) => updateTaskRow(t._localId, 'clusterId', e.target.value)}
+                          className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold cursor-pointer"
+                        >
+                          {!clusterA && (
+                            <option value="">
+                              {defaultClusterId
+                                ? `Default (${clusters.find(c => c._id === defaultClusterId)?.name || 'Cluster'})`
+                                : 'Common (All)'}
+                            </option>
+                          )}
+                          {!clusterA && defaultClusterId && <option value="common">Common (All)</option>}
+                          {selectableClusters.map(c => (
+                            <option key={c._id} value={c._id}>{c.name}</option>
+                          ))}
+                        </select>
+                      </div>
+                    );
+                  })()}
                   <div className="md:col-span-2">
                     <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">Category</label>
                     <select
@@ -846,6 +1000,7 @@ const BulkTaskAllocator = () => {
                       <option value="text">Text</option>
                       <option value="link">Link</option>
                       <option value="file">File</option>
+                      <option value="coding">Coding IDE</option>
                     </select>
                   </div>
                   <div className="md:col-span-1">
@@ -879,10 +1034,49 @@ const BulkTaskAllocator = () => {
 
                 {/* Row 2: Instructions/Link/File, Unlock Schedule, Deadline, Submission Links */}
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-start">
-                  <div className="md:col-span-5">
+                  <div className="md:col-span-3">
                     <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                      {t.taskType === 'link' ? 'Link URL & Note' : t.taskType === 'file' ? 'Instruction File' : 'Task Instructions / Description'}
+                      {t.taskType === 'link' ? 'Link URL & Note' : t.taskType === 'file' ? 'Instruction File' : t.taskType === 'coding' ? 'Problem & Coding Spec' : 'Task Instructions / Description'}
                     </label>
+                    {t.taskType === 'coding' && (
+                      <div className="space-y-1.5">
+                        <textarea
+                          rows={2}
+                          value={stripHtml(t.description)}
+                          onChange={(e) => updateTaskRow(t._localId, 'description', e.target.value)}
+                          placeholder="Problem statement..."
+                          className="w-full px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs resize-y min-h-[50px]"
+                        />
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                          <span className="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 font-mono font-bold">
+                            TC: {t.codingSpec?.expectedTimeComplexity || 'O(N)'} • SC: {t.codingSpec?.expectedSpaceComplexity || 'O(1)'}
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold">
+                            {t.codingSpec?.testCases?.length || 0} Cases
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setEditingCodingRow({
+                              _localId: t._localId,
+                              title: t.title,
+                              codingSpec: t.codingSpec || {
+                                difficulty: 'Medium',
+                                allowedLanguages: ['python', 'cpp', 'java', 'c', 'javascript'],
+                                defaultLanguage: 'python',
+                                expectedTimeComplexity: 'O(N)',
+                                expectedSpaceComplexity: 'O(1)',
+                                optimalApproach: '',
+                                constraints: '',
+                                testCases: [{ input: '', expectedOutput: '', isSample: true, explanation: '', weight: 1 }]
+                              }
+                            })}
+                            className="px-2 py-0.5 rounded bg-indigo-600 text-white font-bold flex items-center gap-1 cursor-pointer"
+                          >
+                            <Code2 size={11} /> Test Cases &amp; TC/SC
+                          </button>
+                        </div>
+                      </div>
+                    )}
                     {t.taskType === 'text' && (
                       <div className="flex items-start gap-2">
                         <textarea
@@ -944,6 +1138,21 @@ const BulkTaskAllocator = () => {
                         </label>
                       </div>
                     )}
+                  </div>
+
+                  <div className="md:col-span-2">
+                    <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">Workload (SaRu AI)</label>
+                    <select
+                      value={t.workloadCategory || 'auto'}
+                      onChange={(e) => updateTaskRow(t._localId, 'workloadCategory', e.target.value)}
+                      className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold"
+                    >
+                      <option value="auto">Auto (Infer)</option>
+                      <option value="regular_classroom">Classroom</option>
+                      <option value="daily_wfh">Daily WFH</option>
+                      <option value="sunday_workload">Sunday</option>
+                      <option value="festival_holiday">Festival</option>
+                    </select>
                   </div>
 
                   <div className="md:col-span-2">
@@ -1131,23 +1340,27 @@ const BulkTaskAllocator = () => {
                   <span className="text-[11px] text-slate-500">Showing {filteredCloneTasks.length} of {existingTasksList.length} tasks</span>
                 </div>
 
-                {clusters.length > 0 && (
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">Clone Into:</span>
-                    <select
-                      value={cloneTargetClusterId}
-                      onChange={(e) => setCloneTargetClusterId(e.target.value)}
-                      className="px-2.5 py-1 rounded-xl border border-emerald-300 dark:border-emerald-700/60 bg-emerald-50/70 dark:bg-emerald-950/30 text-xs font-bold text-emerald-800 dark:text-emerald-200 cursor-pointer"
-                    >
-                      <option value="__default__">Active Default ({defaultClusterId ? clusters.find(c => c._id === defaultClusterId)?.name : 'All Clusters'})</option>
-                      <option value="__keep__">Keep Each Original Cluster</option>
-                      <option value="common">Common (All Clusters)</option>
-                      {clusters.map(c => (
-                        <option key={c._id} value={c._id}>{c.name}</option>
-                      ))}
-                    </select>
-                  </div>
-                )}
+                {clusters.length > 0 && (() => {
+                  const clusterA = clusters.find(c => c.workloadType === 'A' || /cluster\s*a/i.test(c.name || ''));
+                  const cloneOptions = clusterA ? [clusterA] : clusters;
+                  return (
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">Clone Into:</span>
+                      <select
+                        value={clusterA ? clusterA._id : cloneTargetClusterId}
+                        onChange={(e) => setCloneTargetClusterId(e.target.value)}
+                        className="px-2.5 py-1 rounded-xl border border-emerald-300 dark:border-emerald-700/60 bg-emerald-50/70 dark:bg-emerald-950/30 text-xs font-bold text-emerald-800 dark:text-emerald-200 cursor-pointer"
+                      >
+                        {!clusterA && <option value="__default__">Active Default ({defaultClusterId ? clusters.find(c => c._id === defaultClusterId)?.name : 'All Clusters'})</option>}
+                        {!clusterA && <option value="__keep__">Keep Each Original Cluster</option>}
+                        {!clusterA && <option value="common">Common (All Clusters)</option>}
+                        {cloneOptions.map(c => (
+                          <option key={c._id} value={c._id}>{c.name}{clusterA ? ' (Only)' : ''}</option>
+                        ))}
+                      </select>
+                    </div>
+                  );
+                })()}
               </div>
             </div>
 
@@ -1215,6 +1428,207 @@ const BulkTaskAllocator = () => {
                   Clone Selected ({selectedCloneIds.length})
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Import Coding Questions Google Sheet Modal */}
+      {codingSheetModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl w-full max-w-xl overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Code2 size={18} className="text-violet-500" />
+                <h3 className="text-sm font-black text-slate-900 dark:text-white">Import Coding Questions from Google Sheet</h3>
+              </div>
+              <button onClick={() => setCodingSheetModalOpen(false)} className="text-slate-400 hover:text-slate-600 cursor-pointer"><X size={18} /></button>
+            </div>
+            <form onSubmit={handleParseCodingSheet} className="p-5 space-y-4 text-xs">
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-1.5">
+                <p className="font-extrabold text-slate-700 dark:text-slate-200">Supported Google Sheet Columns:</p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                  <code>Title</code>, <code>Description</code>, <code>Constraints</code>, <code>Difficulty</code>, <code>Category</code>, <code>MaxMarks</code>, <code>Languages</code>, <code>ExpectedTimeComplexity</code>, <code>ExpectedSpaceComplexity</code>, <code>OptimalApproach</code>, <code>SampleTestCases</code>, <code>HiddenTestCases</code> (use <code>input =&gt; expected ;; input2 =&gt; expected2</code> or JSON array).
+                </p>
+                <button
+                  type="button"
+                  onClick={handleDownloadCodingTemplate}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-600/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 font-bold cursor-pointer"
+                >
+                  <Download size={12} /> Download Sample Coding Sheet Template (.csv)
+                </button>
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">Google Sheet Link (Anyone with link can view)</label>
+                <input
+                  type="url"
+                  required
+                  value={codingSheetUrl}
+                  onChange={(e) => setCodingSheetUrl(e.target.value)}
+                  placeholder="https://docs.google.com/spreadsheets/d/..."
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                />
+              </div>
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setCodingSheetModalOpen(false)} className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 font-bold cursor-pointer">
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={parsingCodingSheet}
+                  className="px-5 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white font-black cursor-pointer disabled:opacity-50"
+                >
+                  {parsingCodingSheet ? 'Parsing Sheet...' : 'Parse & Add Questions'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Row Coding Spec & Test Cases Modal */}
+      {editingCodingRow && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl w-full max-w-2xl max-h-[88vh] flex flex-col overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <h3 className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-2">
+                <Code2 size={16} className="text-indigo-500" />
+                Coding Config — {editingCodingRow.title || 'Coding Task'}
+              </h3>
+              <button onClick={() => setEditingCodingRow(null)} className="text-slate-400 hover:text-slate-600 cursor-pointer"><X size={18} /></button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-5 space-y-3 text-xs">
+              <div className="grid grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block font-bold text-slate-500 mb-1">Difficulty</label>
+                  <select
+                    value={editingCodingRow.codingSpec.difficulty || 'Medium'}
+                    onChange={(e) => setEditingCodingRow(prev => ({ ...prev, codingSpec: { ...prev.codingSpec, difficulty: e.target.value } }))}
+                    className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-bold"
+                  >
+                    <option value="Easy">Easy</option>
+                    <option value="Medium">Medium</option>
+                    <option value="Hard">Hard</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-500 mb-1">Expected TC</label>
+                  <input
+                    type="text"
+                    value={editingCodingRow.codingSpec.expectedTimeComplexity || ''}
+                    onChange={(e) => setEditingCodingRow(prev => ({ ...prev, codingSpec: { ...prev.codingSpec, expectedTimeComplexity: e.target.value } }))}
+                    className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-500 mb-1">Expected SC</label>
+                  <input
+                    type="text"
+                    value={editingCodingRow.codingSpec.expectedSpaceComplexity || ''}
+                    onChange={(e) => setEditingCodingRow(prev => ({ ...prev, codingSpec: { ...prev.codingSpec, expectedSpaceComplexity: e.target.value } }))}
+                    className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono font-bold"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block font-bold text-slate-500 mb-1">Mentor Optimal Approach (Suggested by SaRu AI)</label>
+                <textarea
+                  rows={2}
+                  value={editingCodingRow.codingSpec.optimalApproach || ''}
+                  onChange={(e) => setEditingCodingRow(prev => ({ ...prev, codingSpec: { ...prev.codingSpec, optimalApproach: e.target.value } }))}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                />
+              </div>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-extrabold text-slate-700 dark:text-slate-200">
+                    Test Cases ({editingCodingRow.codingSpec.testCases?.length || 0})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setEditingCodingRow(prev => ({
+                      ...prev,
+                      codingSpec: {
+                        ...prev.codingSpec,
+                        testCases: [...(prev.codingSpec.testCases || []), { input: '', expectedOutput: '', isSample: false, explanation: '', weight: 1 }]
+                      }
+                    }))}
+                    className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white font-bold flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus size={12} /> Add Case
+                  </button>
+                </div>
+                {(editingCodingRow.codingSpec.testCases || []).map((tc, i) => (
+                  <div key={i} className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold">Case #{i + 1}</span>
+                      <div className="flex items-center gap-3">
+                        <label className="inline-flex items-center gap-1 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={tc.isSample !== false}
+                            onChange={(e) => {
+                              const next = [...editingCodingRow.codingSpec.testCases];
+                              next[i] = { ...next[i], isSample: e.target.checked };
+                              setEditingCodingRow(prev => ({ ...prev, codingSpec: { ...prev.codingSpec, testCases: next } }));
+                            }}
+                          />
+                          Sample
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = editingCodingRow.codingSpec.testCases.filter((_, idx) => idx !== i);
+                            setEditingCodingRow(prev => ({ ...prev, codingSpec: { ...prev.codingSpec, testCases: next } }));
+                          }}
+                          className="text-rose-500 cursor-pointer"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <textarea
+                        rows={2}
+                        value={tc.input}
+                        onChange={(e) => {
+                          const next = [...editingCodingRow.codingSpec.testCases];
+                          next[i] = { ...next[i], input: e.target.value };
+                          setEditingCodingRow(prev => ({ ...prev, codingSpec: { ...prev.codingSpec, testCases: next } }));
+                        }}
+                        placeholder="STDIN"
+                        className="w-full p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-[11px]"
+                      />
+                      <textarea
+                        rows={2}
+                        value={tc.expectedOutput}
+                        onChange={(e) => {
+                          const next = [...editingCodingRow.codingSpec.testCases];
+                          next[i] = { ...next[i], expectedOutput: e.target.value };
+                          setEditingCodingRow(prev => ({ ...prev, codingSpec: { ...prev.codingSpec, testCases: next } }));
+                        }}
+                        placeholder="Expected Output"
+                        className="w-full p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-[11px]"
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-800 flex justify-end gap-2 bg-slate-50 dark:bg-slate-800/50">
+              <button type="button" onClick={() => setEditingCodingRow(null)} className="px-4 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold cursor-pointer">
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  updateTaskRow(editingCodingRow._localId, 'codingSpec', editingCodingRow.codingSpec);
+                  setEditingCodingRow(null);
+                }}
+                className="px-5 py-1.5 rounded-xl bg-indigo-600 text-white text-xs font-black cursor-pointer"
+              >
+                Save Coding Spec
+              </button>
             </div>
           </div>
         </div>

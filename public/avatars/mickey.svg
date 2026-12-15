@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="35%" r="75%">
+      <stop offset="0%" stop-color="#ef4444"/>
+      <stop offset="100%" stop-color="#7f1d1d"/>
+    </radialGradient>
+    <linearGradient id="shine" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="128" fill="url(#bg)"/>
+  <circle cx="128" cy="128" r="118" fill="none" stroke="#facc15" stroke-width="5" stroke-opacity="0.55"/>
+  <circle cx="88" cy="70" r="64" fill="url(#shine)"/>
+  
+    <circle cx="76" cy="70" r="34" fill="#09090b"/><circle cx="180" cy="70" r="34" fill="#09090b"/>
+    <path d="M56 246 C66 196 94 182 128 182 C162 182 190 196 200 246 Z" fill="#dc2626"/>
+    <ellipse cx="112" cy="204" rx="7" ry="12" fill="#facc15"/><ellipse cx="144" cy="204" rx="7" ry="12" fill="#facc15"/>
+    <circle cx="128" cy="132" r="52" fill="#09090b"/>
+    <path d="M88 128 C88 98 120 98 128 118 C136 98 168 98 168 128 C176 150 156 174 128 174 C100 174 80 150 88 128 Z" fill="#fed7aa"/>
+    <ellipse cx="114" cy="124" rx="8" ry="13" fill="#ffffff"/><ellipse cx="142" cy="124" rx="8" ry="13" fill="#ffffff"/>
+    <circle cx="114" cy="127" r="4" fill="#09090b"/><circle cx="142" cy="127" r="4" fill="#09090b"/>
+    <ellipse cx="128" cy="142" rx="11" ry="7" fill="#09090b"/>
+    <path d="M106 154 Q128 168 150 154" fill="none" stroke="#09090b" stroke-width="3.5" stroke-linecap="round"/>
+  
+  <rect x="64" y="216" width="128" height="24" rx="12" fill="#0f172a" fill-opacity="0.78" stroke="#facc15" stroke-width="1.5"/>
+  <text x="128" y="232" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="11" font-weight="800" fill="#ffffff" letter-spacing="1">MICKEY</text>
+</svg>

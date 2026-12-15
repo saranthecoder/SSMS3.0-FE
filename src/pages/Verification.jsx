@@ -2437,7 +2437,7 @@ const Verification = () => {
               </div>
               <div className="flex flex-wrap gap-2 text-xs font-bold">
                 <span className="px-3 py-1.5 rounded-xl bg-amber-500/15 text-amber-300 border border-amber-500/30">
-                  Block Limit: {disciplinaryPolicy?.maxWarningsBeforeBlock ?? 3} Warnings
+                  Block Limit: {disciplinaryPolicy?.maxWarningsBeforeBlock ?? 5} Warnings
                 </span>
                 <span className="px-3 py-1.5 rounded-xl bg-rose-500/15 text-rose-300 border border-rose-500/30">
                   Penalty: -{disciplinaryPolicy?.coinPenaltyPercent ?? 50}% Coins
@@ -2824,50 +2824,57 @@ const Verification = () => {
                 <Award size={16} className="text-amber-400" /> Leaderboard (Top 5)
               </h3>
               <div className="flex-1 overflow-y-auto custom-scrollbar pr-2">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left whitespace-nowrap text-xs">
-                    <thead>
-                      <tr className="bg-slate-900 text-[10px] uppercase tracking-wider text-slate-500 font-bold">
-                        <th className="py-2 px-3 text-center">Rank</th>
-                        <th className="py-2 px-3">Student</th>
-                        <th className="py-2 px-3 text-center">Tasks</th>
-                        <th className="py-2 px-3 text-center">LeetCode</th>
-                        <th className="py-2 px-3 text-center">Mock Drives</th>
-                        <th className="py-2 px-3 text-center">Overall</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {[...scopedStudents]
-                        .sort((a, b) => (b.overallScore || 0) - (a.overallScore || 0))
-                        .slice(0, 5)
-                        .map((s, idx) => (
-                          <tr key={s._id} className="border-t border-slate-700/50 hover:bg-slate-700/20 transition-colors">
-                            <td className="py-2 px-3 text-center font-bold text-slate-400">#{idx + 1}</td>
-                            <td className="py-2 px-3">
-                              <div className="flex items-center gap-2">
-                                <div className="w-6 h-6 rounded-full bg-indigo-500/20 text-indigo-400 flex items-center justify-center font-bold text-[9px]">
-                                  {s.name.charAt(0)}
-                                </div>
-                                <div className="min-w-0">
-                                  <div className="flex items-center gap-1.5 flex-wrap">
-                                    <p className="font-bold text-white truncate max-w-[120px]">{s.name}</p>
-                                    {s.clusterName && (
-                                      <ClusterBadge name={s.clusterName} color={s.clusterColor || 'indigo'} size="xs" />
-                                    )}
-                                  </div>
-                                  <p className="text-[9px] text-orange-500 font-medium flex items-center gap-0.5">🔥 {s.leetcodeStreak || 0}d</p>
-                                </div>
-                              </div>
-                            </td>
-                            <td className="py-2 px-3 text-center text-slate-300">{formatScore(s.totalTaskScore)}</td>
-                            <td className="py-2 px-3 text-center text-slate-300">{(s.leetcodeStreak || 0) * 10}</td>
-                            <td className="py-2 px-3 text-center text-slate-300">{formatScore(s.totalMockDriveScore)}</td>
-                            <td className="py-2 px-3 text-center font-black text-emerald-400">{formatScore(s.overallScore)}</td>
+                {(() => {
+                  const isMockOnlyBoard = scopedStudents.some(st => st.leaderboardMode === 'mock_drive_only');
+                  return (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left whitespace-nowrap text-xs">
+                        <thead>
+                          <tr className="bg-slate-900 text-[10px] uppercase tracking-wider text-slate-500 font-bold">
+                            <th className="py-2 px-3 text-center">Rank</th>
+                            <th className="py-2 px-3">Student</th>
+                            {!isMockOnlyBoard && <th className="py-2 px-3 text-center">Tasks</th>}
+                            {!isMockOnlyBoard && <th className="py-2 px-3 text-center">LeetCode</th>}
+                            <th className="py-2 px-3 text-center">Mock Drives</th>
+                            <th className="py-2 px-3 text-center">Overall</th>
                           </tr>
-                        ))}
-                    </tbody>
-                  </table>
-                </div>
+                        </thead>
+                        <tbody>
+                          {[...scopedStudents]
+                            .sort((a, b) => (b.overallScore || 0) - (a.overallScore || 0))
+                            .slice(0, 5)
+                            .map((s, idx) => (
+                              <tr key={s._id} className="border-t border-slate-700/50 hover:bg-slate-700/20 transition-colors">
+                                <td className="py-2 px-3 text-center font-bold text-slate-400">#{idx + 1}</td>
+                                <td className="py-2 px-3">
+                                  <div className="flex items-center gap-2">
+                                    <div className="w-6 h-6 rounded-full bg-indigo-500/20 text-indigo-400 flex items-center justify-center font-bold text-[9px]">
+                                      {s.name.charAt(0)}
+                                    </div>
+                                    <div className="min-w-0">
+                                      <div className="flex items-center gap-1.5 flex-wrap">
+                                        <p className="font-bold text-white truncate max-w-[120px]">{s.name}</p>
+                                        {s.clusterName && (
+                                          <ClusterBadge name={s.clusterName} color={s.clusterColor || 'indigo'} size="xs" />
+                                        )}
+                                      </div>
+                                      {!isMockOnlyBoard && (
+                                        <p className="text-[9px] text-orange-500 font-medium flex items-center gap-0.5">🔥 {s.leetcodeStreak || 0}d</p>
+                                      )}
+                                    </div>
+                                  </div>
+                                </td>
+                                {!isMockOnlyBoard && <td className="py-2 px-3 text-center text-slate-300">{formatScore(s.totalTaskScore)}</td>}
+                                {!isMockOnlyBoard && <td className="py-2 px-3 text-center text-slate-300">{(s.leetcodeStreak || 0) * 10}</td>}
+                                <td className="py-2 px-3 text-center text-slate-300">{formatScore(s.totalMockDriveScore)}</td>
+                                <td className="py-2 px-3 text-center font-black text-emerald-400">{formatScore(s.overallScore)}</td>
+                              </tr>
+                            ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  );
+                })()}
               </div>
             </div>
 

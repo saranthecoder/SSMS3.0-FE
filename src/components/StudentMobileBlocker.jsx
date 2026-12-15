@@ -72,7 +72,7 @@ const StudentMobileBlocker = ({ onLogout }) => {
             Laptop or Desktop Required
           </h1>
           <p className="text-xs sm:text-sm text-slate-300 leading-relaxed font-medium">
-            The <strong className="text-white">SSMS Student Portal</strong> is strictly optimized for laptop and desktop screens. It cannot be used on mobile devices.
+            The <strong className="text-white">SRSMS Student Portal</strong> is strictly optimized for laptop and desktop screens. It cannot be used on mobile devices.
           </p>
         </div>
 

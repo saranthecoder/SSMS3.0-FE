@@ -808,7 +808,7 @@ const StudentQuizExam = () => {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="180" viewBox="0 0 300 180">
       <g transform="rotate(-26 150 90)" fill="#0f172a" fill-opacity="0.065" font-family="system-ui,-apple-system,sans-serif" text-anchor="middle">
         <text x="150" y="84" font-size="16" font-weight="800" letter-spacing="1.4">${rollLabel}</text>
-        <text x="150" y="104" font-size="11.5" font-weight="700" letter-spacing="2">SSMS Quiz</text>
+        <text x="150" y="104" font-size="11.5" font-weight="700" letter-spacing="2">SRSMS Quiz</text>
       </g>
     </svg>`;
     return {
@@ -889,7 +889,7 @@ const StudentQuizExam = () => {
         <header className="bg-[#0b3d91] text-white px-4 sm:px-6 py-3 border-b border-[#082c6c] flex flex-wrap items-center justify-between gap-3 shrink-0 shadow-xs">
           <div className="flex items-center gap-3 min-w-0">
             <div className="px-2.5 py-1 rounded bg-white text-[#0b3d91] text-[11px] font-extrabold uppercase tracking-wide shrink-0">
-              SSMS CBT Report
+              SRSMS CBT Report
             </div>
             <div className="min-w-0">
               <h1 className="text-sm sm:text-base font-bold truncate text-white">
@@ -965,7 +965,7 @@ const StudentQuizExam = () => {
         <header className="bg-[#0b3d91] text-white px-4 sm:px-6 py-3 border-b border-[#082c6c] flex items-center justify-between gap-3 shadow-xs">
           <div className="flex items-center gap-3 min-w-0">
             <div className="px-2.5 py-1 rounded bg-white text-[#0b3d91] text-[11px] font-extrabold uppercase tracking-wide shrink-0">
-              SSMS CBT Setup
+              SRSMS CBT Setup
             </div>
             <div className="min-w-0">
               <h1 className="text-sm sm:text-base font-bold truncate">Pre-Exam Camera, Mic &amp; Screen Check</h1>
@@ -1185,7 +1185,7 @@ const StudentQuizExam = () => {
       <header className="bg-[#0b3d91] text-white px-4 sm:px-6 py-2.5 border-b border-[#082c6c] flex flex-wrap items-center justify-between gap-3 shrink-0 shadow-xs relative z-40">
         <div className="flex items-center gap-3 min-w-0">
           <div className="px-2.5 py-1 rounded bg-white text-[#0b3d91] text-[11px] font-extrabold uppercase tracking-wide shrink-0 shadow-xs">
-            SSMS CBT
+            SRSMS CBT
           </div>
           <div className="min-w-0">
             <h1 className="text-sm sm:text-base font-bold tracking-tight truncate text-white">

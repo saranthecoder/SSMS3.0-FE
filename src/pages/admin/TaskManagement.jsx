@@ -2,16 +2,17 @@ import { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import axios from 'axios';
 import Swal from 'sweetalert2';
-import { BookOpen, Plus, FileText as FileTextIcon, Edit, Trash2, Link as LinkIcon, RefreshCw, Search, RotateCcw, CheckCircle, Clock, Calendar, Award, Tag, X, ExternalLink, Download, Eye, Coins, FileSpreadsheet, Copy, FileEdit } from 'lucide-react';
+import { BookOpen, Plus, FileText as FileTextIcon, Edit, Trash2, Link as LinkIcon, RefreshCw, Search, RotateCcw, CheckCircle, Clock, Calendar, Award, Tag, X, ExternalLink, Download, Eye, Coins, FileSpreadsheet, Copy, FileEdit, Sparkles, Users, CheckSquare, Square, Loader2 } from 'lucide-react';
 import SkeletonLoader from '../../components/SkeletonLoader';
 import ClusterBadge from '../../components/ClusterBadge';
+import SaruAiAvatar from '../../components/SaruAiAvatar';
 import { useAuth } from '../../context/AuthContext';
 import { useGlobalBatch } from '../../context/GlobalBatchContext';
 import { sanitizeTaskHtml } from '../../utils/taskFormatter';
 
 // Live real-time Countdown Timer for Modal & Cards
 const TaskCountdownTimer = ({ dueDate }) => {
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
     const interval = setInterval(() => setNow(Date.now()), 1000);
@@ -69,6 +70,7 @@ const TaskManagement = () => {
   const location = useLocation();
   const { selectedBatchId, selectedBatchName, batchesList } = useGlobalBatch();
   const [tasks, setTasks] = useState([]);
+  const [clusterBLoads, setClusterBLoads] = useState([]);
   const [batches, setBatches] = useState([]);
   const [loading, setLoading] = useState(true);
   const [selectedTaskForView, setSelectedTaskForView] = useState(null);
@@ -77,22 +79,32 @@ const TaskManagement = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [filterCategory, setFilterCategory] = useState('All');
   const [filterCluster, setFilterCluster] = useState('All');
+  const [filterClusterBPercent, setFilterClusterBPercent] = useState('none'); // 'none' | 'all' | '100' | '75' | '50' | '25'
   const [clusters, setClusters] = useState([]);
   const [taskViewTab, setTaskViewTab] = useState(
     searchParams.get('tab') === 'drafts' ? 'drafts' : (searchParams.get('tab') === 'scheduled' ? 'scheduled' : 'live')
   ); // 'live' | 'scheduled' | 'drafts'
+  const [selectedTaskKeys, setSelectedTaskKeys] = useState([]);
+  const [deletingBulk, setDeletingBulk] = useState(false);
+  const [clearingClusterBLoads, setClearingClusterBLoads] = useState(false);
+
+  useEffect(() => {
+    setSelectedTaskKeys([]);
+  }, [taskViewTab, selectedBatchId, filterClusterBPercent]);
 
   const fetchData = async () => {
     try {
       setLoading(true);
       const queryParam = (selectedBatchId && selectedBatchId !== 'all') ? `?batchId=${selectedBatchId}` : '';
       const activeClusterBatchId = (selectedBatchId && selectedBatchId !== 'all') ? selectedBatchId : '';
-      const [tasksRes, batchesRes, clustersRes] = await Promise.all([
+      const [tasksRes, clusterBRes, batchesRes, clustersRes] = await Promise.all([
         axios.get(`/tasks${queryParam}`),
+        axios.get(`/tasks/cluster-b-loads${queryParam}`).catch(() => ({ data: { loads: [] } })),
         axios.get('/batches'),
         activeClusterBatchId ? axios.get(`/clusters?batchId=${activeClusterBatchId}`).catch(() => ({ data: { clusters: [] } })) : Promise.resolve({ data: { clusters: [] } })
       ]);
       setTasks(tasksRes.data);
+      setClusterBLoads(Array.isArray(clusterBRes.data?.loads) ? clusterBRes.data.loads : []);
       setBatches(batchesRes.data);
       setClusters(clustersRes.data?.clusters || []);
     } catch (error) {
@@ -139,11 +151,19 @@ const TaskManagement = () => {
   };
 
   const handleEdit = (task) => {
-    navigate(`/tasks/edit/${task._id}`, { state: { task } });
+    const targetId = task.sourceTaskId || task._id;
+    const payloadTask = task.isClusterBLoad
+      ? { ...task, _id: targetId, title: task.baseTitle || task.title }
+      : task;
+    navigate(`/tasks/edit/${targetId}`, { state: { task: payloadTask } });
   };
 
   const handleClone = (task) => {
-    navigate(`/tasks/create?cloneFrom=${task._id}`, { state: { cloneTask: task } });
+    const targetId = task.sourceTaskId || task._id;
+    const payloadTask = task.isClusterBLoad
+      ? { ...task, _id: targetId, title: task.baseTitle || task.title }
+      : task;
+    navigate(`/tasks/create?cloneFrom=${targetId}`, { state: { cloneTask: payloadTask } });
   };
 
   const handlePublishDraft = async (task) => {
@@ -200,11 +220,119 @@ const TaskManagement = () => {
     if (result.isConfirmed) {
       try {
         await axios.delete(`/tasks/${taskId}`);
+        setSelectedTaskKeys(prev => prev.filter(k => k !== taskId));
         fetchData();
         Swal.fire('Deleted!', 'Task has been deleted.', 'success');
       } catch (error) {
         Swal.fire('Error', error.response?.data?.message || 'Could not delete task.', 'error');
       }
+    }
+  };
+
+  const handleToggleSelectTask = (taskKey) => {
+    setSelectedTaskKeys(prev => (
+      prev.includes(taskKey) ? prev.filter(k => k !== taskKey) : [...prev, taskKey]
+    ));
+  };
+
+  const handleBulkDeleteSelected = async (overrideKeys = null) => {
+    const keysToDelete = Array.isArray(overrideKeys) ? overrideKeys : selectedTaskKeys;
+    const itemPool = isClusterBFilterActive ? clusterBLoads : tasks;
+    const pickedItems = itemPool.filter(item => keysToDelete.includes(item._id));
+
+    if (pickedItems.length === 0) {
+      Swal.fire('No Selection', 'Select at least one task or Cluster B load first.', 'info');
+      return;
+    }
+
+    const normalTaskIds = pickedItems.filter(i => !i.isClusterBLoad).map(i => i._id);
+    const clusterBItems = pickedItems
+      .filter(i => i.isClusterBLoad)
+      .map(i => ({
+        sourceTaskId: i.sourceTaskId,
+        approvedWorkloadPercent: i.approvedWorkloadPercent,
+        batchId: i.batchId?._id || i.batchId || null
+      }));
+
+    const confirm = await Swal.fire({
+      title: `Delete ${pickedItems.length} Selected Item(s)?`,
+      text: clusterBItems.length > 0 && normalTaskIds.length === 0
+        ? `This removes ${clusterBItems.length} SaRu AI Cluster B load group(s) from assigned Cluster B students.`
+        : 'Selected tasks and any linked Cluster B allocations will be permanently deleted.',
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonColor: '#ef4444',
+      cancelButtonColor: '#64748b',
+      confirmButtonText: `Yes, Delete (${pickedItems.length})`
+    });
+
+    if (!confirm.isConfirmed) return;
+
+    setDeletingBulk(true);
+    try {
+      const { data } = await axios.post('/tasks/bulk-delete', {
+        taskIds: normalTaskIds,
+        clusterBLoadItems: clusterBItems
+      });
+      setSelectedTaskKeys([]);
+      await fetchData();
+      localStorage.setItem('task_management_refresh', Date.now().toString());
+      Swal.fire({
+        icon: 'success',
+        title: 'Deleted!',
+        text: data?.message || `Deleted ${pickedItems.length} selected item(s).`,
+        timer: 1800,
+        showConfirmButton: false
+      });
+    } catch (error) {
+      Swal.fire('Delete Error', error.response?.data?.message || 'Could not delete selected items.', 'error');
+    } finally {
+      setDeletingBulk(false);
+    }
+  };
+
+  const handleClearAllClusterBLoads = async () => {
+    const specificPct = ['100', '75', '50', '25'].includes(String(filterClusterBPercent))
+      ? Number(filterClusterBPercent)
+      : null;
+
+    const confirm = await Swal.fire({
+      title: specificPct
+        ? `Delete All ${specificPct}% Cluster B Loads?`
+        : 'Delete All Cluster B Loads Assigned by SaRu AI?',
+      text: specificPct
+        ? `This clears all ${specificPct}% Cluster B task allocations in the selected scope without deleting Cluster A source tasks.`
+        : 'This clears all Cluster B loads assigned by SaRu AI in the selected scope without deleting Cluster A source tasks.',
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonColor: '#ef4444',
+      cancelButtonColor: '#64748b',
+      confirmButtonText: 'Yes, Delete Cluster B Loads'
+    });
+
+    if (!confirm.isConfirmed) return;
+
+    setClearingClusterBLoads(true);
+    try {
+      const { data } = await axios.post('/workload-publications/clear-cluster-b-loads', {
+        batchId: selectedBatchId || 'all',
+        approvedWorkloadPercent: specificPct,
+        scope: 'all'
+      });
+      setSelectedTaskKeys([]);
+      await fetchData();
+      localStorage.setItem('task_management_refresh', Date.now().toString());
+      Swal.fire({
+        icon: 'success',
+        title: 'Cluster B Loads Deleted',
+        text: data?.message || 'All selected Cluster B loads cleared.',
+        timer: 1800,
+        showConfirmButton: false
+      });
+    } catch (error) {
+      Swal.fire('Clear Error', error.response?.data?.message || 'Failed to delete Cluster B loads.', 'error');
+    } finally {
+      setClearingClusterBLoads(false);
     }
   };
 
@@ -246,26 +374,79 @@ const TaskManagement = () => {
     setSelectedTaskForView(task);
   };
 
+  const isClusterBOption = (clusterObj) => {
+    if (!clusterObj) return false;
+    return clusterObj.workloadType === 'flexible' || /\bcluster[\s_-]*b\b/i.test(clusterObj.name || '');
+  };
+
+  const selectedClusterObj = clusters.find(c => String(c._id) === String(filterCluster));
+  const isClusterBFilterActive = filterClusterBPercent !== 'none' || isClusterBOption(selectedClusterObj);
+  const hasClusterBOption = clusters.some(isClusterBOption) || clusterBLoads.length > 0;
+
+  const handleClusterSelectChange = (nextClusterVal) => {
+    setFilterCluster(nextClusterVal);
+    const chosen = clusters.find(c => String(c._id) === String(nextClusterVal));
+    if (isClusterBOption(chosen)) {
+      if (filterClusterBPercent === 'none') {
+        setFilterClusterBPercent('all');
+      }
+    } else if (nextClusterVal !== 'All') {
+      setFilterClusterBPercent('none');
+    }
+  };
+
   const handleResetFilters = () => {
     setSearchTerm('');
     setFilterCategory('All');
     setFilterCluster('All');
+    setFilterClusterBPercent('none');
   };
 
-  const nowMs = Date.now();
-  const matchingTasks = tasks.filter(task => {
-    const titleText = task.title || '';
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 30000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const baseClusterBMatches = clusterBLoads.filter(task => {
+    const titleText = `${task.title || ''} ${task.baseTitle || ''}`;
     const descText = task.description || '';
     const matchesSearch =
       titleText.toLowerCase().includes(searchTerm.toLowerCase()) ||
       descText.toLowerCase().includes(searchTerm.toLowerCase());
     const matchesCategory = filterCategory === 'All' || task.category === filterCategory;
-    const taskClusterId = task.clusterId?._id || task.clusterId || '';
-    const matchesCluster =
-      filterCluster === 'All' ||
-      (filterCluster === 'batch' ? !taskClusterId : taskClusterId === filterCluster);
-    return matchesSearch && matchesCategory && matchesCluster;
+    return matchesSearch && matchesCategory;
   });
+
+  const matchingTasks = isClusterBFilterActive
+    ? baseClusterBMatches.filter(task => (
+        filterClusterBPercent === 'none' ||
+        filterClusterBPercent === 'all' ||
+        String(task.approvedWorkloadPercent) === String(filterClusterBPercent)
+      ))
+    : tasks.filter(task => {
+        const titleText = task.title || '';
+        const descText = task.description || '';
+        const matchesSearch =
+          titleText.toLowerCase().includes(searchTerm.toLowerCase()) ||
+          descText.toLowerCase().includes(searchTerm.toLowerCase());
+        const matchesCategory = filterCategory === 'All' || task.category === filterCategory;
+        const taskClusterId = task.clusterId?._id || task.clusterId || '';
+        const matchesCluster =
+          filterCluster === 'All' ||
+          (filterCluster === 'batch' ? !taskClusterId : taskClusterId === filterCluster);
+        return matchesSearch && matchesCategory && matchesCluster;
+      });
+
+  const clusterBTierCountsForActiveTab = [100, 75, 50, 25].reduce((acc, pct) => {
+    const tierItems = baseClusterBMatches.filter(item => Number(item.approvedWorkloadPercent) === pct);
+    const tabItems = taskViewTab === 'scheduled'
+      ? tierItems.filter(item => item.scheduledAt && new Date(item.scheduledAt).getTime() > nowMs)
+      : tierItems.filter(item => !item.scheduledAt || new Date(item.scheduledAt).getTime() <= nowMs);
+    acc[pct] = tabItems.length;
+    acc.all += tabItems.length;
+    return acc;
+  }, { all: 0, 100: 0, 75: 0, 50: 0, 25: 0 });
 
   const draftTasks = matchingTasks
     .filter(task => task.status === 'draft')
@@ -429,13 +610,35 @@ const TaskManagement = () => {
           <select
             className="input-field py-1.5 text-sm w-full sm:w-auto min-w-[140px]"
             value={filterCluster}
-            onChange={(e) => setFilterCluster(e.target.value)}
+            onChange={(e) => handleClusterSelectChange(e.target.value)}
           >
             <option value="All">All Clusters</option>
             <option value="batch">Entire Batch (Shared)</option>
             {clusters.map(c => (
               <option key={c._id} value={c._id}>{c.name}</option>
             ))}
+          </select>
+        )}
+
+        {hasClusterBOption && taskViewTab !== 'drafts' && (
+          <select
+            className="input-field py-1.5 text-sm w-full sm:w-auto min-w-[165px] font-semibold text-indigo-700 dark:text-indigo-300"
+            value={isClusterBFilterActive ? (filterClusterBPercent === 'none' ? 'all' : filterClusterBPercent) : 'none'}
+            onChange={(e) => {
+              const val = e.target.value;
+              setFilterClusterBPercent(val);
+              if (val === 'none' && isClusterBOption(selectedClusterObj)) {
+                setFilterCluster('All');
+              }
+            }}
+            title="Inspect Cluster B % workloads assigned by SaRu AI"
+          >
+            <option value="none">Cluster A / Source Tasks</option>
+            <option value="all">Cluster B: All % Loads</option>
+            <option value="100">Cluster B: 100% Load</option>
+            <option value="75">Cluster B: 75% Load</option>
+            <option value="50">Cluster B: 50% Load</option>
+            <option value="25">Cluster B: 25% Load</option>
           </select>
         )}
 
@@ -447,6 +650,127 @@ const TaskManagement = () => {
           <RotateCcw size={14} /> Reset
         </button>
       </div>
+
+      {/* Quick Cluster B % Load View Switcher (highlighted inside Scheduled & Live) */}
+      {hasClusterBOption && taskViewTab !== 'drafts' && (
+        <div className="flex flex-wrap items-center justify-between gap-2.5 bg-gradient-to-r from-indigo-50/80 via-white to-emerald-50/70 dark:from-indigo-950/30 dark:via-slate-800/90 dark:to-emerald-950/20 px-3.5 py-2.5 rounded-xl border border-indigo-200/70 dark:border-indigo-800/50 shadow-2xs">
+          <div className="flex items-center gap-2 text-xs font-extrabold text-indigo-700 dark:text-indigo-300">
+            <SaruAiAvatar size={18} />
+            <span>
+              {taskViewTab === 'scheduled' ? 'Scheduled View Mode:' : 'Cluster Load View:'}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {[
+              { key: 'none', label: 'Cluster A / Source', count: null },
+              { key: 'all', label: 'Cluster B (All %)', count: clusterBTierCountsForActiveTab.all },
+              { key: '100', label: '100% Load', count: clusterBTierCountsForActiveTab[100] },
+              { key: '75', label: '75% Load', count: clusterBTierCountsForActiveTab[75] },
+              { key: '50', label: '50% Load', count: clusterBTierCountsForActiveTab[50] },
+              { key: '25', label: '25% Load', count: clusterBTierCountsForActiveTab[25] }
+            ].map(opt => {
+              const activeKey = isClusterBFilterActive
+                ? (filterClusterBPercent === 'none' ? 'all' : filterClusterBPercent)
+                : 'none';
+              const isActive = activeKey === opt.key;
+              return (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => {
+                    setFilterClusterBPercent(opt.key);
+                    if (opt.key === 'none' && isClusterBOption(selectedClusterObj)) {
+                      setFilterCluster('All');
+                    }
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer border ${
+                    isActive
+                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+                      : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-300 dark:hover:border-indigo-700'
+                  }`}
+                >
+                  <span>{opt.label}</span>
+                  {opt.count !== null && (
+                    <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-black leading-none ${
+                      isActive ? 'bg-white/20 text-white' : 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400'
+                    }`}>
+                      {opt.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+            {clusterBLoads.length > 0 && (
+              <button
+                type="button"
+                disabled={clearingClusterBLoads}
+                onClick={handleClearAllClusterBLoads}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-50 hover:bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300 border border-rose-200 dark:border-rose-800/60 transition-colors cursor-pointer disabled:opacity-50"
+                title="Delete SaRu AI assigned Cluster B loads"
+              >
+                {clearingClusterBLoads ? <Loader2 size={12} className="animate-spin" /> : <Trash2 size={12} />}
+                <span>
+                  {['100', '75', '50', '25'].includes(String(filterClusterBPercent))
+                    ? `Delete All ${filterClusterBPercent}% Loads`
+                    : 'Delete All Cluster B Loads'}
+                </span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Multi-Select & Bulk Delete Action Bar */}
+      {displayedTasks.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2.5 bg-white dark:bg-slate-800/80 px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700/70 shadow-2xs">
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                const visibleIds = displayedTasks.map(t => t._id);
+                const allSelected = visibleIds.length > 0 && visibleIds.every(id => selectedTaskKeys.includes(id));
+                setSelectedTaskKeys(allSelected ? [] : visibleIds);
+              }}
+              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700/70 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
+            >
+              {displayedTasks.length > 0 && displayedTasks.every(t => selectedTaskKeys.includes(t._id))
+                ? <CheckSquare size={14} className="text-indigo-600 dark:text-indigo-400" />
+                : <Square size={14} className="text-slate-400" />}
+              <span>
+                {displayedTasks.length > 0 && displayedTasks.every(t => selectedTaskKeys.includes(t._id))
+                  ? `Deselect All (${displayedTasks.length})`
+                  : `Select All (${displayedTasks.length})`}
+              </span>
+            </button>
+            {selectedTaskKeys.length > 0 && (
+              <span className="text-xs font-extrabold text-indigo-600 dark:text-indigo-400">
+                {selectedTaskKeys.length} selected
+              </span>
+            )}
+          </div>
+
+          {selectedTaskKeys.length > 0 && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSelectedTaskKeys([])}
+                className="px-2.5 py-1.5 rounded-lg text-xs font-bold text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 cursor-pointer"
+              >
+                Clear
+              </button>
+              <button
+                type="button"
+                disabled={deletingBulk}
+                onClick={() => handleBulkDeleteSelected()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-extrabold shadow-xs cursor-pointer"
+              >
+                {deletingBulk ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
+                <span>Delete Selected ({selectedTaskKeys.length})</span>
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
         {displayedTasks.length === 0 ? (
@@ -470,10 +794,15 @@ const TaskManagement = () => {
             const isDraft = task.status === 'draft';
             const isOverdue = !isDraft && task.dueDate && new Date() > new Date(task.dueDate);
             const isScheduled = !isDraft && task.scheduledAt && new Date(task.scheduledAt) > new Date();
+            const isSelected = selectedTaskKeys.includes(task._id);
             return (
               <div 
                 key={task._id} 
-                className={`rounded-2xl bg-white dark:bg-slate-800/90 border border-slate-200/90 dark:border-slate-700/80 p-5 sm:p-6 shadow-xs hover:shadow-md transition-all flex flex-col justify-between border-l-4 ${
+                className={`rounded-2xl bg-white dark:bg-slate-800/90 border p-5 sm:p-6 shadow-xs hover:shadow-md transition-all flex flex-col justify-between border-l-4 ${
+                  isSelected
+                    ? 'border-indigo-500 ring-2 ring-indigo-500/30 bg-indigo-50/20 dark:bg-indigo-950/20'
+                    : 'border-slate-200/90 dark:border-slate-700/80'
+                } ${
                   isDraft ? 'border-l-slate-400' : isScheduled ? 'border-l-amber-500' : isOverdue ? 'border-l-rose-500' : 'border-l-indigo-500'
                 }`}
               >
@@ -481,6 +810,14 @@ const TaskManagement = () => {
                   {/* Top Meta & Action Bar */}
                   <div className="flex items-center justify-between gap-2 mb-3 pb-2.5 border-b border-slate-100 dark:border-slate-700/50">
                     <div className="flex items-center gap-2 flex-wrap min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleSelectTask(task._id)}
+                        className="p-0.5 rounded text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer shrink-0"
+                        title={isSelected ? 'Deselect' : 'Select'}
+                      >
+                        {isSelected ? <CheckSquare size={16} className="text-indigo-600 dark:text-indigo-400" /> : <Square size={16} />}
+                      </button>
                       {task.batchId?.batchName && (
                         <span 
                           className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/60 dark:border-indigo-800/50 truncate max-w-[220px]" 
@@ -492,12 +829,30 @@ const TaskManagement = () => {
                       {(task.clusterId?.name || task.clusterNameSnapshot) && (
                         <ClusterBadge
                           name={task.clusterId?.name || task.clusterNameSnapshot}
-                          color={task.clusterId?.color || 'indigo'}
+                          color={task.clusterId?.color || (task.isClusterBLoad ? 'emerald' : 'indigo')}
                         />
+                      )}
+                      {task.isClusterBLoad && (
+                        <>
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-indigo-600 text-white shadow-2xs">
+                            <SaruAiAvatar size={13} /> {task.approvedWorkloadPercent}% Load
+                          </span>
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800/60">
+                            <Users size={10} /> {task.studentCount || 0}
+                          </span>
+                        </>
                       )}
                       {isDraft && (
                         <span className="bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200 text-[10px] font-extrabold px-2 py-0.5 rounded-full uppercase tracking-wider border border-slate-300 dark:border-slate-600">
                           Draft
+                        </span>
+                      )}
+                      {task.isOptional && (
+                        <span
+                          className="bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 text-[10px] font-extrabold px-2 py-0.5 rounded-full uppercase tracking-wider border border-amber-300/70 dark:border-amber-800/60"
+                          title="Optional task — excluded from Check-In Permissions pending tasks"
+                        >
+                          Optional
                         </span>
                       )}
                       {isOverdue && (
@@ -517,21 +872,21 @@ const TaskManagement = () => {
                       <button
                         onClick={() => handleClone(task)}
                         className="p-1.5 text-slate-500 hover:text-emerald-600 dark:text-slate-400 dark:hover:text-emerald-400 rounded-lg transition-colors hover:bg-emerald-50 dark:hover:bg-slate-700 border border-slate-200/60 dark:border-slate-700 cursor-pointer"
-                        title="Clone Task"
+                        title={task.isClusterBLoad ? 'Clone Source Task' : 'Clone Task'}
                       >
                         <Copy size={14} />
                       </button>
                       <button 
                         onClick={() => handleEdit(task)} 
                         className="p-1.5 text-slate-500 hover:text-indigo-600 dark:text-slate-400 dark:hover:text-indigo-400 rounded-lg transition-colors hover:bg-indigo-50 dark:hover:bg-slate-700 border border-slate-200/60 dark:border-slate-700 cursor-pointer" 
-                        title="Edit Task"
+                        title={task.isClusterBLoad ? 'Edit Source Cluster A Task' : 'Edit Task'}
                       >
                         <Edit size={14} />
                       </button>
                       <button 
-                        onClick={() => handleDelete(task._id)} 
+                        onClick={() => (task.isClusterBLoad ? handleBulkDeleteSelected([task._id]) : handleDelete(task._id))} 
                         className="p-1.5 text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400 rounded-lg transition-colors hover:bg-rose-50 dark:hover:bg-slate-700 border border-slate-200/60 dark:border-slate-700 cursor-pointer" 
-                        title="Delete Task"
+                        title={task.isClusterBLoad ? 'Delete Cluster B Load Group' : 'Delete Task'}
                       >
                         <Trash2 size={14} />
                       </button>
@@ -539,9 +894,15 @@ const TaskManagement = () => {
                   </div>
 
                   {/* Task Title (Full Width) */}
-                  <h3 className="font-bold text-base sm:text-lg text-slate-900 dark:text-white leading-snug mb-3.5 break-words">
+                  <h3 className="font-bold text-base sm:text-lg text-slate-900 dark:text-white leading-snug mb-1 break-words">
                     {task.title}
                   </h3>
+                  {task.isClusterBLoad && task.baseTitle && (
+                    <p className="text-[11px] font-semibold text-slate-400 dark:text-slate-500 mb-3">
+                      SaRu AI split from Cluster A task: <span className="font-mono text-slate-600 dark:text-slate-300">{task.baseTitle}</span>
+                    </p>
+                  )}
+                  {!task.isClusterBLoad && <div className="mb-2.5" />}
 
                   {/* Instructions / Resource Access */}
                   {task.taskType === 'file' && task.fileUrl ? (
@@ -634,22 +995,41 @@ const TaskManagement = () => {
                         </div>
                       </div>
                       
-                      <div className="flex gap-2 pt-1">
-                        <button
-                          onClick={() => handleAssignNow(task)}
-                          className="flex-1 py-1.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg shadow-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer"
-                        >
-                          <CheckCircle size={13} />
-                          Assign Now
-                        </button>
-                        <button
-                          onClick={() => handleEdit(task)}
-                          className="flex-1 py-1.5 px-3 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 text-xs font-bold rounded-lg shadow-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer"
-                        >
-                          <Edit size={13} />
-                          Edit Schedule
-                        </button>
-                      </div>
+                      {task.isClusterBLoad ? (
+                        <div className="flex gap-2 pt-1">
+                          <button
+                            onClick={() => handleViewTaskText(task)}
+                            className="flex-1 py-1.5 px-3 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg shadow-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <Users size={13} />
+                            View {task.studentCount || 0} Student(s) ({task.approvedWorkloadPercent}%)
+                          </button>
+                          <button
+                            onClick={() => handleEdit(task)}
+                            className="py-1.5 px-3 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 text-xs font-bold rounded-lg shadow-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <Edit size={13} />
+                            Edit Source
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex gap-2 pt-1">
+                          <button
+                            onClick={() => handleAssignNow(task)}
+                            className="flex-1 py-1.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg shadow-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <CheckCircle size={13} />
+                            Assign Now
+                          </button>
+                          <button
+                            onClick={() => handleEdit(task)}
+                            className="flex-1 py-1.5 px-3 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 text-xs font-bold rounded-lg shadow-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <Edit size={13} />
+                            Edit Schedule
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -805,6 +1185,29 @@ const TaskManagement = () => {
                         <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${reqLink.isMandatory ? 'bg-rose-500/10 text-rose-600 border border-rose-500/20' : 'bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300'}`}>
                           {reqLink.isMandatory ? 'Mandatory' : 'Optional'}
                         </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Assigned Cluster B Students & Personalized Slots */}
+              {selectedTaskForView.isClusterBLoad && Array.isArray(selectedTaskForView.assignedStudents) && (
+                <div className="space-y-3 pt-2">
+                  <h4 className="text-xs font-black uppercase tracking-wider text-indigo-600 dark:text-indigo-400 flex items-center gap-2">
+                    <Users size={14} /> Assigned Cluster B Students ({selectedTaskForView.approvedWorkloadPercent}% Load • {selectedTaskForView.assignedStudents.length})
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {selectedTaskForView.assignedStudents.map((stu, idx) => (
+                      <div key={stu._id || idx} className="p-3 bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-800/50 rounded-xl flex items-center justify-between gap-2 text-xs">
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-800 dark:text-slate-100 truncate">{stu.name}</div>
+                          {stu.rollNumber && <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">{stu.rollNumber}</div>}
+                        </div>
+                        <div className="text-right text-[10px] font-semibold text-indigo-700 dark:text-indigo-300 shrink-0">
+                          <div>{stu.scheduledAt ? `Start: ${formatDateTime(stu.scheduledAt)}` : 'Immediate'}</div>
+                          <div>{stu.dueDate ? `Due: ${formatDateTime(stu.dueDate)}` : ''}</div>
+                        </div>
                       </div>
                     ))}
                   </div>

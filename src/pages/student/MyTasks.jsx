@@ -7,6 +7,8 @@ import 'react-quill-new/dist/quill.snow.css';
 import { Loader2, Upload, ExternalLink, Lock, Calendar, FileText as FileTextIcon, UploadCloud, Link as LinkIcon, AlignLeft, Download, CheckCircle, ChevronDown, ChevronUp, Clock, AlertTriangle, X, Award, Eye, Coins, Copy, Check } from 'lucide-react';
 import SkeletonLoader from '../../components/SkeletonLoader';
 import ClusterBadge from '../../components/ClusterBadge';
+import ClusterBWeeklyWorkloadSection from '../../components/ClusterBWeeklyWorkloadSection';
+import SaruAiAvatar from '../../components/SaruAiAvatar';
 import { soundManager } from '../../utils/soundManager';
 import { sanitizeTaskHtml, MAX_TEXT_SUBMISSION_LINES, countSubmissionTextLines, validateSubmissionUrl, partitionStudentTasks } from '../../utils/taskFormatter';
 import GoldCoinIcon, { getGoldCoinHtml } from '../../components/GoldCoinIcon';
@@ -141,6 +143,7 @@ const MyTasks = () => {
   const [uploading, setUploading] = useState(false);
   const [copiedInstructions, setCopiedInstructions] = useState(false);
   const [studentSubmittedLinks, setStudentSubmittedLinks] = useState([]);
+  const [workloadCategoryFilter, setWorkloadCategoryFilter] = useState('all');
   const [taskStatusFilter, setTaskStatusFilter] = useState(() => {
     const paramTab = searchParams.get('tab');
     return ['incomplete', 'completed', 'all'].includes(paramTab) ? paramTab : 'incomplete';
@@ -273,10 +276,14 @@ const MyTasks = () => {
   );
 
   const displayedTasks = useMemo(() => {
-    if (taskStatusFilter === 'completed') return completedTasks;
-    if (taskStatusFilter === 'all') return activeTasks;
-    return incompleteTasks;
-  }, [taskStatusFilter, incompleteTasks, completedTasks, activeTasks]);
+    const base = taskStatusFilter === 'completed'
+      ? completedTasks
+      : taskStatusFilter === 'all'
+      ? activeTasks
+      : incompleteTasks;
+    if (!workloadCategoryFilter || workloadCategoryFilter === 'all') return base;
+    return base.filter(t => (t.allocationMeta?.workloadCategory || t.workloadCategory || 'regular_classroom') === workloadCategoryFilter);
+  }, [taskStatusFilter, incompleteTasks, completedTasks, activeTasks, workloadCategoryFilter]);
 
   const nextLockedTask = useMemo(
     () => [...lockedTasks].sort((a, b) => new Date(a.scheduledAt) - new Date(b.scheduledAt))[0],
@@ -845,7 +852,7 @@ const MyTasks = () => {
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>${safeTitle} — SSMS Task</title>
+    <title>${safeTitle} — SRSMS Task</title>
     <link rel="stylesheet" href="https://cdn.quilljs.com/1.3.6/quill.snow.css" />
     <style>
       :root {
@@ -1362,6 +1369,17 @@ const MyTasks = () => {
         </div>
       </div>
 
+      {/* Cluster B Only: My Weekly Workload & My Workload Preferences */}
+      <ClusterBWeeklyWorkloadSection
+        workloadCategoryFilter={workloadCategoryFilter}
+        onWorkloadCategoryFilterChange={setWorkloadCategoryFilter}
+        tasksVersion={tasks.length + submissions.length}
+        onSelectTaskForModal={(taskId) => {
+          const match = tasks.find(t => String(t._id) === String(taskId));
+          if (match) handleOpenSubmitModal(match);
+        }}
+      />
+
       {/* Next Scheduled Task Section */}
       {nextLockedTask && (
         <div className="glass-panel overflow-hidden rounded-3xl border border-slate-200 dark:border-slate-800 p-5 bg-indigo-50/10 dark:bg-indigo-950/5">
@@ -1407,6 +1425,14 @@ const MyTasks = () => {
                 <div className="flex flex-col items-start gap-2">
                   <div className="flex items-center gap-3 flex-wrap">
                     <h3 className="font-bold text-base text-slate-800 dark:text-white leading-tight">{task.title}</h3>
+                    {task.isOptional && (
+                      <span
+                        className="bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 text-[10px] font-bold px-2.5 py-1 rounded-full uppercase tracking-widest border border-amber-300/60 dark:border-amber-700/50"
+                        title="Optional task — does not block daily Check-In eligibility"
+                      >
+                        Optional
+                      </span>
+                    )}
                     {isNew && (
                       <span className="bg-gradient-to-r from-rose-500 to-pink-500 text-white text-[10px] font-bold px-2.5 py-1 rounded-full uppercase tracking-widest animate-pulse shadow-md shadow-rose-500/30">New</span>
                     )}
@@ -1419,6 +1445,39 @@ const MyTasks = () => {
                   </div>
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-[10px] bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-600 text-slate-600 dark:text-slate-300 px-2.5 py-0.5 rounded-full font-bold uppercase tracking-wider">{task.batchId?.batchName}</span>
+                    {task.allocationMeta && (
+                      <>
+                        <span
+                          className={`inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full font-black uppercase tracking-wider border ${
+                            task.allocationMeta.allocationSource === 'manual_mentor'
+                              ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30'
+                              : 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/30'
+                          }`}
+                          title={task.allocationMeta.overrideReason || `Personalized Cluster B allocation (${task.allocationMeta.approvedWorkloadPercent}%)`}
+                        >
+                          {task.allocationMeta.allocationSource !== 'manual_mentor' && <SaruAiAvatar size={13} />}
+                          {task.allocationMeta.allocationSource === 'manual_mentor'
+                            ? 'Mentor Override'
+                            : `SaRu AI • ${task.allocationMeta.approvedWorkloadPercent}%`}
+                        </span>
+                        <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
+                          {task.allocationMeta.workloadCategory === 'daily_wfh'
+                            ? 'Daily WFH'
+                            : task.allocationMeta.workloadCategory === 'sunday_workload'
+                            ? 'Sunday'
+                            : task.allocationMeta.workloadCategory === 'festival_holiday'
+                            ? 'Festival'
+                            : 'Classroom'}
+                        </span>
+                        {(task.allocationMeta.weekStartDate || task.allocationMeta.weekKey) && (
+                          <span className="text-[10px] px-2 py-0.5 rounded-full font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                            Week: {task.allocationMeta.weekStartDate && task.allocationMeta.weekEndDate
+                              ? `${task.allocationMeta.weekStartDate} → ${task.allocationMeta.weekEndDate}`
+                              : task.allocationMeta.weekKey}
+                          </span>
+                        )}
+                      </>
+                    )}
                     {(task.clusterId?.name || task.clusterNameSnapshot) && (
                       <ClusterBadge
                         name={task.clusterId?.name || task.clusterNameSnapshot}
@@ -1494,6 +1553,29 @@ const MyTasks = () => {
                     <LinkIcon size={16} /> Open Task Link
                   </a>
                 </div>
+              ) : task.taskType === 'coding' ? (
+                <div className="mb-6 flex flex-col gap-2.5 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+                    <span className="px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 border border-indigo-500/25">
+                      VS Code IDE • {task.codingSpec?.difficulty || 'Medium'}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-md bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 font-mono border border-cyan-500/20">
+                      Target TC: {task.codingSpec?.expectedTimeComplexity || 'O(N)'}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-md bg-violet-500/10 text-violet-700 dark:text-violet-300 font-mono border border-violet-500/20">
+                      Target SC: {task.codingSpec?.expectedSpaceComplexity || 'O(1)'}
+                    </span>
+                  </div>
+                  <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    {task.codingSpec?.totalTestCases || (task.codingSpec?.testCases?.length || 0)} Test Case(s) • No Copy/Paste • Live SaRu AI Complexity &amp; Auto-Grading
+                  </p>
+                  <button
+                    onClick={() => navigate(`/student/coding-ide/${task._id}`, { state: { from: '/student/tasks' } })}
+                    className="flex items-center gap-2 text-white bg-gradient-to-r from-slate-900 to-indigo-700 hover:from-indigo-700 hover:to-slate-900 px-3.5 py-2 text-xs rounded-xl w-max transition-all font-extrabold shadow-md cursor-pointer"
+                  >
+                    <ExternalLink size={14} /> {isSubmitted ? 'View IDE Submission & Grade' : 'Open Integrated Coding IDE'}
+                  </button>
+                </div>
               ) : (
                 <div className="mb-6 flex flex-col gap-2 flex-1">
                   <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Click below to view the full text instructions:</p>
@@ -1522,6 +1604,10 @@ const MyTasks = () => {
                       {submission.status === 'graded' ? 'Graded' : 'Submitted'}
                     </span>
                   </div>
+                ) : task.taskType === 'coding' ? (
+                  <button onClick={() => navigate(`/student/coding-ide/${task._id}`, { state: { from: '/student/tasks' } })} className="bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 text-white font-bold py-2 px-5 text-sm rounded-xl flex items-center gap-2 shadow-lg shadow-indigo-500/25 transition-all hover:-translate-y-0.5 whitespace-nowrap cursor-pointer">
+                    <ExternalLink size={16} /> {submission?.status === 'resubmit' ? 'Open IDE & Resubmit' : 'Solve in Coding IDE'}
+                  </button>
                 ) : (
                   <button onClick={() => handleOpenSubmitModal(task)} className="bg-gradient-to-r from-primary-500 to-theme-accent hover:from-primary-600 hover:to-theme-accent text-white font-bold py-2 px-5 text-sm rounded-xl flex items-center gap-2 shadow-lg shadow-theme-primary/30 transition-all hover:-translate-y-0.5 whitespace-nowrap cursor-pointer">
                     <Upload size={18} /> {submission?.status === 'resubmit' ? 'Resubmit Task' : 'View & Submit'}

@@ -3,8 +3,9 @@ import { useSearchParams, useLocation } from 'react-router-dom';
 import axios from 'axios';
 import Swal from 'sweetalert2';
 import 'react-quill-new/dist/quill.snow.css';
-import { FileText, CheckCircle, ExternalLink, Loader2, Link as LinkIcon, Download, RefreshCw, Sparkles, X, AlertTriangle, Clock } from 'lucide-react';
+import { FileText, CheckCircle, ExternalLink, Loader2, Link as LinkIcon, Download, RefreshCw, X, AlertTriangle, Clock } from 'lucide-react';
 import SkeletonLoader from '../../components/SkeletonLoader';
+import SaruAiAvatar from '../../components/SaruAiAvatar';
 import { useAuth } from '../../context/AuthContext';
 import { useGlobalBatch } from '../../context/GlobalBatchContext';
 
@@ -375,7 +376,7 @@ const SubmissionReviews = () => {
             className="flex items-center gap-2 px-3 py-1.5 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 font-bold rounded-xl border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors shrink-0"
             title="Run SaRu AI Grading on All Pending Submissions"
           >
-            {evaluating ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
+            {evaluating ? <Loader2 size={16} className="animate-spin" /> : <SaruAiAvatar size={18} />}
             <span>SaRu AI Grading</span>
           </button>
 
@@ -507,8 +508,8 @@ const SubmissionReviews = () => {
       {/* Floating Progress Indicator */}
       {evalProgress.active && (
         <div className="fixed bottom-20 sm:bottom-6 left-3 right-3 sm:left-auto sm:right-6 bg-white dark:bg-slate-800 rounded-2xl shadow-[0_8px_30px_rgb(0,0,0,0.12)] dark:shadow-[0_8px_30px_rgba(0,0,0,0.3)] border border-primary-200 dark:border-primary-800/50 p-3.5 sm:p-4 z-50 flex items-center gap-3 sm:gap-4 sm:min-w-[300px] sm:max-w-[380px] transition-all duration-300">
-          <div className="w-11 h-11 rounded-full bg-indigo-100 dark:bg-indigo-900/40 flex items-center justify-center text-indigo-600 dark:text-indigo-400 shrink-0">
-            <Sparkles size={22} className="animate-pulse" />
+          <div className="w-11 h-11 rounded-full bg-indigo-100 dark:bg-indigo-900/40 flex items-center justify-center shrink-0">
+            <SaruAiAvatar size={40} className="animate-pulse" />
           </div>
           <div className="flex-1 min-w-0">
             <div className="flex items-center justify-between gap-2 mb-0.5">
@@ -594,6 +595,56 @@ const SubmissionReviews = () => {
                     className="text-slate-800 dark:text-slate-100 text-sm bg-white dark:bg-slate-900 p-6 rounded-lg overflow-x-auto border border-slate-200 dark:border-slate-800 shadow-sm prose dark:prose-invert max-w-none ql-editor"
                     dangerouslySetInnerHTML={{ __html: activeReview.textContent || '<p class="text-slate-500">No text content submitted.</p>' }}
                   />
+                )}
+
+                {/* Type: Coding IDE */}
+                {activeReview.submissionType === 'coding' && (
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                      <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                        <p className="text-[10px] font-bold text-slate-400 uppercase">Test Cases</p>
+                        <p className="font-black text-emerald-600 dark:text-emerald-400">
+                          {activeReview.codingResult?.passedTestCases || 0} / {activeReview.codingResult?.totalTestCases || 0} Passed
+                        </p>
+                      </div>
+                      <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                        <p className="text-[10px] font-bold text-slate-400 uppercase">Language &amp; Speed</p>
+                        <p className="font-black text-slate-800 dark:text-white uppercase font-mono">
+                          {activeReview.codingResult?.language || 'python'} • {activeReview.codingResult?.runtimeMs || 0}ms
+                        </p>
+                      </div>
+                      <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                        <p className="text-[10px] font-bold text-slate-400 uppercase">SaRu AI TC / SC</p>
+                        <p className="font-black text-indigo-600 dark:text-indigo-300 font-mono">
+                          {activeReview.codingResult?.saruComplexity?.timeComplexity || '—'} / {activeReview.codingResult?.saruComplexity?.spaceComplexity || '—'}
+                        </p>
+                      </div>
+                      <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                        <p className="text-[10px] font-bold text-slate-400 uppercase">IDE Telemetry</p>
+                        <p className="font-bold text-slate-700 dark:text-slate-300 font-mono">
+                          {activeReview.codingResult?.antiCheat?.keystrokeCount || 0} keys • {activeReview.codingResult?.antiCheat?.pasteBlockedCount || 0} pastes blocked
+                        </p>
+                      </div>
+                    </div>
+                    {activeReview.codingResult?.saruComplexity?.recommendation && (
+                      <div className="p-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/50 text-xs text-indigo-900 dark:text-indigo-200 font-semibold">
+                        SaRu AI Review: {activeReview.codingResult.saruComplexity.recommendation}
+                      </div>
+                    )}
+                    <div className="space-y-2.5 max-h-96 overflow-y-auto">
+                      {(activeReview.codingResult?.files?.length > 0
+                        ? activeReview.codingResult.files
+                        : [{ filename: 'solution', content: activeReview.textContent || '' }]
+                      ).map((file, idx) => (
+                        <div key={idx} className="rounded-xl overflow-hidden border border-slate-300 dark:border-slate-700 bg-slate-950">
+                          <div className="px-3 py-1.5 bg-slate-900 border-b border-slate-800 text-[11px] font-mono font-bold text-slate-300">
+                            {file.filename}
+                          </div>
+                          <pre className="p-3 text-xs font-mono text-emerald-200 overflow-x-auto whitespace-pre">{file.content}</pre>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
                 )}
 
                 {/* Type: File */}

@@ -4,7 +4,7 @@ import axios from 'axios';
 import Swal from 'sweetalert2';
 import ReactQuill from 'react-quill-new';
 import 'react-quill-new/dist/quill.snow.css';
-import { BookOpen, Loader2, UploadCloud, FileText as FileTextIcon, Link as LinkIcon, Save, X, ArrowLeft, RefreshCw, CalendarRange, Copy, FileEdit } from 'lucide-react';
+import { BookOpen, Loader2, UploadCloud, FileText as FileTextIcon, Link as LinkIcon, Save, X, ArrowLeft, RefreshCw, CalendarRange, Copy, FileEdit, Code2, Plus, Trash2 } from 'lucide-react';
 import Loader from '../../components/Loader';
 import { useAuth } from '../../context/AuthContext';
 import { useGlobalBatch } from '../../context/GlobalBatchContext';
@@ -55,13 +55,29 @@ const TaskCreateEdit = () => {
     category: 'General',
     scheduledAt: '',
     linkUrl: '',
-    status: 'published'
+    status: 'published',
+    isOptional: false,
+    workloadCategory: 'auto'
   });
   const [selectedFile, setSelectedFile] = useState(null);
   const [requiredLinks, setRequiredLinks] = useState([]);
   const [seqInfo, setSeqInfo] = useState(null);
   const [seqOverride, setSeqOverride] = useState({ week: '', day: '' });
   const [titleManuallyEdited, setTitleManuallyEdited] = useState(false);
+  const [codingSpec, setCodingSpec] = useState({
+    difficulty: 'Medium',
+    allowedLanguages: ['python', 'cpp', 'java', 'c', 'javascript'],
+    defaultLanguage: 'python',
+    expectedTimeComplexity: 'O(N)',
+    expectedSpaceComplexity: 'O(1)',
+    optimalApproach: '',
+    constraints: '',
+    timeLimitMs: 5000,
+    starterFiles: [],
+    testCases: [
+      { input: '', expectedOutput: '', isSample: true, explanation: '', weight: 1 }
+    ]
+  });
 
   const addRequiredLink = () => {
     setRequiredLinks([...requiredLinks, { label: '', isMandatory: true }]);
@@ -123,9 +139,27 @@ const TaskCreateEdit = () => {
             category: task.category || 'General',
             scheduledAt: task.scheduledAt ? formatLocalISO(task.scheduledAt) : '',
             fileUrl: task.fileUrl || '',
-            status: task.status || 'published'
+            status: task.status || 'published',
+            isOptional: Boolean(task.isOptional),
+            workloadCategory: task.workloadCategory || 'regular_classroom'
           });
           setRequiredLinks(task.requiredLinks || []);
+          if (task.codingSpec) {
+            setCodingSpec({
+              difficulty: task.codingSpec.difficulty || 'Medium',
+              allowedLanguages: task.codingSpec.allowedLanguages?.length ? task.codingSpec.allowedLanguages : ['python', 'cpp', 'java', 'c', 'javascript'],
+              defaultLanguage: task.codingSpec.defaultLanguage || 'python',
+              expectedTimeComplexity: task.codingSpec.expectedTimeComplexity || 'O(N)',
+              expectedSpaceComplexity: task.codingSpec.expectedSpaceComplexity || 'O(1)',
+              optimalApproach: task.codingSpec.optimalApproach || '',
+              constraints: task.codingSpec.constraints || '',
+              timeLimitMs: task.codingSpec.timeLimitMs || 5000,
+              starterFiles: Array.isArray(task.codingSpec.starterFiles) ? task.codingSpec.starterFiles : [],
+              testCases: Array.isArray(task.codingSpec.testCases) && task.codingSpec.testCases.length > 0
+                ? task.codingSpec.testCases
+                : [{ input: '', expectedOutput: '', isSample: true, explanation: '', weight: 1 }]
+            });
+          }
         } else {
           if (cloneFromId) {
             const stateClone = location.state?.cloneTask;
@@ -146,7 +180,8 @@ const TaskCreateEdit = () => {
                 category: sourceTask.category || 'General',
                 scheduledAt: '',
                 fileUrl: sourceTask.fileUrl || '',
-                status: 'published'
+                status: 'published',
+                isOptional: Boolean(sourceTask.isOptional)
               }));
               setRequiredLinks(Array.isArray(sourceTask.requiredLinks) ? sourceTask.requiredLinks.map(l => ({ label: l.label, isMandatory: l.isMandatory !== false })) : []);
               setTitleManuallyEdited(false);
@@ -176,7 +211,14 @@ const TaskCreateEdit = () => {
       return;
     }
     axios.get(`/clusters?batchId=${formData.batchId}`)
-      .then(res => setClusters(res.data?.clusters || []))
+      .then(res => {
+        const list = res.data?.clusters || [];
+        setClusters(list);
+        const clusterA = list.find(c => c.workloadType === 'A' || /cluster\s*a/i.test(c.name || ''));
+        if (clusterA) {
+          setFormData(f => ({ ...f, clusterId: clusterA._id }));
+        }
+      })
       .catch(() => setClusters([]));
     if (!isEditMode) {
       axios.get(`/tasks?batchId=${formData.batchId}`)
@@ -202,7 +244,8 @@ const TaskCreateEdit = () => {
       linkUrl: sourceTask.linkUrl || '',
       category: sourceTask.category || 'General',
       scheduledAt: '',
-      fileUrl: sourceTask.fileUrl || ''
+      fileUrl: sourceTask.fileUrl || '',
+      isOptional: Boolean(sourceTask.isOptional)
     }));
     setRequiredLinks(Array.isArray(sourceTask.requiredLinks) ? sourceTask.requiredLinks.map(l => ({ label: l.label, isMandatory: l.isMandatory !== false })) : []);
   };
@@ -294,36 +337,53 @@ const TaskCreateEdit = () => {
         isoScheduledAt = !isNaN(d.getTime()) ? d.toISOString() : null;
       }
 
+      const validTestCases = formData.taskType === 'coding'
+        ? (codingSpec.testCases || []).filter(tc => String(tc.input ?? '').trim() !== '' || String(tc.expectedOutput ?? '').trim() !== '')
+        : [];
+      if (formData.taskType === 'coding' && targetStatus !== 'draft' && validTestCases.length === 0) {
+        setSaving(false);
+        return Swal.fire('Test Cases Required', 'Add at least 1 test case for the Coding IDE Challenge before assigning.', 'warning');
+      }
+
       const payload = {
         ...formData,
         status: targetStatus,
         dueDate: isoDueDate,
         scheduledAt: isoScheduledAt,
         fileUrl,
-        requiredLinks
+        requiredLinks,
+        ...(formData.taskType === 'coding' ? { codingSpec: { ...codingSpec, testCases: validTestCases } } : {})
       };
 
       const isDraftSave = targetStatus === 'draft';
 
       if (isEditMode) {
-        await axios.put(`/tasks/${id}`, payload);
+        const res = await axios.put(`/tasks/${id}`, payload);
+        const auto = res.data?.saruAutoAllocation;
+        const autoNote = !isDraftSave && auto?.triggered
+          ? ` SaRu AI automatically synced & allocated ${auto.totalTasksAllocated || 0} task(s) across ${auto.totalClusterBStudents || 0} Cluster B student(s).`
+          : '';
         Swal.fire({
           title: isDraftSave ? 'Draft Saved!' : 'Updated!',
-          text: isDraftSave ? 'Saved to Drafts (not visible to students yet).' : 'Task has been saved and published.',
+          text: isDraftSave ? 'Saved to Drafts (not visible to students yet).' : `Task has been saved and published.${autoNote}`,
           icon: 'success',
-          timer: 1500,
-          showConfirmButton: false
+          timer: autoNote ? 2800 : 1500,
+          showConfirmButton: Boolean(autoNote)
         });
       } else {
-        await axios.post('/tasks', payload);
+        const res = await axios.post('/tasks', payload);
+        const auto = res.data?.saruAutoAllocation;
+        const autoNote = !isDraftSave && auto?.triggered
+          ? ` SaRu AI automatically split & allocated ${auto.totalTasksAllocated || 0} task(s) across ${auto.totalClusterBStudents || 0} Cluster B student(s).`
+          : '';
         Swal.fire({
           title: isDraftSave ? 'Saved as Draft!' : 'Assigned!',
           text: isDraftSave
             ? 'Task saved to Drafts so you can allocate it later.'
-            : 'Task has been created and assigned successfully.',
+            : `Task has been created and assigned successfully.${autoNote}`,
           icon: 'success',
-          timer: 1500,
-          showConfirmButton: false
+          timer: autoNote ? 2800 : 1500,
+          showConfirmButton: Boolean(autoNote)
         });
       }
 
@@ -505,21 +565,196 @@ const TaskCreateEdit = () => {
               >
                 Link URL
               </button>
+              <button 
+                type="button"
+                className={`flex-1 py-2 text-sm font-bold rounded-lg transition-all flex items-center justify-center gap-1.5 ${formData.taskType === 'coding' ? 'bg-indigo-600 shadow text-white' : 'text-slate-500 hover:text-slate-700 dark:text-slate-400'}`}
+                onClick={() => setFormData({...formData, taskType: 'coding'})}
+              >
+                <Code2 size={15} /> Coding IDE
+              </button>
             </div>
           </div>
 
-          {/* Text Editor */}
-          {formData.taskType === 'text' && (
+          {/* Text Editor or Coding Problem Statement */}
+          {(formData.taskType === 'text' || formData.taskType === 'coding') && (
             <div>
-              <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Task Instructions (Rich Text)</label>
+              <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                {formData.taskType === 'coding' ? 'Problem Statement & Examples' : 'Task Instructions (Rich Text)'}
+              </label>
               <div className="bg-white dark:bg-slate-900 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 shadow-inner">
                 <ReactQuill 
                   theme="snow" 
                   value={formData.description} 
                   onChange={(val) => setFormData({...formData, description: val})} 
                   modules={quillModules} 
-                  className="h-[550px] mb-16" 
+                  className={formData.taskType === 'coding' ? 'h-[320px] mb-14' : 'h-[550px] mb-16'} 
                 />
+              </div>
+            </div>
+          )}
+
+          {/* Coding IDE Problem Configuration */}
+          {formData.taskType === 'coding' && (
+            <div className="p-5 rounded-2xl bg-indigo-50/50 dark:bg-indigo-950/20 border border-indigo-200 dark:border-indigo-800/60 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-black text-indigo-900 dark:text-indigo-200 flex items-center gap-2">
+                  <Code2 size={16} /> Coding IDE Spec, Test Cases &amp; SaRu AI Complexity Targets
+                </h3>
+                <span className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400">
+                  Anti-Copy-Paste IDE • Proportional Test Case Auto-Grading
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">Difficulty</label>
+                  <select
+                    value={codingSpec.difficulty}
+                    onChange={(e) => setCodingSpec(prev => ({ ...prev, difficulty: e.target.value }))}
+                    className="input-field py-2 px-3 rounded-xl text-xs font-bold"
+                  >
+                    <option value="Easy">Easy</option>
+                    <option value="Medium">Medium</option>
+                    <option value="Hard">Hard</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">Default Language</label>
+                  <select
+                    value={codingSpec.defaultLanguage}
+                    onChange={(e) => setCodingSpec(prev => ({ ...prev, defaultLanguage: e.target.value }))}
+                    className="input-field py-2 px-3 rounded-xl text-xs font-bold"
+                  >
+                    <option value="python">Python 3</option>
+                    <option value="cpp">C++ 17 (STL)</option>
+                    <option value="java">Java 21</option>
+                    <option value="c">C (GCC)</option>
+                    <option value="javascript">JavaScript (Node)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">Expected Time Complexity</label>
+                  <input
+                    type="text"
+                    value={codingSpec.expectedTimeComplexity}
+                    onChange={(e) => setCodingSpec(prev => ({ ...prev, expectedTimeComplexity: e.target.value }))}
+                    placeholder="e.g. O(N log N)"
+                    className="input-field py-2 px-3 rounded-xl text-xs font-mono font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">Expected Space Complexity</label>
+                  <input
+                    type="text"
+                    value={codingSpec.expectedSpaceComplexity}
+                    onChange={(e) => setCodingSpec(prev => ({ ...prev, expectedSpaceComplexity: e.target.value }))}
+                    placeholder="e.g. O(N)"
+                    className="input-field py-2 px-3 rounded-xl text-xs font-mono font-bold"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">Constraints</label>
+                  <textarea
+                    rows={2}
+                    value={codingSpec.constraints}
+                    onChange={(e) => setCodingSpec(prev => ({ ...prev, constraints: e.target.value }))}
+                    placeholder="e.g. 1 <= N <= 10^5, -10^9 <= A[i] <= 10^9"
+                    className="input-field py-2 px-3 rounded-xl text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">Mentor Optimal Approach (Shown by SaRu AI Coach)</label>
+                  <textarea
+                    rows={2}
+                    value={codingSpec.optimalApproach}
+                    onChange={(e) => setCodingSpec(prev => ({ ...prev, optimalApproach: e.target.value }))}
+                    placeholder="e.g. Maintain a HashMap of seen values to achieve O(N) time instead of O(N^2) nested loops."
+                    className="input-field py-2 px-3 rounded-xl text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-black text-slate-700 dark:text-slate-200">
+                    Test Cases ({codingSpec.testCases.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setCodingSpec(prev => ({
+                      ...prev,
+                      testCases: [...prev.testCases, { input: '', expectedOutput: '', isSample: false, explanation: '', weight: 1 }]
+                    }))}
+                    className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold cursor-pointer"
+                  >
+                    <Plus size={13} /> Add Test Case
+                  </button>
+                </div>
+
+                <div className="space-y-2.5">
+                  {codingSpec.testCases.map((tc, idx) => (
+                    <div key={idx} className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-extrabold text-slate-700 dark:text-slate-200">Case #{idx + 1}</span>
+                        <div className="flex items-center gap-3">
+                          <label className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 dark:text-slate-300 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={tc.isSample !== false}
+                              onChange={(e) => {
+                                const next = [...codingSpec.testCases];
+                                next[idx] = { ...next[idx], isSample: e.target.checked };
+                                setCodingSpec(prev => ({ ...prev, testCases: next }));
+                              }}
+                              className="w-3.5 h-3.5 accent-indigo-600"
+                            />
+                            Visible Sample Case
+                          </label>
+                          {codingSpec.testCases.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => setCodingSpec(prev => ({
+                                ...prev,
+                                testCases: prev.testCases.filter((_, i) => i !== idx)
+                              }))}
+                              className="text-rose-500 hover:text-rose-600 p-1 cursor-pointer"
+                              title="Remove test case"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                        <textarea
+                          rows={2}
+                          value={tc.input}
+                          onChange={(e) => {
+                            const next = [...codingSpec.testCases];
+                            next[idx] = { ...next[idx], input: e.target.value };
+                            setCodingSpec(prev => ({ ...prev, testCases: next }));
+                          }}
+                          placeholder="STDIN Input"
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono"
+                        />
+                        <textarea
+                          rows={2}
+                          value={tc.expectedOutput}
+                          onChange={(e) => {
+                            const next = [...codingSpec.testCases];
+                            next[idx] = { ...next[idx], expectedOutput: e.target.value };
+                            setCodingSpec(prev => ({ ...prev, testCases: next }));
+                          }}
+                          placeholder="Expected STDOUT Output"
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono"
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
           )}
@@ -608,19 +843,31 @@ const TaskCreateEdit = () => {
             </div>
             <div>
               <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Target Cluster</label>
-              <select 
-                className="input-field py-2.5 px-4 rounded-xl bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 font-medium" 
-                value={formData.clusterId || ''} 
-                onChange={e => setFormData({...formData, clusterId: e.target.value})}
-              >
-                <option value="">Entire Batch (All Clusters)</option>
-                {clusters.map(c => (
-                  <option key={c._id} value={c._id}>{c.name} ({c.studentCount || 0} students)</option>
-                ))}
-              </select>
-              <p className="text-[11px] text-slate-400 mt-1">
-                Assign to all students in the batch or strictly to one cluster sector.
-              </p>
+              {(() => {
+                const clusterA = clusters.find(c => c.workloadType === 'A' || /cluster\s*a/i.test(c.name || ''));
+                const targetOptions = clusterA ? [clusterA] : clusters;
+                return (
+                  <>
+                    <select 
+                      className="input-field py-2.5 px-4 rounded-xl bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 font-medium" 
+                      value={clusterA ? clusterA._id : (formData.clusterId || '')} 
+                      onChange={e => setFormData({...formData, clusterId: e.target.value})}
+                    >
+                      {!clusterA && <option value="">Entire Batch (All Clusters)</option>}
+                      {targetOptions.map(c => (
+                        <option key={c._id} value={c._id}>
+                          {c.name} ({c.studentCount || 0} students){clusterA ? ' — Auto-splits to Cluster B' : ''}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="text-[11px] text-slate-400 mt-1">
+                      {clusterA
+                        ? 'Tasks allocate strictly to Cluster A; SaRu AI automatically calculates & schedules Cluster B splits by student % and working hours.'
+                        : 'Assign to all students in the batch or strictly to one cluster sector.'}
+                    </p>
+                  </>
+                );
+              })()}
             </div>
             <div>
               <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Task Category (CW/HW)</label>
@@ -636,6 +883,27 @@ const TaskCreateEdit = () => {
                 <option value="Project">Project</option>
               </select>
             </div>
+          </div>
+
+          {/* Workload Classification (used by SaRu AI automatic Cluster B workload splitting) */}
+          <div>
+            <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+              Workload Type Classification{' '}
+              <span className="text-xs font-normal text-indigo-600 dark:text-indigo-400">
+                (Cluster A / Common Batch tasks auto-split by SaRu AI to Cluster B)
+              </span>
+            </label>
+            <select
+              className="input-field py-2.5 px-4 rounded-xl bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 font-medium"
+              value={formData.workloadCategory || 'auto'}
+              onChange={e => setFormData({ ...formData, workloadCategory: e.target.value })}
+            >
+              <option value="auto">Auto-Detect (CW = Classroom, HW = Daily WFH, Sunday = Sunday Workload)</option>
+              <option value="regular_classroom">Regular Classroom Workload</option>
+              <option value="daily_wfh">Daily WFH Workload</option>
+              <option value="sunday_workload">Sunday Workload</option>
+              <option value="festival_holiday">Festival / Public Holiday Workload</option>
+            </select>
           </div>
 
           {/* Required Submission Links */}
@@ -695,18 +963,52 @@ const TaskCreateEdit = () => {
             )}
           </div>
 
-          {/* Scheduled Release */}
-          <div>
-            <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Schedule Release (Optional)</label>
-            <input 
-              type="datetime-local" 
-              className="input-field py-2.5 px-4 rounded-xl bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700" 
-              value={formData.scheduledAt || ''} 
-              onChange={e => setFormData({...formData, scheduledAt: e.target.value})} 
-            />
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5 font-medium">
-              Leave empty to release immediately. If set, students will not see this task until the scheduled date-time.
-            </p>
+          {/* Scheduled Release & Optional Check-In Bypass */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
+            <div>
+              <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Schedule Release (Optional)</label>
+              <input 
+                type="datetime-local" 
+                className="input-field py-2.5 px-4 rounded-xl bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700" 
+                value={formData.scheduledAt || ''} 
+                onChange={e => setFormData({...formData, scheduledAt: e.target.value})} 
+              />
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5 font-medium">
+                Leave empty to release immediately. If set, students will not see this task until the scheduled date-time.
+              </p>
+            </div>
+
+            <label
+              className={`flex items-start gap-3.5 p-4 rounded-2xl border cursor-pointer transition-all select-none ${
+                formData.isOptional
+                  ? 'bg-amber-50/80 dark:bg-amber-950/30 border-amber-300 dark:border-amber-700/70'
+                  : 'bg-slate-50 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700/60 hover:border-indigo-300 dark:hover:border-indigo-700/60'
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={Boolean(formData.isOptional)}
+                onChange={(e) => setFormData({ ...formData, isOptional: e.target.checked })}
+                className="mt-0.5 w-4 h-4 rounded border-slate-300 text-amber-600 focus:ring-amber-500 cursor-pointer shrink-0"
+              />
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-sm font-bold text-slate-800 dark:text-slate-100">
+                    Mark Task as Optional
+                  </span>
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${
+                    formData.isOptional
+                      ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                      : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                  }`}>
+                    {formData.isOptional ? 'Optional' : 'Required for Check-In'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+                  Students can still view and submit this task for marks, coins &amp; XP, but it will NOT show up as a pending task in Check-In Permissions.
+                </p>
+              </div>
+            </label>
           </div>
 
           {/* Submit Actions */}

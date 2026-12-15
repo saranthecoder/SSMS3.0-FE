@@ -14,7 +14,7 @@ const Loader = ({ fullScreen = false, text = "Loading..." }) => {
         <div className="absolute inset-0 flex items-center justify-center">
           <img 
             src="/logo.png" 
-            alt="SSMS Logo" 
+            alt="SRSMS Logo" 
             className="w-14 h-14 object-contain rounded-full shadow-sm bg-white dark:bg-slate-900" 
           />
         </div>

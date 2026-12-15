@@ -15,6 +15,25 @@ import Loader from '../components/Loader';
 import ImageCropModal from '../components/ImageCropModal';
 import { soundManager } from '../utils/soundManager';
 
+// Resolve relative /uploads/... URLs cleanly against the active API server origin (including TrafficRouter nodes)
+const resolveMediaUrl = (url) => {
+  if (!url) return '';
+  if (/^https?:\/\//i.test(url) || url.startsWith('data:') || url.startsWith('blob:')) {
+    return url;
+  }
+  if (url.startsWith('/uploads')) {
+    const base = (axios.defaults.baseURL || import.meta.env.VITE_API_URL || '').replace(/\/api\/?$/, '');
+    return `${base}${url}`;
+  }
+  return url;
+};
+
+const isImageAttachment = (msg) => {
+  if (!msg) return false;
+  if (msg.attachmentType === 'image') return true;
+  return /\.(png|jpe?g|gif|webp|bmp|svg)(\?.*)?$/i.test(msg.attachmentUrl || '');
+};
+
 // Smart message formatter for code blocks, clickable links, and clean prose
 const FormattedMessageText = ({ text, isMe, attachmentType }) => {
   const [copied, setCopied] = useState(false);
@@ -215,7 +234,10 @@ const BatchChat = () => {
   // Attachment & Cropper States
   const [attachment, setAttachment] = useState(null);
   const [uploadingAttachment, setUploadingAttachment] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
   const [cropImageSrc, setCropImageSrc] = useState(null);
+  const [previewImage, setPreviewImage] = useState(null);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [showAttachMenu, setShowAttachMenu] = useState(false);
   const [isShareLinkModalOpen, setIsShareLinkModalOpen] = useState(false);
   const [linkFormData, setLinkFormData] = useState({ url: '', title: '' });
@@ -390,59 +412,6 @@ const BatchChat = () => {
       fetchFriendsData();
     } catch (err) {
       Swal.fire('Action Failed', err.response?.data?.message || 'Failed to update request', 'error');
-    }
-  };
-
-  const handleShareCoinsWithFriend = async (friendContact) => {
-    const friendId = friendContact.id;
-    const friendName = friendContact.name;
-
-    const { value: amount } = await Swal.fire({
-      title: `Gift Coins to ${friendName}`,
-      text: 'Share your coins with your friend! (1-week cooldown applies)',
-      input: 'number',
-      inputLabel: 'Amount of Coins',
-      inputPlaceholder: 'e.g. 50',
-      showCancelButton: true,
-      confirmButtonText: 'Send Gift 🎁',
-      confirmButtonColor: '#f59e0b',
-      background: document.documentElement.classList.contains('dark') ? '#0f172a' : '#ffffff',
-      color: document.documentElement.classList.contains('dark') ? '#ffffff' : '#000000',
-      inputValidator: (val) => {
-        if (!val || isNaN(val) || Number(val) <= 0) {
-          return 'Please enter a valid positive number of coins.';
-        }
-      }
-    });
-
-    if (!amount) return;
-
-    try {
-      const { data } = await axios.post('/gamification/friends/share-coins', {
-        friendId,
-        amount: Number(amount)
-      });
-      Swal.fire({
-        icon: 'success',
-        title: 'Gift Sent! 🎁',
-        text: data.message,
-        confirmButtonColor: '#10b981'
-      });
-      soundManager.playSuccess();
-
-      if (socket?.connected) {
-        socket.emit('send-chat-message', {
-          recipientId: friendId,
-          text: `🎁 I just gifted you ${amount} Coins on SSMS 2.0! 🎉 Check your balance in the Gamification Hub.`
-        });
-      }
-    } catch (err) {
-      Swal.fire({
-        icon: 'error',
-        title: 'Coin Transfer Failed',
-        text: err.response?.data?.message || 'Could not transfer coins.',
-        confirmButtonColor: '#ef4444'
-      });
     }
   };
 
@@ -1039,26 +1008,59 @@ const BatchChat = () => {
     }, 2000);
   };
 
-  // ─── 7. File & Media Attachment Handlers (Photo, Document, Link) ───
-  const handlePhotoSelect = (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
+  // ─── 7. File & Media Attachment Handlers (Photo, Document, Link, Paste, Drag-Drop) ───
+  const clearCurrentAttachment = useCallback(() => {
+    setAttachment(prev => {
+      if (prev?.localPreviewUrl) {
+        try { URL.revokeObjectURL(prev.localPreviewUrl); } catch { /* ignore */ }
+      }
+      return null;
+    });
+  }, []);
 
-    if (file.type.startsWith('image/')) {
-      const objectUrl = URL.createObjectURL(file);
-      setCropImageSrc(objectUrl);
-    } else {
-      uploadFileAttachment(file, 'image');
-    }
+  const handlePhotoSelect = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    uploadFileAttachment(file, 'image');
     e.target.value = '';
     setShowAttachMenu(false);
   };
 
+  const handleInputPaste = (e) => {
+    const items = e.clipboardData?.items;
+    if (!items || !activeChat) return;
+    for (const item of items) {
+      if (item.type && item.type.startsWith('image/')) {
+        const pastedFile = item.getAsFile();
+        if (pastedFile) {
+          e.preventDefault();
+          uploadFileAttachment(pastedFile, 'image');
+          return;
+        }
+      }
+    }
+  };
+
+  const handleChatDrop = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDraggingFile(false);
+    if (!activeChat) return;
+    const file = e.dataTransfer?.files?.[0];
+    if (!file) return;
+    if (file.type.startsWith('image/')) {
+      uploadFileAttachment(file, 'image');
+    } else {
+      const docType = file.type.includes('pdf') ? 'pdf' : 'document';
+      uploadFileAttachment(file, docType);
+    }
+  };
+
   const handleDocSelect = (e) => {
-    const file = e.target.files[0];
+    const file = e.target.files?.[0];
     if (!file) return;
 
-    const docType = file.type.includes('pdf') ? 'pdf' : 'document';
+    const docType = file.type.includes('pdf') ? 'pdf' : (file.type.startsWith('image/') ? 'image' : 'document');
     uploadFileAttachment(file, docType);
     e.target.value = '';
     setShowAttachMenu(false);
@@ -1156,25 +1158,53 @@ const BatchChat = () => {
   };
 
   const uploadFileAttachment = async (file, explicitType = null) => {
+    if (!file) return;
+    const maxSizeBytes = 25 * 1024 * 1024;
+    if (file.size > maxSizeBytes) {
+      Swal.fire('File Too Large', 'Please choose a file smaller than 25 MB.', 'warning');
+      return;
+    }
+
+    const fileType = explicitType || (file.type.includes('pdf') ? 'pdf' : (file.type.startsWith('image/') ? 'image' : 'document'));
+    const localPreviewUrl = fileType === 'image' ? URL.createObjectURL(file) : null;
+
     setUploadingAttachment(true);
+    setUploadProgress(0);
     const formData = new FormData();
     formData.append('file', file);
 
     try {
+      // Let browser/Axios automatically set multipart Content-Type with boundary
       const res = await axios.post('/upload', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' }
+        onUploadProgress: (evt) => {
+          if (evt.total) {
+            setUploadProgress(Math.min(99, Math.round((evt.loaded / evt.total) * 100)));
+          }
+        }
       });
-      const fileUrl = res.data.url;
-      const fileType = explicitType || (file.type.includes('pdf') ? 'pdf' : (file.type.startsWith('image/') ? 'image' : 'document'));
-      
-      setAttachment({
-        url: fileUrl,
-        name: file.name,
-        type: fileType
+      const fileUrl = res.data?.url;
+      if (!fileUrl) {
+        throw new Error('Server did not return uploaded file URL');
+      }
+
+      setAttachment(prev => {
+        if (prev?.localPreviewUrl) {
+          try { URL.revokeObjectURL(prev.localPreviewUrl); } catch { /* ignore */ }
+        }
+        return {
+          url: fileUrl,
+          name: file.name || `image_${Date.now()}.png`,
+          type: fileType,
+          localPreviewUrl
+        };
       });
+      setUploadProgress(100);
     } catch (err) {
+      if (localPreviewUrl) {
+        try { URL.revokeObjectURL(localPreviewUrl); } catch { /* ignore */ }
+      }
       console.error('Attachment upload error:', err);
-      Swal.fire('Error', 'Failed to upload attachment.', 'error');
+      Swal.fire('Upload Failed', err.response?.data?.message || err.message || 'Failed to upload attachment.', 'error');
     } finally {
       setUploadingAttachment(false);
     }
@@ -1254,7 +1284,7 @@ const BatchChat = () => {
     scrollToBottom(true);
 
     setNewMessage('');
-    setAttachment(null);
+    clearCurrentAttachment();
     setShowAttachMenu(false);
 
     // Stop typing indicator
@@ -1530,7 +1560,7 @@ const BatchChat = () => {
               <div className="w-7 h-7 rounded-xl bg-indigo-500/10 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 flex items-center justify-center font-bold">
                 <MessageSquare size={16} />
               </div>
-              <span>SSMS 2.0 Chat</span>
+              <span>SRSMS Chat</span>
             </h2>
             <div className="flex items-center gap-1.5">
               {(user.role === 'admin' || user.role === 'mentor') && (
@@ -1821,7 +1851,7 @@ const BatchChat = () => {
                   {user.role === 'student' ? (
                     <div className="space-y-2">
                       <p className="text-[11px] text-slate-400">
-                        In SSMS 2.0, students can private chat and gift coins with accepted friends. Mentors and Admins are always available.
+                        In SRSMS, students can private chat and gift coins with accepted friends. Mentors and Admins are always available.
                       </p>
                       <button
                         onClick={() => navigate('/student/connections')}
@@ -1838,7 +1868,7 @@ const BatchChat = () => {
                 const avatar = c.equippedAvatar || c.profileImage;
                 const resolvedAvatar = (!avatar || avatar === 'default.jpg' || avatar.includes('dicebear') || avatar.includes('bottts'))
                   ? '/logo.png'
-                  : (avatar.startsWith('/uploads') ? `${import.meta.env.VITE_API_URL || ''}${avatar}` : avatar);
+                  : resolveMediaUrl(avatar);
 
                 return (
                   <div
@@ -1989,7 +2019,28 @@ const BatchChat = () => {
       </div>
 
       {/* ================= MAIN CHAT WINDOW ================= */}
-      <div className={`flex-1 min-h-0 bg-white dark:bg-slate-950 flex flex-col ${!activeChat && activeTab !== 'announcements' ? 'hidden md:flex' : 'flex'}`}>
+      <div
+        className={`relative flex-1 min-h-0 bg-white dark:bg-slate-950 flex flex-col ${!activeChat && activeTab !== 'announcements' ? 'hidden md:flex' : 'flex'}`}
+        onDragOver={(e) => {
+          if (!activeChat) return;
+          e.preventDefault();
+          setIsDraggingFile(true);
+        }}
+        onDragLeave={(e) => {
+          if (e.currentTarget.contains(e.relatedTarget)) return;
+          setIsDraggingFile(false);
+        }}
+        onDrop={handleChatDrop}
+      >
+        {isDraggingFile && activeChat && (
+          <div className="absolute inset-0 z-50 bg-indigo-600/15 dark:bg-indigo-950/75 backdrop-blur-xs border-2 border-dashed border-indigo-500 rounded-2xl m-2 flex flex-col items-center justify-center gap-2 pointer-events-none">
+            <div className="w-14 h-14 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shadow-lg">
+              <ImageIcon size={28} />
+            </div>
+            <p className="text-sm font-black text-indigo-700 dark:text-indigo-200">Drop image or document to attach</p>
+            <p className="text-xs text-slate-600 dark:text-slate-300">Release to upload into {activeChat.name}</p>
+          </div>
+        )}
         
         {activeChat ? (
           <>
@@ -2011,7 +2062,7 @@ const BatchChat = () => {
                 }`}>
                   {activeChat.avatar ? (
                     <img 
-                      src={activeChat.avatar.startsWith('/uploads') ? `${import.meta.env.VITE_API_URL || ''}${activeChat.avatar}` : activeChat.avatar} 
+                      src={resolveMediaUrl(activeChat.avatar)} 
                       alt="Avatar" 
                       className="w-full h-full object-cover" 
                       onError={(e) => { e.target.src = '/logo.png'; }}
@@ -2073,16 +2124,6 @@ const BatchChat = () => {
 
               {/* Header Actions */}
               <div className="flex items-center gap-2 shrink-0">
-                {user.role === 'student' && activeChat.type === 'direct' && (activeChat.role === 'STUDENT' || activeChat.subheading === 'STUDENT') && (
-                  <button 
-                    onClick={() => handleShareCoinsWithFriend(activeChat)}
-                    className="px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-xl bg-amber-500/15 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 hover:bg-amber-500/25 border border-amber-300 dark:border-amber-700 text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-xs"
-                    title="Send Coins to Friend"
-                  >
-                    <Gift size={15} className="text-amber-500" />
-                    <span className="hidden sm:inline font-extrabold">Gift Coins</span>
-                  </button>
-                )}
                 {activeChat.type === 'group' && (
                   <button 
                     onClick={handleOpenGroupInfo}
@@ -2191,7 +2232,7 @@ const BatchChat = () => {
                   const senderAvatar = msg.senderId?.equippedAvatar || msg.senderId?.profileImage;
                   const resolvedSenderAvatar = (!senderAvatar || senderAvatar === 'default.jpg' || senderAvatar.includes('dicebear') || senderAvatar.includes('bottts'))
                     ? '/logo.png'
-                    : (senderAvatar.startsWith('/uploads') ? `${import.meta.env.VITE_API_URL || ''}${senderAvatar}` : senderAvatar);
+                    : resolveMediaUrl(senderAvatar);
                   const prevMsg = idx > 0 ? arr[idx - 1] : null;
                   const showDateSep = shouldShowDateSeparator(msg, prevMsg);
 
@@ -2277,53 +2318,78 @@ const BatchChat = () => {
                             )}
 
                             {/* File / Link Attachment */}
-                            {msg.attachmentUrl && (
-                              <div className="my-1.5 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700/60 bg-slate-50 dark:bg-slate-950 p-2">
-                                {msg.attachmentType === 'image' ? (
-                                  <a href={msg.attachmentUrl.startsWith('/uploads') ? `${import.meta.env.VITE_API_URL || ''}${msg.attachmentUrl}` : msg.attachmentUrl} target="_blank" rel="noreferrer">
-                                    <img 
-                                      src={msg.attachmentUrl.startsWith('/uploads') ? `${import.meta.env.VITE_API_URL || ''}${msg.attachmentUrl}` : msg.attachmentUrl} 
-                                      alt="Attachment" 
-                                      className="max-h-60 rounded-lg object-cover hover:opacity-90 transition-opacity" 
-                                    />
-                                  </a>
-                                ) : msg.attachmentType === 'link' ? (
-                                  <a 
-                                    href={msg.attachmentUrl} 
-                                    target="_blank" 
-                                    rel="noreferrer"
-                                    className="flex items-center gap-2.5 text-xs text-indigo-600 dark:text-indigo-400 font-bold hover:underline p-1 min-w-0"
-                                  >
-                                    <div className="w-8 h-8 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 flex items-center justify-center shrink-0">
-                                      <Globe size={18} className="text-indigo-600 dark:text-indigo-400" />
-                                    </div>
-                                    <div className="min-w-0 flex-1">
-                                      <p className="font-bold truncate text-slate-900 dark:text-white">{msg.attachmentName || msg.attachmentUrl}</p>
-                                      <p className="text-[10px] text-slate-400 truncate font-mono">{msg.attachmentUrl}</p>
-                                    </div>
-                                    <ExternalLink size={14} className="shrink-0 text-slate-400" />
-                                  </a>
-                                ) : (
-                                  <a 
-                                    href={msg.attachmentUrl.startsWith('/uploads') ? `${import.meta.env.VITE_API_URL || ''}${msg.attachmentUrl}` : msg.attachmentUrl} 
-                                    target="_blank" 
-                                    rel="noreferrer"
-                                    className="flex items-center gap-2.5 text-xs text-indigo-600 dark:text-indigo-400 font-bold hover:underline p-1 min-w-0"
-                                  >
-                                    <div className="w-8 h-8 rounded-lg bg-amber-50 dark:bg-amber-950/60 flex items-center justify-center shrink-0">
-                                      <FileText size={18} className="text-amber-500" />
-                                    </div>
-                                    <div className="min-w-0 flex-1">
-                                      <p className="font-bold truncate text-slate-900 dark:text-white">{msg.attachmentName || 'View Document'}</p>
-                                      <span className="text-[9px] uppercase font-bold text-slate-400 font-mono">
-                                        {msg.attachmentType === 'pdf' ? 'PDF Document' : 'Document File'}
-                                      </span>
-                                    </div>
-                                    <Download size={14} className="shrink-0 text-slate-400" />
-                                  </a>
-                                )}
-                              </div>
-                            )}
+                            {msg.attachmentUrl && (() => {
+                              const resolvedAttUrl = resolveMediaUrl(msg.attachmentUrl);
+                              const isImg = isImageAttachment(msg);
+                              return (
+                                <div className="my-1.5 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700/60 bg-slate-50 dark:bg-slate-950 p-1.5">
+                                  {isImg ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => setPreviewImage({ url: resolvedAttUrl, name: msg.attachmentName || 'Shared Image' })}
+                                      className="group relative block w-full text-left cursor-zoom-in rounded-lg overflow-hidden bg-slate-900/5 dark:bg-black/40"
+                                      title="Click to view full image"
+                                    >
+                                      <img
+                                        src={resolvedAttUrl}
+                                        alt={msg.attachmentName || 'Attachment'}
+                                        loading="lazy"
+                                        className="max-h-72 w-auto max-w-full mx-auto rounded-lg object-contain group-hover:opacity-95 transition-opacity"
+                                        onError={(e) => {
+                                          e.currentTarget.style.display = 'none';
+                                          if (e.currentTarget.nextElementSibling) {
+                                            e.currentTarget.nextElementSibling.classList.remove('hidden');
+                                          }
+                                        }}
+                                      />
+                                      <div className="hidden p-3 text-center text-xs text-slate-500 dark:text-slate-400">
+                                        Image unavailable ({msg.attachmentName || 'Attachment'})
+                                      </div>
+                                      {msg.attachmentName && (
+                                        <div className="mt-1 px-1.5 py-0.5 flex items-center justify-between gap-2 text-[10px] text-slate-500 dark:text-slate-400">
+                                          <span className="truncate font-medium">{msg.attachmentName}</span>
+                                          <span className="shrink-0 font-bold text-indigo-600 dark:text-indigo-400">View</span>
+                                        </div>
+                                      )}
+                                    </button>
+                                  ) : msg.attachmentType === 'link' ? (
+                                    <a
+                                      href={msg.attachmentUrl}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="flex items-center gap-2.5 text-xs text-indigo-600 dark:text-indigo-400 font-bold hover:underline p-1 min-w-0"
+                                    >
+                                      <div className="w-8 h-8 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 flex items-center justify-center shrink-0">
+                                        <Globe size={18} className="text-indigo-600 dark:text-indigo-400" />
+                                      </div>
+                                      <div className="min-w-0 flex-1">
+                                        <p className="font-bold truncate text-slate-900 dark:text-white">{msg.attachmentName || msg.attachmentUrl}</p>
+                                        <p className="text-[10px] text-slate-400 truncate font-mono">{msg.attachmentUrl}</p>
+                                      </div>
+                                      <ExternalLink size={14} className="shrink-0 text-slate-400" />
+                                    </a>
+                                  ) : (
+                                    <a
+                                      href={resolvedAttUrl}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="flex items-center gap-2.5 text-xs text-indigo-600 dark:text-indigo-400 font-bold hover:underline p-1 min-w-0"
+                                    >
+                                      <div className="w-8 h-8 rounded-lg bg-amber-50 dark:bg-amber-950/60 flex items-center justify-center shrink-0">
+                                        <FileText size={18} className="text-amber-500" />
+                                      </div>
+                                      <div className="min-w-0 flex-1">
+                                        <p className="font-bold truncate text-slate-900 dark:text-white">{msg.attachmentName || 'View Document'}</p>
+                                        <span className="text-[9px] uppercase font-bold text-slate-400 font-mono">
+                                          {msg.attachmentType === 'pdf' ? 'PDF Document' : 'Document File'}
+                                        </span>
+                                      </div>
+                                      <Download size={14} className="shrink-0 text-slate-400" />
+                                    </a>
+                                  )}
+                                </div>
+                              );
+                            })()}
 
                             {/* Formatted Message Text (Code Snippets & Hyperlinks) */}
                             {msg.text && (
@@ -2397,26 +2463,61 @@ const BatchChat = () => {
               </div>
             </div>
 
+            {/* Upload Progress Bar */}
+            {uploadingAttachment && (
+              <div className="px-6 py-2.5 bg-indigo-50 dark:bg-indigo-950/40 border-t border-indigo-200 dark:border-indigo-900/60 flex items-center justify-between gap-3 text-xs text-indigo-700 dark:text-indigo-300">
+                <div className="flex items-center gap-2 font-bold">
+                  <ImageIcon size={15} className="animate-pulse shrink-0" />
+                  <span>Uploading media... {uploadProgress > 0 ? `${uploadProgress}%` : ''}</span>
+                </div>
+                <div className="w-32 h-1.5 bg-indigo-200 dark:bg-indigo-900 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-indigo-600 dark:bg-indigo-400 transition-all duration-150"
+                    style={{ width: `${Math.max(12, uploadProgress)}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
             {/* Attachment Preview Bar */}
             {attachment && (
-              <div className="px-6 py-2.5 bg-slate-100 dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs text-slate-900 dark:text-white">
-                <div className="flex items-center gap-2 min-w-0">
+              <div className="px-4 sm:px-6 py-2.5 bg-slate-100 dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 text-xs text-slate-900 dark:text-white">
+                <div className="flex items-center gap-2.5 min-w-0">
                   {attachment.type === 'image' ? (
-                    <ImageIcon size={15} className="text-indigo-600 dark:text-indigo-400 shrink-0" />
+                    <img
+                      src={attachment.localPreviewUrl || resolveMediaUrl(attachment.url)}
+                      alt={attachment.name}
+                      className="w-12 h-12 rounded-xl object-cover border border-slate-300 dark:border-slate-700 shrink-0 bg-slate-200 dark:bg-slate-800"
+                    />
                   ) : attachment.type === 'link' ? (
                     <Link2 size={15} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
                   ) : (
                     <FileText size={15} className="text-amber-500 shrink-0" />
                   )}
-                  <span className="font-bold shrink-0">Attached:</span>
-                  <span className="text-slate-600 dark:text-slate-300 font-mono truncate max-w-xs">{attachment.name}</span>
-                  <span className="text-[9px] uppercase font-bold px-1.5 py-0.2 rounded bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300 shrink-0">
-                    {attachment.type}
-                  </span>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-bold shrink-0">Ready to Send:</span>
+                      <span className="text-[9px] uppercase font-bold px-1.5 py-0.2 rounded bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 shrink-0">
+                        {attachment.type}
+                      </span>
+                    </div>
+                    <p className="text-slate-600 dark:text-slate-300 font-mono truncate max-w-xs text-[11px]">{attachment.name}</p>
+                  </div>
                 </div>
-                <button onClick={() => setAttachment(null)} className="text-slate-400 hover:text-slate-900 dark:hover:text-white p-1 cursor-pointer">
-                  <X size={16} />
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {attachment.type === 'image' && (
+                    <button
+                      type="button"
+                      onClick={() => setCropImageSrc(attachment.localPreviewUrl || resolveMediaUrl(attachment.url))}
+                      className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer"
+                    >
+                      Crop 1:1
+                    </button>
+                  )}
+                  <button onClick={clearCurrentAttachment} className="text-slate-400 hover:text-slate-900 dark:hover:text-white p-1 cursor-pointer" title="Remove attachment">
+                    <X size={16} />
+                  </button>
+                </div>
               </div>
             )}
 
@@ -2543,6 +2644,18 @@ const BatchChat = () => {
                 />
               </div>
 
+              {/* Direct Quick Image Share Button */}
+              <button
+                type="button"
+                onClick={() => photoInputRef.current?.click()}
+                disabled={uploadingAttachment}
+                className="p-2.5 rounded-2xl bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 border border-indigo-200/80 dark:border-indigo-800/50 transition-all cursor-pointer mb-1 shrink-0 flex items-center gap-1.5 disabled:opacity-50"
+                title="Share Image or Screenshot (JPG, PNG, GIF, WEBP — or Ctrl+V to paste)"
+              >
+                <ImageIcon size={18} />
+                <span className="hidden sm:inline text-xs font-bold">Image</span>
+              </button>
+
               {/* Direct Quick Code Share Button */}
               <button 
                 type="button"
@@ -2553,14 +2666,15 @@ const BatchChat = () => {
                 <Code2 size={18} />
               </button>
 
-              {/* Textarea with Enter-to-send and Shift+Enter for new line */}
+              {/* Textarea with Enter-to-send, Shift+Enter for new line, and Ctrl+V screenshot paste */}
               <textarea 
                 ref={textareaRef}
                 rows={1}
-                placeholder={`Message ${activeChat.name}... (Press Enter to send, Shift+Enter for new line)`}
+                placeholder={`Message ${activeChat.name}... (Paste image or press Enter to send)`}
                 value={newMessage}
                 onChange={handleInputChange}
                 onKeyDown={handleKeyDown}
+                onPaste={handleInputPaste}
                 className="flex-1 bg-slate-50 dark:bg-slate-950 text-xs sm:text-sm text-slate-900 dark:text-white px-4 py-3 rounded-2xl border border-slate-200 dark:border-slate-800 focus:outline-none focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-900 resize-none max-h-36 min-h-[46px] custom-scrollbar shadow-inner placeholder:text-slate-400 dark:placeholder:text-slate-500"
               />
 
@@ -3176,16 +3290,6 @@ const BatchChat = () => {
                         >
                           Chat
                         </button>
-                        <button
-                          onClick={() => {
-                            setIsFriendsModalOpen(false);
-                            handleShareCoinsWithFriend(f);
-                          }}
-                          className="px-2.5 py-1 bg-amber-500/15 text-amber-700 dark:text-amber-300 hover:bg-amber-500/25 border border-amber-300 dark:border-amber-700 text-[11px] font-bold rounded-xl cursor-pointer transition-colors flex items-center gap-1"
-                        >
-                          <Coins size={12} className="text-amber-500" />
-                          <span>Coins</span>
-                        </button>
                       </div>
                     </div>
                   ))
@@ -3279,13 +3383,57 @@ const BatchChat = () => {
         </div>
       )}
 
-      {/* 1:1 Image Cropper Modal */}
+      {/* 1:1 Image Cropper Modal (Optional via Preview Bar) */}
       {cropImageSrc && (
         <ImageCropModal 
           imageSrc={cropImageSrc}
           onClose={() => setCropImageSrc(null)}
           onCropComplete={handleCropComplete}
         />
+      )}
+
+      {/* Fullscreen Image Lightbox */}
+      {previewImage && (
+        <div
+          className="fixed inset-0 z-[100] bg-slate-950/90 backdrop-blur-md flex flex-col items-center justify-center p-4 animate-fadeIn"
+          onClick={() => setPreviewImage(null)}
+        >
+          <div
+            className="w-full max-w-4xl flex items-center justify-between gap-3 pb-3 text-white"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <p className="text-xs sm:text-sm font-bold truncate">{previewImage.name}</p>
+            <div className="flex items-center gap-2 shrink-0">
+              <a
+                href={previewImage.url}
+                download={previewImage.name || 'chat-image'}
+                target="_blank"
+                rel="noreferrer"
+                className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center gap-1.5 transition-colors"
+              >
+                <Download size={14} /> Download
+              </a>
+              <button
+                type="button"
+                onClick={() => setPreviewImage(null)}
+                className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+                title="Close preview"
+              >
+                <X size={18} />
+              </button>
+            </div>
+          </div>
+          <div
+            className="max-w-5xl max-h-[82vh] flex items-center justify-center"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <img
+              src={previewImage.url}
+              alt={previewImage.name}
+              className="max-w-full max-h-[82vh] rounded-2xl object-contain shadow-2xl border border-white/10 bg-black/40"
+            />
+          </div>
+        </div>
       )}
 
     </div>

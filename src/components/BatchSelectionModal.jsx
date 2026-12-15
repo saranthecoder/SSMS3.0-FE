@@ -111,7 +111,7 @@ const BatchSelectionModal = () => {
               <div className="flex items-center gap-2">
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-black uppercase tracking-wider bg-indigo-50 dark:bg-indigo-950/70 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800/60">
                   <ShieldCheck size={13} className="shrink-0" />
-                  {user?.role === 'admin' ? 'SRAC 2.0 Admin Console' : 'SSMS Mentor Console'}
+                  {user?.role === 'admin' ? 'SRAC 2.0 Admin Console' : 'SRSMS Mentor Console'}
                 </span>
                 {isMandatory && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 dark:bg-amber-950/70 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800/60 animate-pulse">
@@ -127,7 +127,7 @@ const BatchSelectionModal = () => {
                 {isMandatory 
                   ? (user?.role === 'admin'
                       ? "To access the SRAC 2.0 Admin Console and ensure scoped analytics, student records, assignments, and attendance, please select your active batch below."
-                      : "To access the SSMS Mentor Portal and ensure scoped analytics, student records, assignments, and evaluations, please select your active batch below.")
+                      : "To access the SRSMS Mentor Portal and ensure scoped analytics, student records, assignments, and evaluations, please select your active batch below.")
                   : "Switch the active academic batch to scope dashboard metrics, student records, assignments, and evaluations."}
               </p>
             </div>

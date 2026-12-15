@@ -1,10 +1,21 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import axios from 'axios';
 import Swal from 'sweetalert2';
-import { Loader2, BookOpen, Clock, History, ShieldCheck, Layers, ArrowRightLeft, Send, X, CalendarClock, CheckCircle2, XCircle } from 'lucide-react';
+import { Loader2, BookOpen, Clock, History, ShieldCheck, Layers, ArrowRightLeft, Send, X, CalendarClock, CheckCircle2, Sliders, Lock } from 'lucide-react';
 import Loader from '../../components/Loader';
 import ClusterBadge from '../../components/ClusterBadge';
 import { useAuth } from '../../context/AuthContext';
+
+const CLUSTER_B_PERCENTS = [100, 75, 50, 25];
+const DEFAULT_CLUSTER_B_PREFS = {
+  workloadPercent: 100,
+  excludeSundayWorkload: false,
+  excludeFestivalWorkload: false,
+  excludeDailyWfhWorkload: false
+};
+const isClusterBFlexible = (cl) => Boolean(
+  cl && (cl.tier === 'B' || cl.workloadType === 'flexible' || /\bcluster\s*[-_ ]*b\b/i.test(cl.name || ''))
+);
 
 const MyBatches = () => {
   const { socket } = useAuth();
@@ -14,9 +25,11 @@ const MyBatches = () => {
   const [clusterRequests, setClusterRequests] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  // Cluster Join / Shift Request Modal State
+  // Cluster Join / Monthly Shift / Cluster B Preference Modal State
   const [requestModalBatch, setRequestModalBatch] = useState(null);
+  const [prefOnlyMode, setPrefOnlyMode] = useState(false);
   const [selectedClusterId, setSelectedClusterId] = useState('');
+  const [requestedPrefs, setRequestedPrefs] = useState({ ...DEFAULT_CLUSTER_B_PREFS });
   const [requestReason, setRequestReason] = useState('');
   const [submittingRequest, setSubmittingRequest] = useState(false);
 
@@ -60,26 +73,44 @@ const MyBatches = () => {
     return map;
   }, [availableBatches]);
 
-  const openClusterRequestModal = (meta) => {
+  const openClusterRequestModal = (meta, isPrefOnly = false) => {
     if (!meta) return;
     const currentId = meta.currentCluster?._id ? meta.currentCluster._id.toString() : '';
     const candidateClusters = (meta.clusters || []).filter(c => c._id.toString() !== currentId);
+    const initialId = isPrefOnly ? currentId : (candidateClusters[0]?._id || '');
+    setPrefOnlyMode(Boolean(isPrefOnly));
     setRequestModalBatch(meta);
-    setSelectedClusterId(candidateClusters[0]?._id || '');
+    setSelectedClusterId(initialId);
+    setRequestedPrefs({
+      workloadPercent: meta.currentPreferences?.workloadPercent || 100,
+      excludeSundayWorkload: Boolean(meta.currentPreferences?.excludeSundayWorkload),
+      excludeFestivalWorkload: Boolean(meta.currentPreferences?.excludeFestivalWorkload),
+      excludeDailyWfhWorkload: Boolean(meta.currentPreferences?.excludeDailyWfhWorkload)
+    });
     setRequestReason('');
   };
+
+  const selectedModalCluster = useMemo(() => {
+    if (!requestModalBatch || !selectedClusterId) return null;
+    return (requestModalBatch.clusters || []).find(c => String(c._id) === String(selectedClusterId)) || null;
+  }, [requestModalBatch, selectedClusterId]);
 
   const handleSubmitClusterRequest = async (e) => {
     e.preventDefault();
     if (!requestModalBatch || !selectedClusterId) return;
     setSubmittingRequest(true);
     try {
-      const { data } = await axios.post('/clusters/requests', {
+      const payload = {
         batchId: requestModalBatch.batchId,
         targetClusterId: selectedClusterId,
         reason: requestReason.trim()
-      });
+      };
+      if (isClusterBFlexible(selectedModalCluster)) {
+        payload.requestedPreferences = requestedPrefs;
+      }
+      const { data } = await axios.post('/clusters/requests', payload);
       setRequestModalBatch(null);
+      setPrefOnlyMode(false);
       setSelectedClusterId('');
       setRequestReason('');
       await fetchEnrollments();
@@ -216,8 +247,8 @@ const MyBatches = () => {
                             : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
                         }`}>
                           {elig.remainingShiftsThisMonth > 0
-                            ? '1 shift available this month'
-                            : `0/1 shifts left (resets ${elig.nextEligibleDate})`}
+                            ? `${elig.remainingShiftsThisMonth}/${elig.monthlyShiftLimit || 3} changes left this month`
+                            : `0/${elig.monthlyShiftLimit || 3} changes left (resets ${elig.nextEligibleDate})`}
                         </span>
                       )}
                     </div>
@@ -226,7 +257,9 @@ const MyBatches = () => {
                       <div className="flex items-center justify-between gap-2 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/50 rounded-xl px-3 py-2">
                         <div className="min-w-0">
                           <p className="text-[11px] font-bold text-amber-800 dark:text-amber-200 truncate">
-                            Pending: {pendingReq.requestType === 'shift'
+                            Pending: {pendingReq.requestType === 'preference_update'
+                              ? `Cluster B Preferences (${pendingReq.requestedPreferences?.workloadPercent || 100}%)`
+                              : pendingReq.requestType === 'shift'
                               ? `${pendingReq.fromClusterNameSnapshot || 'Current'} → ${pendingReq.targetClusterNameSnapshot}`
                               : `Join ${pendingReq.targetClusterNameSnapshot}`}
                           </p>
@@ -241,25 +274,56 @@ const MyBatches = () => {
                         </button>
                       </div>
                     ) : isInCluster ? (
-                      <button
-                        type="button"
-                        disabled={!elig.canSubmitShift}
-                        onClick={() => openClusterRequestModal(clusterMeta)}
-                        className={`w-full py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
-                          elig.canSubmitShift
-                            ? 'bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm cursor-pointer'
-                            : 'bg-slate-200 dark:bg-slate-800 text-slate-400 cursor-not-allowed'
-                        }`}
-                      >
-                        <ArrowRightLeft size={13} />
-                        {elig.canSubmitShift
-                          ? 'Request Cluster Shift (1/month)'
-                          : `Monthly Shift Limit Reached (${elig.monthKey})`}
-                      </button>
+                      <div className="space-y-2">
+                        {isClusterBFlexible(clusterMeta.currentCluster) && clusterMeta.currentPreferences && (
+                          <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-1">
+                              <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-black">
+                                {clusterMeta.currentPreferences.workloadPercent || 100}% Workload
+                              </span>
+                              {clusterMeta.currentPreferences.excludeSundayWorkload && (
+                                <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-700 dark:text-amber-300 text-[10px] font-bold">No Sunday</span>
+                              )}
+                              {clusterMeta.currentPreferences.excludeFestivalWorkload && (
+                                <span className="px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-700 dark:text-purple-300 text-[10px] font-bold">No Festival/Holiday</span>
+                              )}
+                              {clusterMeta.currentPreferences.excludeDailyWfhWorkload && (
+                                <span className="px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-700 dark:text-sky-300 text-[10px] font-bold">No Daily WFH</span>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              disabled={!elig.canSubmitShift}
+                              onClick={() => openClusterRequestModal(clusterMeta, true)}
+                              className="w-full py-1.5 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                            >
+                              <Sliders size={12} />
+                              {elig.canSubmitShift
+                                ? `Update Cluster B Preferences (${elig.remainingShiftsThisMonth}/${elig.monthlyShiftLimit || 3} left)`
+                                : `Monthly Change Limit Reached (${elig.monthKey})`}
+                            </button>
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          disabled={!elig.canSubmitShift}
+                          onClick={() => openClusterRequestModal(clusterMeta, false)}
+                          className={`w-full py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
+                            elig.canSubmitShift
+                              ? 'bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm cursor-pointer'
+                              : 'bg-slate-200 dark:bg-slate-800 text-slate-400 cursor-not-allowed'
+                          }`}
+                        >
+                          <ArrowRightLeft size={13} />
+                          {elig.canSubmitShift
+                            ? `Request Cluster Change (${elig.remainingShiftsThisMonth}/${elig.monthlyShiftLimit || 3} left)`
+                            : `Monthly Change Limit Reached (${elig.monthKey})`}
+                        </button>
+                      </div>
                     ) : (
                       <button
                         type="button"
-                        onClick={() => openClusterRequestModal(clusterMeta)}
+                        onClick={() => openClusterRequestModal(clusterMeta, false)}
                         className="w-full py-2 px-3 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm flex items-center justify-center gap-1.5 transition-all cursor-pointer"
                       >
                         <Send size={13} />
@@ -302,7 +366,7 @@ const MyBatches = () => {
             </div>
             <div>
               <h2 className="text-base font-extrabold text-slate-900 dark:text-white">My Cluster Join &amp; Shift Requests</h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">Track mentor approvals and your once-per-month cluster shift allowance.</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">Track mentor approvals and your 3-per-month cluster / Cluster B workload % change allowance.</p>
             </div>
           </div>
           <div className="space-y-2.5">
@@ -323,9 +387,13 @@ const MyBatches = () => {
                   <div className="space-y-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-indigo-500/10 text-indigo-600 dark:text-indigo-300">
-                        {reqItem.requestType === 'shift' ? 'Shift Request' : 'Join Request'}
+                        {reqItem.requestType === 'preference_update'
+                          ? 'Cluster B Preferences'
+                          : reqItem.requestType === 'shift'
+                          ? 'Shift Request'
+                          : 'Join Request'}
                       </span>
-                      {reqItem.fromClusterNameSnapshot && (
+                      {reqItem.fromClusterNameSnapshot && reqItem.requestType !== 'preference_update' && (
                         <>
                           <ClusterBadge name={reqItem.fromClusterNameSnapshot} color={reqItem.fromClusterId?.color || 'indigo'} size="xs" />
                           <span className="text-xs text-slate-400">→</span>
@@ -340,6 +408,22 @@ const MyBatches = () => {
                         <span className="text-xs font-bold text-slate-700 dark:text-slate-200">{reqItem.batchId.batchName}</span>
                       )}
                     </div>
+                    {isClusterBFlexible({ name: reqItem.targetClusterNameSnapshot, ...(reqItem.targetClusterId || {}) }) && reqItem.requestedPreferences && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                          {reqItem.requestedPreferences.workloadPercent || 100}% Workload
+                        </span>
+                        {reqItem.requestedPreferences.excludeSundayWorkload && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300">No Sunday</span>
+                        )}
+                        {reqItem.requestedPreferences.excludeFestivalWorkload && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-500/15 text-purple-700 dark:text-purple-300">No Festival/Holiday</span>
+                        )}
+                        {reqItem.requestedPreferences.excludeDailyWfhWorkload && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-500/15 text-sky-700 dark:text-sky-300">No Daily WFH</span>
+                        )}
+                      </div>
+                    )}
                     {reqItem.reason && (
                       <p className="text-xs text-slate-500 dark:text-slate-400 italic">Reason: {reqItem.reason}</p>
                     )}
@@ -434,24 +518,24 @@ const MyBatches = () => {
             onSubmit={handleSubmitClusterRequest}
             className="bg-white dark:bg-slate-800 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-2xl max-w-lg w-full overflow-hidden"
           >
-            <div className="flex items-center justify-between p-5 border-b border-slate-100 dark:border-slate-700">
+              <div className="flex items-center justify-between p-5 border-b border-slate-100 dark:border-slate-700">
               <div>
                 <h3 className="text-lg font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-                  {requestModalBatch.currentCluster ? <ArrowRightLeft className="text-indigo-500" size={18} /> : <Layers className="text-emerald-500" size={18} />}
-                  {requestModalBatch.currentCluster ? 'Request Cluster Shift' : 'Request to Join Cluster'}
+                  {prefOnlyMode ? <Sliders className="text-emerald-500" size={18} /> : requestModalBatch.currentCluster ? <ArrowRightLeft className="text-indigo-500" size={18} /> : <Layers className="text-emerald-500" size={18} />}
+                  {prefOnlyMode ? 'Update Cluster B Preferences' : requestModalBatch.currentCluster ? 'Request Cluster Shift' : 'Request to Join Cluster'}
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{requestModalBatch.batchName}</p>
               </div>
               <button
                 type="button"
-                onClick={() => setRequestModalBatch(null)}
+                onClick={() => { setRequestModalBatch(null); setPrefOnlyMode(false); }}
                 className="p-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300 hover:bg-rose-500/15 hover:text-rose-500 cursor-pointer"
               >
                 <X size={18} />
               </button>
             </div>
 
-            <div className="p-5 space-y-4">
+            <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto">
               {requestModalBatch.currentCluster && (
                 <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2 text-xs">
                   <span className="font-bold text-slate-500 dark:text-slate-400">Current Cluster:</span>
@@ -463,43 +547,115 @@ const MyBatches = () => {
                 </div>
               )}
 
-              <div className="space-y-2">
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  Select Target Cluster
-                </label>
-                <div className="grid grid-cols-1 gap-2 max-h-56 overflow-y-auto pr-1">
-                  {(requestModalBatch.clusters || [])
-                    .filter(c => c._id.toString() !== (requestModalBatch.currentCluster?._id?.toString() || ''))
-                    .map(cl => {
-                      const isPicked = selectedClusterId === cl._id;
-                      return (
+              {!prefOnlyMode && (
+                <div className="space-y-2">
+                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Select Target Cluster
+                  </label>
+                  <div className="grid grid-cols-1 gap-2 max-h-48 overflow-y-auto pr-1">
+                    {(requestModalBatch.clusters || [])
+                      .filter(c => c._id.toString() !== (requestModalBatch.currentCluster?._id?.toString() || ''))
+                      .map(cl => {
+                        const isPicked = selectedClusterId === cl._id;
+                        return (
+                          <button
+                            type="button"
+                            key={cl._id}
+                            onClick={() => setSelectedClusterId(cl._id)}
+                            className={`p-3 rounded-2xl border text-left transition-all flex items-center justify-between gap-3 cursor-pointer ${
+                              isPicked
+                                ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/40 ring-2 ring-indigo-500/30'
+                                : 'border-slate-200 dark:border-slate-700 hover:border-indigo-300 dark:hover:border-indigo-600'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <ClusterBadge name={cl.name} color={cl.color || 'indigo'} size="sm" />
+                                <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                                  {cl.studentCount || 0} student(s)
+                                </span>
+                                <span className="text-[10px] font-bold text-slate-400">
+                                  {isClusterBFlexible(cl) ? 'Flexible Preferences' : 'Fixed Structured'}
+                                </span>
+                              </div>
+                              {cl.description && (
+                                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 line-clamp-2">{cl.description}</p>
+                              )}
+                            </div>
+                            {isPicked && <CheckCircle2 size={18} className="text-indigo-500 shrink-0" />}
+                          </button>
+                        );
+                      })}
+                  </div>
+                </div>
+              )}
+
+              {selectedModalCluster && (
+                isClusterBFlexible(selectedModalCluster) ? (
+                  <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 space-y-3">
+                    <div>
+                      <p className="text-xs font-black text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
+                        <Sliders size={14} /> Cluster B Flexible Workload Preferences
+                      </p>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
+                        Select your workload percentage (relative to Cluster A) and independent schedule exclusions for mentor approval.
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-4 gap-2">
+                      {CLUSTER_B_PERCENTS.map(pct => (
                         <button
+                          key={pct}
                           type="button"
-                          key={cl._id}
-                          onClick={() => setSelectedClusterId(cl._id)}
-                          className={`p-3 rounded-2xl border text-left transition-all flex items-center justify-between gap-3 cursor-pointer ${
-                            isPicked
-                              ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/40 ring-2 ring-indigo-500/30'
-                              : 'border-slate-200 dark:border-slate-700 hover:border-indigo-300 dark:hover:border-indigo-600'
+                          onClick={() => setRequestedPrefs(prev => ({ ...prev, workloadPercent: pct }))}
+                          className={`py-2 rounded-xl border text-xs font-black cursor-pointer transition-all ${
+                            requestedPrefs.workloadPercent === pct
+                              ? 'bg-emerald-600 border-emerald-600 text-white shadow-sm'
+                              : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
                           }`}
                         >
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <ClusterBadge name={cl.name} color={cl.color || 'indigo'} size="sm" />
-                              <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
-                                {cl.studentCount || 0} student(s)
-                              </span>
-                            </div>
-                            {cl.description && (
-                              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 line-clamp-2">{cl.description}</p>
-                            )}
-                          </div>
-                          {isPicked && <CheckCircle2 size={18} className="text-indigo-500 shrink-0" />}
+                          {pct}%
                         </button>
-                      );
-                    })}
-                </div>
-              </div>
+                      ))}
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="flex items-center justify-between p-2.5 rounded-xl bg-white/80 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer">
+                        <span>No Sunday workload</span>
+                        <input
+                          type="checkbox"
+                          checked={requestedPrefs.excludeSundayWorkload}
+                          onChange={(e) => setRequestedPrefs(prev => ({ ...prev, excludeSundayWorkload: e.target.checked }))}
+                          className="accent-emerald-600 w-4 h-4"
+                        />
+                      </label>
+                      <label className="flex items-center justify-between p-2.5 rounded-xl bg-white/80 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer">
+                        <span>No festival/public holiday workload</span>
+                        <input
+                          type="checkbox"
+                          checked={requestedPrefs.excludeFestivalWorkload}
+                          onChange={(e) => setRequestedPrefs(prev => ({ ...prev, excludeFestivalWorkload: e.target.checked }))}
+                          className="accent-emerald-600 w-4 h-4"
+                        />
+                      </label>
+                      <label className="flex items-center justify-between p-2.5 rounded-xl bg-white/80 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer">
+                        <span>No daily WFH workload</span>
+                        <input
+                          type="checkbox"
+                          checked={requestedPrefs.excludeDailyWfhWorkload}
+                          onChange={(e) => setRequestedPrefs(prev => ({ ...prev, excludeDailyWfhWorkload: e.target.checked }))}
+                          className="accent-emerald-600 w-4 h-4"
+                        />
+                      </label>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="p-3 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 text-xs text-indigo-700 dark:text-indigo-300 flex items-start gap-2">
+                    <Lock size={15} className="shrink-0 mt-0.5" />
+                    <span>
+                      <strong>{selectedModalCluster.name}</strong> uses the Existing Structured Workload (100% standard classroom, WFH, Sunday &amp; festival rules) with no custom preferences.
+                    </span>
+                  </div>
+                )
+              )}
 
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">

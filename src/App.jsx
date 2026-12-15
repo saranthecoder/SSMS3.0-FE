@@ -1,5 +1,5 @@
 import { Component, lazy, Suspense } from 'react';
-import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { GlobalBatchProvider } from './context/GlobalBatchContext';
 import ProtectedRoute from './components/ProtectedRoute';
@@ -19,7 +19,7 @@ const tryAutoReloadForChunk = () => {
       window.location.reload();
       return true;
     }
-  } catch {}
+  } catch { /* ignore storage error */ }
   return false;
 };
 
@@ -114,9 +114,13 @@ const AccessDisciplinaryRecords = lazyWithRetry(() => import('./pages/admin/Acce
 const RulesRegulations = lazyWithRetry(() => import('./pages/RulesRegulations'));
 const SyllabusTracker = lazyWithRetry(() => import('./pages/SyllabusTracker'));
 const PerformanceReports = lazyWithRetry(() => import('./pages/admin/PerformanceReports'));
+const ClusterManagement = lazyWithRetry(() => import('./pages/admin/ClusterManagement'));
 const ClusterRequests = lazyWithRetry(() => import('./pages/admin/ClusterRequests'));
+const SaruWorkloadDashboard = lazyWithRetry(() => import('./pages/admin/SaruWorkloadDashboard'));
 const BulkTaskAllocator = lazyWithRetry(() => import('./pages/admin/BulkTaskAllocator'));
 const AdminQuizzes = lazyWithRetry(() => import('./pages/admin/AdminQuizzes'));
+const SRBankPage = lazyWithRetry(() => import('./pages/SRBankPage'));
+const MobileCollectionDashboard = lazyWithRetry(() => import('./pages/admin/MobileCollectionDashboard'));
 
 // Student Pages
 const StudentDashboard = lazyWithRetry(() => import('./pages/student/StudentDashboard'));
@@ -136,6 +140,8 @@ const StudentNotes = lazyWithRetry(() => import('./pages/student/StudentNotes'))
 const StudentConnections = lazyWithRetry(() => import('./pages/student/StudentConnections'));
 const StudentQuizzes = lazyWithRetry(() => import('./pages/student/StudentQuizzes'));
 const StudentQuizExam = lazyWithRetry(() => import('./pages/student/StudentQuizExam'));
+const StudentCodingIDE = lazyWithRetry(() => import('./pages/student/StudentCodingIDE'));
+const StudentMobileCollection = lazyWithRetry(() => import('./pages/student/StudentMobileCollection'));
 
 function App() {
   return (
@@ -201,6 +207,12 @@ function App() {
             <Route path="leaves" element={
               <ProtectedRoute allowedRoles={['admin', 'mentor']}><LeaveRequests /></ProtectedRoute>
             } />
+            <Route path="clusters" element={
+              <ProtectedRoute allowedRoles={['admin', 'mentor']}><ClusterManagement /></ProtectedRoute>
+            } />
+            <Route path="cluster-applications" element={
+              <ProtectedRoute allowedRoles={['admin', 'mentor']}><ClusterRequests /></ProtectedRoute>
+            } />
             <Route path="cluster-requests" element={
               <ProtectedRoute allowedRoles={['admin', 'mentor']}><ClusterRequests /></ProtectedRoute>
             } />
@@ -218,6 +230,9 @@ function App() {
             } />
             <Route path="checkin-permissions" element={
               <ProtectedRoute allowedRoles={['admin', 'mentor']}><CheckInPermissions /></ProtectedRoute>
+            } />
+            <Route path="mobile-collection" element={
+              <ProtectedRoute allowedRoles={['admin', 'mentor']}><MobileCollectionDashboard /></ProtectedRoute>
             } />
             <Route path="activity-logs" element={
               <ProtectedRoute allowedRoles={['admin', 'mentor']}><ActivityLogs /></ProtectedRoute>
@@ -277,10 +292,19 @@ function App() {
               <ProtectedRoute allowedRoles={['student']}><LeaveApplication /></ProtectedRoute>
             } />
             <Route path="student/leaderboard" element={
-              <ProtectedRoute allowedRoles={['student', 'admin', 'mentor']}><StudentLeaderboard /></ProtectedRoute>
+              <ProtectedRoute allowedRoles={['student', 'admin', 'mentor']}><StudentLeaderboard boardMode="mock_drive" /></ProtectedRoute>
+            } />
+            <Route path="student/cluster-leaderboard" element={
+              <ProtectedRoute allowedRoles={['student', 'admin', 'mentor']}><StudentLeaderboard boardMode="cluster" /></ProtectedRoute>
             } />
             <Route path="student/wardrobe" element={
               <ProtectedRoute allowedRoles={['student', 'admin', 'mentor']}><GamificationShop /></ProtectedRoute>
+            } />
+            <Route path="student/bank" element={
+              <ProtectedRoute allowedRoles={['student']}><SRBankPage forcedMode="student" /></ProtectedRoute>
+            } />
+            <Route path="mentor-treasury" element={
+              <ProtectedRoute allowedRoles={['admin', 'mentor']}><SRBankPage forcedMode="treasury" /></ProtectedRoute>
             } />
             <Route path="student/notes" element={
               <ProtectedRoute allowedRoles={['student']}><StudentNotes /></ProtectedRoute>
@@ -300,11 +324,20 @@ function App() {
             <Route path="tasks/bulk" element={
               <ProtectedRoute allowedRoles={['admin', 'mentor']}><BulkTaskAllocator /></ProtectedRoute>
             } />
+            <Route path="weekly-workloads" element={
+              <Navigate to="/workload-dashboard" replace />
+            } />
+            <Route path="workload-dashboard" element={
+              <ProtectedRoute allowedRoles={['admin', 'mentor']}><SaruWorkloadDashboard /></ProtectedRoute>
+            } />
             <Route path="student/reports" element={
               <ProtectedRoute allowedRoles={['student']}><MyReports /></ProtectedRoute>
             } />
             <Route path="student/quizzes" element={
               <ProtectedRoute allowedRoles={['student']}><StudentQuizzes /></ProtectedRoute>
+            } />
+            <Route path="student/mobile-collection" element={
+              <ProtectedRoute allowedRoles={['student']}><StudentMobileCollection /></ProtectedRoute>
             } />
             <Route path="*" element={<div className="p-8"><h1 className="text-2xl">Page Under Construction</h1></div>} />
           </Route>
@@ -313,6 +346,15 @@ function App() {
           <Route path="/student/quizzes/:id/exam" element={
             <ProtectedRoute allowedRoles={['student']}><StudentQuizExam /></ProtectedRoute>
           } />
+
+          {/* Standalone VS Code Integrated Coding IDE Route */}
+          <Route path="/student/coding-ide/:taskId" element={
+            <ProtectedRoute allowedRoles={['student']}><StudentCodingIDE /></ProtectedRoute>
+          } />
+
+          {/* Standalone Public Google Lens / Phone Camera QR Scan Landing Route */}
+          <Route path="/student/mobile-scan" element={<StudentMobileCollection standaloneScan />} />
+          <Route path="/mobile-scan" element={<StudentMobileCollection standaloneScan />} />
           
           <Route path="/student/attenence" element={<FacultyAttendance />} />
         </Routes>

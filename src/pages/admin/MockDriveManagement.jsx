@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import axios from 'axios';
 import Swal from 'sweetalert2';
 import * as XLSX from 'xlsx';
-import { Plus, Trash2, Award, Upload, Download, Loader2, Search, Check, AlertCircle, RefreshCw, Eye, X, Save, Edit3, FileSpreadsheet } from 'lucide-react';
+import { Plus, Trash2, Award, Upload, Download, Loader2, Search, Check, AlertCircle, RefreshCw, Eye, EyeOff, X, Save, Edit3, FileSpreadsheet } from 'lucide-react';
 import SkeletonLoader from '../../components/SkeletonLoader';
 import { useAuth } from '../../context/AuthContext';
 import { useGlobalBatch } from '../../context/GlobalBatchContext';
@@ -70,6 +70,8 @@ const MockDriveManagement = () => {
   const [parsedRoundHeaders, setParsedRoundHeaders] = useState([]);
   const [unmatchedStudents, setUnmatchedStudents] = useState([]);
   const [parsedMaxMarks, setParsedMaxMarks] = useState(749);
+  const [uploadHideFromLeaderboard, setUploadHideFromLeaderboard] = useState(false);
+  const [togglingHideId, setTogglingHideId] = useState(null);
 
   // Details Modal State
   const [activeMockDrive, setActiveMockDrive] = useState(null);
@@ -279,7 +281,7 @@ const MockDriveManagement = () => {
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, 'Test_Scores');
       XLSX.utils.book_append_sheet(wb, guideWs, 'Format_Guide');
-      XLSX.writeFile(wb, `SSMS_${testLabel}_Format_${batchLabel}.xlsx`);
+      XLSX.writeFile(wb, `SRSMS_${testLabel}_Format_${batchLabel}.xlsx`);
     } finally {
       setDownloadingTemplate(false);
     }
@@ -368,6 +370,7 @@ const MockDriveManagement = () => {
         batchId: selectedUploadBatch,
         maxMarks: Number(parsedMaxMarks) || 100,
         roundHeaders: parsedRoundHeaders,
+        hideFromLeaderboard: uploadHideFromLeaderboard,
         scores
       });
       
@@ -379,6 +382,7 @@ const MockDriveManagement = () => {
       setParsedRows([]);
       setParsedRoundHeaders([]);
       setUnmatchedStudents([]);
+      setUploadHideFromLeaderboard(false);
       fetchMockDrives();
     } catch (error) {
       Swal.fire('Error', error.response?.data?.message || 'Failed to save mock drive', 'error');
@@ -387,19 +391,52 @@ const MockDriveManagement = () => {
     }
   };
 
+  const handleToggleHideFromLeaderboard = async (drive) => {
+    const nextHidden = !drive.hideFromLeaderboard;
+    setTogglingHideId(drive._id);
+    try {
+      const { data } = await axios.put(`/mock-drives/${drive._id}`, {
+        hideFromLeaderboard: nextHidden
+      });
+      setMockDrives(prev => prev.map(d => (
+        d._id === drive._id
+          ? { ...d, hideFromLeaderboard: data?.mockDrive?.hideFromLeaderboard ?? nextHidden }
+          : d
+      )));
+      Swal.fire({
+        icon: 'success',
+        title: nextHidden ? 'Hidden from Leaderboard' : 'Visible on Leaderboard',
+        text: nextHidden
+          ? `"${drive.title}" marks are now excluded from Leaderboard rankings.`
+          : `"${drive.title}" marks are now included in Leaderboard rankings.`,
+        timer: 1800,
+        showConfirmButton: false
+      });
+    } catch (error) {
+      Swal.fire('Error', error.response?.data?.message || 'Could not update leaderboard visibility.', 'error');
+    } finally {
+      setTogglingHideId(null);
+    }
+  };
+
   const handleEditMockDrive = async (drive) => {
+    const safeTitle = String(drive.title || '').replace(/"/g, '&quot;');
     const { value: formValues } = await Swal.fire({
       title: 'Edit Mock Drive Details',
       html:
         `<div class="space-y-4 text-left">
           <div>
             <label class="block text-xs font-bold text-slate-500 mb-1">Mock Drive Title</label>
-            <input id="swal-input-title" class="swal2-input !mt-0 !mx-0 !w-full" value="${drive.title}" placeholder="Mock Drive Title">
+            <input id="swal-input-title" class="swal2-input !mt-0 !mx-0 !w-full" value="${safeTitle}" placeholder="Mock Drive Title">
           </div>
           <div>
             <label class="block text-xs font-bold text-slate-500 mb-1">Max Marks</label>
             <input id="swal-input-maxmarks" type="number" class="swal2-input !mt-0 !mx-0 !w-full" value="${drive.maxMarks}" placeholder="Max Marks">
           </div>
+          <label class="flex items-center gap-2.5 p-3 rounded-xl bg-amber-50 border border-amber-200 cursor-pointer">
+            <input id="swal-input-hide" type="checkbox" ${drive.hideFromLeaderboard ? 'checked' : ''} class="w-4 h-4 rounded accent-amber-600" />
+            <span class="text-xs font-bold text-amber-900">Hide marks from Leaderboard (keep scores here only)</span>
+          </label>
         </div>`,
       focusConfirm: false,
       showCancelButton: true,
@@ -409,11 +446,12 @@ const MockDriveManagement = () => {
       preConfirm: () => {
         const title = document.getElementById('swal-input-title').value.trim();
         const maxMarks = document.getElementById('swal-input-maxmarks').value.trim();
+        const hideFromLeaderboard = Boolean(document.getElementById('swal-input-hide')?.checked);
         if (!title) {
           Swal.showValidationMessage('Mock drive title is required');
           return false;
         }
-        return { title, maxMarks: Number(maxMarks) || 749 };
+        return { title, maxMarks: Number(maxMarks) || 749, hideFromLeaderboard };
       }
     });
 
@@ -568,7 +606,7 @@ const MockDriveManagement = () => {
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Scores');
     const safeTitle = (activeMockDrive.title || 'MockDrive').replace(/[^a-z0-9]+/gi, '_');
-    XLSX.writeFile(wb, `SSMS_${safeTitle}_Scores.xlsx`);
+    XLSX.writeFile(wb, `SRSMS_${safeTitle}_Scores.xlsx`);
   };
 
   if (loading && batches.length === 0) return <SkeletonLoader type="card-grid" />;
@@ -593,6 +631,7 @@ const MockDriveManagement = () => {
               setParsedRows([]);
               setParsedRoundHeaders([]);
               setUnmatchedStudents([]);
+              setUploadHideFromLeaderboard(false);
               setShowUploadModal(true);
             }} 
             className="btn-primary flex items-center gap-2 shadow-lg shadow-emerald-500/30"
@@ -611,15 +650,25 @@ const MockDriveManagement = () => {
             <p className="text-sm mt-1 font-medium text-slate-400">Upload your first weekly mock drive reports to see analytics here.</p>
           </div>
         ) : (
-          mockDrives.map(drive => (
-            <div key={drive._id} className="glass-panel p-6 flex flex-col hover:-translate-y-1 transition-transform duration-300">
+          mockDrives.map(drive => {
+            const isHidden = Boolean(drive.hideFromLeaderboard);
+            const isToggling = togglingHideId === drive._id;
+            return (
+            <div key={drive._id} className={`glass-panel p-6 flex flex-col hover:-translate-y-1 transition-transform duration-300 ${isHidden ? 'border-amber-300/80 dark:border-amber-700/60' : ''}`}>
               <div className="flex justify-between items-start gap-2 mb-4">
                 <div>
-                  {drive.testType && (
-                    <span className="inline-block mb-1.5 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider rounded bg-indigo-50 text-indigo-600 dark:bg-indigo-950/50 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/60">
-                      {drive.testType}
-                    </span>
-                  )}
+                  <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
+                    {drive.testType && (
+                      <span className="inline-block px-2 py-0.5 text-[10px] font-black uppercase tracking-wider rounded bg-indigo-50 text-indigo-600 dark:bg-indigo-950/50 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/60">
+                        {drive.testType}
+                      </span>
+                    )}
+                    {isHidden && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider rounded bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300/70 dark:border-amber-700/60">
+                        <EyeOff size={10} /> Hidden on Leaderboard
+                      </span>
+                    )}
+                  </div>
                   <h3 className="font-extrabold text-lg text-slate-800 dark:text-white leading-snug">{drive.title}</h3>
                 </div>
                 <span className="px-2 py-1 text-xs font-bold rounded-md bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400 shrink-0">
@@ -631,14 +680,34 @@ const MockDriveManagement = () => {
                 Created by: {drive.createdBy?.name || 'Admin'}
               </p>
               
-              <div className="pt-4 border-t border-slate-100 dark:border-white/10 mt-auto flex items-center justify-between">
+              <div className="pt-4 border-t border-slate-100 dark:border-white/10 mt-auto flex items-center justify-between gap-2">
                 <button
                   onClick={() => handleViewDetails(drive)}
-                  className="px-4 py-2 bg-indigo-500 hover:bg-indigo-600 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-md shadow-indigo-500/20"
+                  className="px-4 py-2 bg-indigo-500 hover:bg-indigo-600 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-md shadow-indigo-500/20 cursor-pointer"
                 >
                   <Eye size={14} /> View Scores
                 </button>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={isToggling}
+                    onClick={() => handleToggleHideFromLeaderboard(drive)}
+                    className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50 border ${
+                      isHidden
+                        ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-300 dark:border-amber-700 hover:bg-amber-500/25'
+                        : 'text-slate-500 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:text-amber-600 hover:border-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/30'
+                    }`}
+                    title={isHidden ? 'Hidden from Leaderboard — click to show marks on Leaderboard' : 'Hide these marks from Leaderboard'}
+                  >
+                    {isToggling ? (
+                      <Loader2 size={14} className="animate-spin" />
+                    ) : isHidden ? (
+                      <Eye size={14} />
+                    ) : (
+                      <EyeOff size={14} />
+                    )}
+                    <span>{isHidden ? 'Hidden' : 'Hide'}</span>
+                  </button>
                   <button
                     onClick={() => handleEditMockDrive(drive)}
                     className="p-2 text-slate-400 hover:text-emerald-500 hover:bg-emerald-500/10 rounded-lg transition-colors cursor-pointer"
@@ -656,7 +725,8 @@ const MockDriveManagement = () => {
                 </div>
               </div>
             </div>
-          ))
+            );
+          })
         )}
       </div>
 
@@ -988,22 +1058,33 @@ const MockDriveManagement = () => {
               )}
             </div>
 
-            <div className="p-6 border-t border-slate-100 dark:border-white/10 flex justify-end gap-4 bg-slate-50 dark:bg-slate-950/20">
-              <button 
-                type="button" 
-                onClick={() => setShowUploadModal(false)} 
-                className="px-6 py-3 font-bold text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800 rounded-xl transition-colors text-sm"
-              >
-                Cancel
-              </button>
-              <button 
-                onClick={handleSaveMockDrive} 
-                disabled={saving || parsedRows.length === 0}
-                className="px-8 py-3 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-white font-bold rounded-xl shadow-lg shadow-emerald-500/30 flex items-center gap-2 text-sm"
-              >
-                {saving ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} />}
-                Confirm & Save Report
-              </button>
+            <div className="p-6 border-t border-slate-100 dark:border-white/10 flex flex-wrap items-center justify-between gap-4 bg-slate-50 dark:bg-slate-950/20">
+              <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={uploadHideFromLeaderboard}
+                  onChange={(e) => setUploadHideFromLeaderboard(e.target.checked)}
+                  className="w-4 h-4 rounded border-slate-300 text-amber-600 focus:ring-amber-500 cursor-pointer"
+                />
+                <span>Hide marks from Leaderboard</span>
+              </label>
+              <div className="flex items-center gap-4 ml-auto">
+                <button 
+                  type="button" 
+                  onClick={() => setShowUploadModal(false)} 
+                  className="px-6 py-3 font-bold text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800 rounded-xl transition-colors text-sm"
+                >
+                  Cancel
+                </button>
+                <button 
+                  onClick={handleSaveMockDrive} 
+                  disabled={saving || parsedRows.length === 0}
+                  className="px-8 py-3 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-white font-bold rounded-xl shadow-lg shadow-emerald-500/30 flex items-center gap-2 text-sm"
+                >
+                  {saving ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} />}
+                  Confirm & Save Report
+                </button>
+              </div>
             </div>
           </div>
         </div>

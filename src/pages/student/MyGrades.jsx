@@ -4,6 +4,7 @@ import axios from 'axios';
 import { Loader2, Award, FileCheck, Trophy, Sparkles, Rocket, Star, ShieldAlert, CheckCircle2 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import Loader from '../../components/Loader';
+import SaruAiAvatar from '../../components/SaruAiAvatar';
 
 const formatDateTime = (dateString) => {
   if (!dateString) return '';
@@ -107,7 +108,7 @@ const MyGrades = () => {
                   <h4 className="font-extrabold text-slate-800 dark:text-slate-100 mb-4 line-clamp-2">{grade.submissionId?.taskId?.title || 'Unknown Task'}</h4>
                   <div className="bg-slate-50 dark:bg-slate-800/50 rounded-2xl p-4 text-left border border-slate-100 dark:border-slate-700/50 flex-1">
                     <p className="text-xs font-bold text-theme-primary mb-2 flex items-center gap-1.5">
-                      <FileCheck size={14}/>
+                      {String(grade.feedback || '').includes('SaRu AI') ? <SaruAiAvatar size={16} /> : <FileCheck size={14} />}
                       {String(grade.feedback || '').includes('SaRu AI') ? 'SaRu AI Grading Feedback' : 'Saran Feedback'}
                     </p>
                     <p className="text-slate-600 dark:text-slate-300 text-sm whitespace-pre-wrap leading-relaxed">{grade.feedback}</p>

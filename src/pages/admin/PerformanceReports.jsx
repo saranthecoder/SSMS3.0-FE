@@ -14,6 +14,7 @@ import { useGlobalBatch } from '../../context/GlobalBatchContext';
 import Loader from '../../components/Loader';
 import ClusterBadge from '../../components/ClusterBadge';
 import PerformanceReportViewer from '../../components/PerformanceReportViewer';
+import ClusterWorkloadReportsPanel from '../../components/ClusterWorkloadReportsPanel';
 import { sortStudentReports, getNextSortConfig } from '../../utils/reportSorting';
 import {
   exportStudentReportPDF,
@@ -779,30 +780,33 @@ const PerformanceReports = () => {
           </p>
         </div>
 
-        {isAdmin && (
-          <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700 self-start">
-            {[
-              { id: 'batch', label: 'Batch Reports' },
+        <div className="flex flex-wrap items-center gap-1.5 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700 self-start">
+          {[
+            { id: 'batch', label: 'Batch Reports' },
+            { id: 'cluster-analytics', label: 'Cluster Analytics' },
+            ...(isAdmin ? [
               { id: 'admin-overview', label: 'Cross-Batch Audit' },
               { id: 'weights', label: 'Scoring Weights' }
-            ].map(tab => (
-              <button
-                key={tab.id}
-                onClick={() => setViewMode(tab.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-all ${
-                  viewMode === tab.id
-                    ? 'bg-white dark:bg-indigo-600 text-indigo-600 dark:text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-        )}
+            ] : [])
+          ].map(tab => (
+            <button
+              key={tab.id}
+              onClick={() => setViewMode(tab.id)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-all ${
+                viewMode === tab.id
+                  ? 'bg-white dark:bg-indigo-600 text-indigo-600 dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
       </div>
 
-      {viewMode === 'weights' && isAdmin ? (
+      {viewMode === 'cluster-analytics' ? (
+        <ClusterWorkloadReportsPanel initialBatchId={activeBatchId || 'all'} isAdmin={isAdmin} />
+      ) : viewMode === 'weights' && isAdmin ? (
         <form onSubmit={handleSaveWeights} className="glass-panel p-6 rounded-3xl border border-slate-200 dark:border-slate-700 max-w-2xl space-y-4">
           <h2 className="text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
             <Sliders size={18} className="text-indigo-500" /> Configurable Consistency Score Weights (Must sum to 100%)

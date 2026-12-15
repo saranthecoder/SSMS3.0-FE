@@ -439,3 +439,111 @@ body.swal2-toast-shown .swal2-container.swal2-top-right {
 .dark .task-content-viewer [style*="background-color: white"] {
   background-color: transparent !important;
 }
+
+/* Signature Theme Atmospheric Keyframes & Global Surface Upgrades */
+@keyframes aurora-drift {
+  0% { transform: translate(-8%, -4%) rotate(-6deg) scale(1); opacity: 0.45; }
+  50% { transform: translate(6%, 5%) rotate(5deg) scale(1.12); opacity: 0.72; }
+  100% { transform: translate(-4%, 2%) rotate(-2deg) scale(1.04); opacity: 0.55; }
+}
+
+@keyframes scanline-sweep {
+  0% { transform: translateY(-20vh); opacity: 0; }
+  15% { opacity: 0.55; }
+  85% { opacity: 0.45; }
+  100% { transform: translateY(115vh); opacity: 0; }
+}
+
+@keyframes ember-rise {
+  0% { transform: translateY(18px) scale(0.8); opacity: 0; }
+  25% { opacity: 0.75; }
+  100% { transform: translateY(-110px) scale(1.15); opacity: 0; }
+}
+
+@keyframes petal-float {
+  0% { transform: translate(0, -10px) rotate(0deg); opacity: 0; }
+  20% { opacity: 0.65; }
+  80% { opacity: 0.55; }
+  100% { transform: translate(65px, 110px) rotate(160deg); opacity: 0; }
+}
+
+@keyframes orbit-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.animate-aurora-1 { animation: aurora-drift calc(14s * var(--theme-speed-multiplier, 1)) ease-in-out infinite alternate; }
+.animate-aurora-2 { animation: aurora-drift calc(19s * var(--theme-speed-multiplier, 1)) ease-in-out infinite alternate-reverse; }
+.animate-scanline { animation: scanline-sweep calc(7.5s * var(--theme-speed-multiplier, 1)) linear infinite; }
+.animate-ember { animation: ember-rise calc(5.5s * var(--theme-speed-multiplier, 1)) ease-out infinite; }
+.animate-petal { animation: petal-float calc(8.5s * var(--theme-speed-multiplier, 1)) ease-in-out infinite; }
+.animate-orbit-slow { animation: orbit-spin calc(28s * var(--theme-speed-multiplier, 1)) linear infinite; }
+
+.theme-cyber-grid {
+  background-image:
+    linear-gradient(to right, color-mix(in srgb, var(--color-theme-primary) 12%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--color-theme-accent) 10%, transparent) 1px, transparent 1px);
+  background-size: 46px 46px;
+  mask-image: radial-gradient(ellipse at 50% 35%, black 35%, transparent 85%);
+}
+
+html[data-theme]:not([data-theme="Emerald"]) body {
+  background-image:
+    radial-gradient(circle at 12% 14%, color-mix(in srgb, var(--color-theme-primary) 16%, transparent) 0%, transparent 42%),
+    radial-gradient(circle at 88% 18%, color-mix(in srgb, var(--color-theme-accent) 14%, transparent) 0%, transparent 45%),
+    linear-gradient(135deg, var(--bg-gradient-start) 0%, var(--bg-gradient-middle) 46%, var(--bg-gradient-end) 100%);
+  background-attachment: fixed;
+}
+
+html.dark[data-theme]:not([data-theme="Emerald"]) body {
+  background-image:
+    radial-gradient(circle at 16% 18%, color-mix(in srgb, var(--color-theme-primary) 22%, transparent) 0%, transparent 44%),
+    radial-gradient(circle at 86% 78%, color-mix(in srgb, var(--color-theme-accent) 18%, transparent) 0%, transparent 46%),
+    linear-gradient(135deg, var(--dark-bg-gradient-start) 0%, var(--dark-bg-gradient-middle) 55%, var(--dark-bg-gradient-end) 100%);
+  background-attachment: fixed;
+}
+
+html[data-theme]:not([data-theme="Emerald"]) header {
+  background: var(--theme-header-light, color-mix(in srgb, var(--color-primary-50) 80%, rgba(255, 255, 255, 0.9))) !important;
+  border-bottom-color: color-mix(in srgb, var(--color-theme-primary) 26%, transparent) !important;
+  box-shadow: 0 4px 24px -10px color-mix(in srgb, var(--color-theme-primary) 28%, transparent);
+}
+
+html.dark[data-theme]:not([data-theme="Emerald"]) header {
+  background: var(--theme-header-dark, color-mix(in srgb, var(--dark-bg-gradient-start) 82%, rgba(9, 13, 24, 0.88))) !important;
+  border-bottom-color: color-mix(in srgb, var(--color-theme-primary) 32%, transparent) !important;
+  box-shadow: 0 6px 28px -8px color-mix(in srgb, var(--color-theme-primary) 35%, transparent);
+}
+
+html[data-theme]:not([data-theme="Emerald"]) aside.glass-panel {
+  background: var(--theme-sidebar-light, linear-gradient(180deg, color-mix(in srgb, var(--color-primary-50) 86%, white) 0%, color-mix(in srgb, var(--color-primary-100) 55%, white) 100%)) !important;
+  border-right-color: color-mix(in srgb, var(--color-theme-primary) 28%, transparent) !important;
+  box-shadow: 4px 0 28px -12px color-mix(in srgb, var(--color-theme-primary) 24%, transparent);
+}
+
+html.dark[data-theme]:not([data-theme="Emerald"]) aside.glass-panel {
+  background: var(--theme-sidebar-dark, linear-gradient(180deg, color-mix(in srgb, var(--dark-bg-gradient-start) 92%, #020617) 0%, color-mix(in srgb, var(--dark-bg-gradient-middle) 95%, #000) 100%)) !important;
+  border-right-color: color-mix(in srgb, var(--color-theme-primary) 32%, transparent) !important;
+  box-shadow: 4px 0 32px -10px color-mix(in srgb, var(--color-theme-primary) 34%, transparent);
+}
+
+html[data-theme]:not([data-theme="Emerald"]) .glass-panel {
+  border-color: color-mix(in srgb, var(--color-theme-primary) 24%, rgba(255, 255, 255, 0.55));
+  box-shadow: var(--theme-glow-shadow, 0 8px 30px rgba(0, 0, 0, 0.06));
+}
+
+html.dark[data-theme]:not([data-theme="Emerald"]) .glass-panel {
+  background: var(--theme-surface-dark, rgba(10, 14, 24, 0.62));
+  border-color: color-mix(in srgb, var(--color-theme-primary) 30%, rgba(255, 255, 255, 0.1));
+  box-shadow: var(--theme-glow-shadow, 0 10px 32px rgba(0, 0, 0, 0.35));
+}
+
+html[data-theme]:not([data-theme="Emerald"]) .btn-primary {
+  background: linear-gradient(135deg, var(--color-theme-primary), var(--color-theme-accent)) !important;
+  border-color: color-mix(in srgb, var(--color-theme-accent) 45%, white) !important;
+  box-shadow: 0 6px 20px -4px color-mix(in srgb, var(--color-theme-primary) 50%, transparent) !important;
+}
+
+html[data-theme]:not([data-theme="Emerald"]) .custom-scrollbar::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--color-theme-primary) 42%, #94a3b8);
+}

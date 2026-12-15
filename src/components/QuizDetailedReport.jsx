@@ -7,6 +7,7 @@ import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid,
   PieChart, Pie, Cell, AreaChart, Area
 } from 'recharts';
+import SaruAiAvatar from './SaruAiAvatar';
 
 const formatDurationTaken = (startedAt, submittedAt) => {
   if (!startedAt || !submittedAt) return '—';
@@ -311,7 +312,7 @@ const QuizDetailedReport = ({
           }`}>
             <div className="flex items-center gap-2">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#0b3d91] text-white text-[11px] font-extrabold tracking-wide shadow-xs">
-                <Sparkles size={12} />
+                <SaruAiAvatar size={16} />
                 <span>{resultData.saruReview.reviewerTag || 'Review by "SaRu AI"'}</span>
               </span>
               <span className={`text-xs font-bold ${forceLight ? 'text-slate-800' : 'text-slate-800 dark:text-slate-100'}`}>
@@ -578,8 +579,9 @@ const QuizDetailedReport = ({
                   ? 'bg-slate-50 border-slate-200 text-slate-700'
                   : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
               }`}>
-                <div className="font-extrabold text-[#0b3d91] dark:text-indigo-300 text-[11px] uppercase tracking-wider">
-                  SaRu AI Next Practice Recommendation
+                <div className="font-extrabold text-[#0b3d91] dark:text-indigo-300 text-[11px] uppercase tracking-wider flex items-center gap-1.5">
+                  <SaruAiAvatar size={15} />
+                  <span>SaRu AI Next Practice Recommendation</span>
                 </div>
                 <ul className="list-disc pl-4 space-y-0.5">
                   {resultData.saruReview.actionPlan.map((step, i) => (

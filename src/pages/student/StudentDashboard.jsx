@@ -3,7 +3,7 @@ import { useOutletContext, Link } from 'react-router-dom';
 import axios from 'axios';
 import { useAuth } from '../../context/AuthContext';
 import Swal from 'sweetalert2';
-import { BookOpen, CheckCircle, CheckCircle2, Clock, Target, Play, Square, Bell, User as UserIcon, CreditCard, ChevronRight, TrendingUp, TrendingDown, Award, Trophy, Users, MessageCircle, FileText, Gamepad2, Code, Calendar, Loader2, ClipboardCheck, Briefcase, Flame, Coins, Sparkles, X, Lock, Building2, Home, AlertTriangle, Crown, Camera, Palette, ShieldCheck } from 'lucide-react';
+import { BookOpen, CheckCircle, CheckCircle2, Clock, Target, Play, Square, Bell, User as UserIcon, CreditCard, ChevronRight, TrendingUp, TrendingDown, Award, Trophy, Users, MessageCircle, FileText, Gamepad2, Code, Calendar, Loader2, ClipboardCheck, Briefcase, Flame, Coins, Sparkles, X, Lock, Building2, Home, AlertTriangle, Crown, Camera, Palette, ShieldCheck, Smartphone, QrCode } from 'lucide-react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, AreaChart, Area, PieChart, Pie, Cell } from 'recharts';
 import SkeletonLoader from '../../components/SkeletonLoader';
 import ClusterBadge from '../../components/ClusterBadge';
@@ -171,18 +171,20 @@ const StudentDashboard = () => {
 
   const isMountedRef = useRef(true);
   const retryTimerRef = useRef(null);
+  const fetchAnalyticsRef = useRef(null);
+  const userId = user?._id;
 
   const fetchAnalytics = useCallback(async (attempt = 0, { bypassCache = false } = {}) => {
-    if (!user?._id) return;
+    if (!userId) return;
     try {
       const analyticsUrl = bypassCache
-        ? `/analytics/student/${user._id}?refresh=1`
-        : `/analytics/student/${user._id}`;
+        ? `/analytics/student/${userId}?refresh=1`
+        : `/analytics/student/${userId}`;
       const [analyticsSettled, leetcodeSettled, accessSettled, mockSettled] = await Promise.allSettled([
         axios.get(analyticsUrl),
         axios.get('/leetcode/active'),
         axios.get('/checkin-access/my-status'),
-        axios.get(`/mock-drives/student/${user._id}`)
+        axios.get(`/mock-drives/student/${userId}`)
       ]);
       if (!isMountedRef.current) return;
 
@@ -194,11 +196,13 @@ const StudentDashboard = () => {
           setAttendanceStats(analyticsData.attendanceStats);
         }
         try {
-          sessionStorage.setItem(`ssms_student_analytics_${user._id}`, JSON.stringify(analyticsData));
-        } catch {}
+          sessionStorage.setItem(`ssms_student_analytics_${userId}`, JSON.stringify(analyticsData));
+        } catch {
+          // Ignore storage quota errors
+        }
         setLoading(false);
       } else if (attempt < 2) {
-        retryTimerRef.current = setTimeout(() => fetchAnalytics(attempt + 1, { bypassCache }), 1500);
+        retryTimerRef.current = setTimeout(() => fetchAnalyticsRef.current?.(attempt + 1, { bypassCache }), 1500);
       } else {
         setAnalyticsFailed(true);
         setLoading(false);
@@ -216,13 +220,17 @@ const StudentDashboard = () => {
     } catch (error) {
       console.error('Error fetching analytics:', error);
       if (attempt < 2 && isMountedRef.current) {
-        retryTimerRef.current = setTimeout(() => fetchAnalytics(attempt + 1, { bypassCache }), 1500);
+        retryTimerRef.current = setTimeout(() => fetchAnalyticsRef.current?.(attempt + 1, { bypassCache }), 1500);
       } else if (isMountedRef.current) {
         setAnalyticsFailed(true);
         setLoading(false);
       }
     }
-  }, [user?._id]);
+  }, [userId]);
+
+  useEffect(() => {
+    fetchAnalyticsRef.current = fetchAnalytics;
+  }, [fetchAnalytics]);
 
   // Initial load & refresh whenever sessionActive toggles (check-in / check-out)
   useEffect(() => {
@@ -260,6 +268,7 @@ const StudentDashboard = () => {
       'new-task-assigned',
       'checkin-access-updated',
       'checkin_access_updated',
+      'mobile-collection-updated',
       'daily-workload-updated',
       'attendance_policy_updated',
       'attendance_updated',
@@ -382,7 +391,7 @@ const StudentDashboard = () => {
             particleSize={0.022}
             holdDuration={2.2}
             sequence={[
-              { type: 'text', text: customPanelName || 'SSMS 2.0', offset: [0, 0, 0] },
+              { type: 'text', text: customPanelName || 'SRSMS', offset: [0, 0, 0] },
               { type: 'shape', shape: 'torus', offset: [0, 0, 0] },
               { type: 'text', text: user?.name.toUpperCase() || 'STUDENT', offset: [0, 0, 0] },
               { type: 'shape', shape: 'sphere', offset: [0, 0, 0] }
@@ -503,7 +512,7 @@ const StudentDashboard = () => {
                 <span className="text-[10px] uppercase font-black tracking-widest px-2 py-0.5 rounded bg-amber-500 text-slate-900 animate-pulse">Top Unlocked Perks</span>
               </h2>
               <p className="text-sm text-slate-600 dark:text-slate-300 font-medium">
-                Congratulations! As the reigning Top #1 student on the SSMS leaderboard, you have unlocked exclusive legendary privileges:
+                Congratulations! As the reigning Top #1 student on the SRSMS leaderboard, you have unlocked exclusive legendary privileges:
               </p>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3">
                 <div className="flex items-start gap-3 bg-amber-500/5 dark:bg-amber-500/10 border border-amber-500/10 rounded-2xl p-3.5 hover:bg-amber-500/10 transition-colors">
@@ -668,7 +677,7 @@ const StudentDashboard = () => {
                   Student ID Card <ChevronRight size={12} className="opacity-0 group-hover:opacity-100 transition-opacity translate-x-[-5px] group-hover:translate-x-0" />
                 </p>
                 <h3 className="font-bold text-lg leading-none flex flex-wrap items-center gap-2">
-                  SSMS Base
+                  SRSMS Base
                   {(analytics?.activeCluster?.name || checkInAccess?.cluster?.name) && (
                     <ClusterBadge
                       name={analytics?.activeCluster?.name || checkInAccess?.cluster?.name}
@@ -987,6 +996,25 @@ const StudentDashboard = () => {
                   Present
                 </span>
               </div>
+            ) : checkInAccess?.holidayExempt ? (
+              <div className="relative z-10 bg-purple-500/20 backdrop-blur-md rounded-2xl p-3 mb-3 border border-purple-300/35 text-white flex items-center justify-between gap-3 shadow-inner">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-8 h-8 rounded-xl bg-purple-400/25 border border-purple-300/40 flex items-center justify-center text-purple-100 shrink-0">
+                    <Sparkles size={15} />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-white leading-tight">
+                      {checkInAccess.holidayReason || 'Holiday Today (Cluster B Preference)'}
+                    </p>
+                    <p className="text-[11px] text-purple-100/80 truncate mt-0.5">
+                      0 Check-In hours required today under your approved exclusion settings.
+                    </p>
+                  </div>
+                </div>
+                <span className="text-[10px] font-black uppercase tracking-wider px-2.5 py-1 rounded-full bg-purple-500/35 border border-purple-200/40 text-white shrink-0">
+                  Holiday
+                </span>
+              </div>
             ) : (
               <div className="relative z-10 bg-black/20 backdrop-blur-md rounded-2xl p-3 mb-3 border border-white/15 text-white flex items-center justify-between gap-3 shadow-inner">
                 <div className="flex items-center gap-3 min-w-0">
@@ -1013,6 +1041,54 @@ const StudentDashboard = () => {
             )}
 
             {/* Check-In Access Not Granted Banner */}
+
+            {/* Daily Mobile Collection Gate Status */}
+            {checkInAccess?.mobileCollection?.enforced && (() => {
+              const mc = checkInAccess.mobileCollection;
+              const isCleared = mc.status === 'deposited' || mc.status === 'not_brought_approved';
+              return (
+                <div className={`relative z-10 rounded-2xl p-3 mb-3 border backdrop-blur-md flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-white ${
+                  isCleared
+                    ? 'bg-emerald-500/20 border-emerald-300/40'
+                    : 'bg-amber-500/20 border-amber-300/40'
+                }`}>
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                      isCleared ? 'bg-emerald-400/30 text-emerald-100' : 'bg-amber-400/30 text-amber-100'
+                    }`}>
+                      <Smartphone size={16} />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-extrabold leading-tight">
+                        Daily Mobile Collection:{' '}
+                        {mc.status === 'deposited'
+                          ? 'Deposited (Confirmed)'
+                          : mc.status === 'not_brought_approved'
+                          ? 'Mobile Not Brought (Admin Approved)'
+                          : mc.status === 'awaiting_deposit'
+                          ? 'Awaiting Front-Bench Confirmation'
+                          : mc.status === 'not_brought_pending'
+                          ? 'Mobile Not Brought (Admin Pending)'
+                          : mc.status === 'not_brought_rejected'
+                          ? 'Not Brought Rejected (Scan QR)'
+                          : 'QR Scan & Deposit Required'}
+                      </p>
+                      <p className="text-[11px] text-white/80 truncate mt-0.5">
+                        {mc.message || (isCleared ? 'Physical submission verified.' : 'Scan classroom QR & hand over mobile at front bench.')}
+                      </p>
+                    </div>
+                  </div>
+                  {!isCleared && (
+                    <Link
+                      to="/student/mobile-collection"
+                      className="px-3 py-1.5 rounded-xl bg-white text-slate-900 hover:bg-amber-50 text-[11px] font-black flex items-center gap-1.5 shrink-0 shadow-sm"
+                    >
+                      <QrCode size={13} /> Scan QR / Status
+                    </Link>
+                  )}
+                </div>
+              );
+            })()}
 
             <div className={`relative z-10 flex items-center justify-between mt-auto pt-3 border-t ${
               themeColor === 'Emerald' ? 'border-emerald-400/30' : 'border-primary-400/30'
@@ -1058,13 +1134,39 @@ const StudentDashboard = () => {
                     </button>
                   </div>
                 ) : !checkInAccess.hasAccess ? (
-                  <button 
-                    disabled
-                    className="bg-white/20 hover:bg-white/20 text-white/70 px-6 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 border border-white/15 cursor-not-allowed shadow-inner"
+                  checkInAccess?.mobileCollection?.checkInBlocked ? (
+                    <Link
+                      to="/student/mobile-collection"
+                      className="bg-amber-400 hover:bg-amber-300 text-slate-950 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-black flex items-center gap-2 shadow-lg transition-all"
+                    >
+                      <QrCode size={15} />
+                      {checkInAccess.mobileCollection.status === 'awaiting_deposit'
+                        ? 'Awaiting Front-Bench Confirm'
+                        : checkInAccess.mobileCollection.status === 'not_brought_pending'
+                        ? 'Awaiting Admin Approval'
+                        : 'Scan Mobile QR to Unlock'}
+                    </Link>
+                  ) : (
+                    <button 
+                      disabled
+                      className="bg-white/20 hover:bg-white/20 text-white/70 px-6 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 border border-white/15 cursor-not-allowed shadow-inner"
+                    >
+                      <Lock size={15} /> 
+                      Check-In Locked
+                    </button>
+                  )
+                ) : checkInAccess?.mobileCollection?.checkInBlocked ? (
+                  <Link
+                    to="/student/mobile-collection"
+                    className="bg-amber-400 hover:bg-amber-300 text-slate-950 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-black flex items-center gap-2 shadow-lg transition-all"
                   >
-                    <Lock size={15} /> 
-                    Check-In Locked
-                  </button>
+                    <Smartphone size={15} />
+                    {checkInAccess.mobileCollection.status === 'awaiting_deposit'
+                      ? 'Confirm Mobile at Bench'
+                      : checkInAccess.mobileCollection.status === 'not_brought_pending'
+                      ? 'Admin Approval Pending'
+                      : 'Submit Mobile to Check In'}
+                  </Link>
                 ) : (
                   <button 
                     onClick={() => startSession()} 

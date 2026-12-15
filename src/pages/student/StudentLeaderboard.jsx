@@ -1,69 +1,22 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
-import { Trophy, Medal, Award, Flame, Eye, Lock, Star, Heart, Shield } from 'lucide-react';
+import { Trophy, Medal, Flame, Eye, Layers, Users, Zap, CheckSquare, ChevronLeft, ChevronRight } from 'lucide-react';
 import Loader from '../../components/Loader';
 import ClusterBadge from '../../components/ClusterBadge';
 import { useAuth } from '../../context/AuthContext';
 import { useGlobalBatch } from '../../context/GlobalBatchContext';
 import GoldCoinIcon from '../../components/GoldCoinIcon';
+import {
+  PET_EMOJIS,
+  getBorderPreviewClass,
+  getEffectRingClass,
+  getTitleEffectClass
+} from '../../utils/gamificationCosmetics';
 
 const formatScore = (val) => {
   if (val === undefined || val === null || isNaN(val)) return '0';
   return String(Math.round((Number(val) + Number.EPSILON) * 100) / 100);
-};
-
-const PET_EMOJIS = {
-  Cat: '🐱',
-  Dog: '🐶',
-  Robot: '🤖',
-  Dragon: '🐲',
-  Panda: '🐼',
-  Tiger: '🐯',
-  Alien: '👽',
-  Phoenix: '🔥',
-  'Weekly Warrior Owl': '🦉'
-};
-
-const getBorderPreviewClass = (value) => {
-  const map = {
-    'bronze-glow': 'border-amber-700 shadow-[0_0_12px_rgba(180,83,9,0.5)]',
-    'silver-pulse': 'border-slate-300 shadow-[0_0_15px_rgba(203,213,225,0.6)] animate-pulse',
-    'gold-shimmer': 'border-yellow-400 shadow-[0_0_20px_rgba(234,179,8,0.9)] bg-transparent',
-    'diamond-sparkle': 'border-cyan-300 shadow-[0_0_22px_rgba(34,211,238,0.8)] animate-pulse duration-700',
-    'fire-ring': 'border-red-500 shadow-[0_0_25px_rgba(239,68,68,0.9)] bg-gradient-to-tr from-orange-500 to-red-600 animate-pulse',
-    'lightning-arc': 'border-violet-500 shadow-[0_0_30px_rgba(139,92,246,0.95)] bg-gradient-to-tr from-violet-600 to-indigo-600 animate-pulse duration-500',
-    'galaxy-swirl': 'border-pink-500 shadow-[0_0_35px_rgba(236,72,153,1)] bg-gradient-to-tr from-fuchsia-600 via-pink-600 to-purple-600 animate-pulse duration-[2000ms]',
-    'rainbow-spin': 'border-transparent shadow-[0_0_25px_rgba(16,185,129,0.8)] bg-gradient-to-r from-red-500 via-green-500 via-blue-500 to-yellow-500 animate-spin',
-    'emerald-pulse': 'border-emerald-400 shadow-[0_0_25px_rgba(52,211,153,0.8)] animate-pulse duration-1000',
-    'ruby-fire': 'border-rose-600 shadow-[0_0_30px_rgba(225,29,72,0.9)] animate-ping duration-[2000ms]',
-    'nebula-cloud': 'border-indigo-400 shadow-[0_0_30px_rgba(129,140,248,0.9)] bg-gradient-to-tr from-indigo-500 via-purple-500 to-pink-500 animate-pulse',
-    'placement-ready': 'border-double border-4 border-yellow-400 shadow-[0_0_35px_rgba(250,204,21,1)] animate-bounce duration-[2000ms]',
-    'top-10-border': 'border-transparent bg-gradient-to-tr from-cyan-400 via-blue-500 to-purple-600 shadow-[0_0_30px_rgba(6,182,212,0.9)] animate-pulse'
-  };
-  return map[value] || 'border-slate-500';
-};
-
-const getEffectStyles = (effectName) => {
-  switch (effectName) {
-    case 'fire-aura':
-      return 'ring-2 ring-orange-500 ring-offset-1 shadow-[0_0_12px_#f97316] animate-pulse';
-    case 'lightning-aura':
-      return 'ring-2 ring-violet-500 ring-offset-1 shadow-[0_0_12px_#a855f7] animate-pulse';
-    case 'galaxy-aura':
-      return 'ring-2 ring-pink-500 ring-offset-1 shadow-[0_0_12px_#ec4899]';
-    case 'sparkles':
-      return 'ring-2 ring-yellow-400 ring-offset-1 shadow-[0_0_8px_#eab308]';
-    case 'snowstorm':
-      return 'ring-2 ring-sky-300 ring-offset-1 shadow-[0_0_8px_#38bdf8]';
-    case 'heartbeat':
-      return 'ring-2 ring-rose-500 ring-offset-1 shadow-[0_0_10px_#f43f5e]';
-    case 'cyber-grid':
-      return 'ring-2 ring-cyan-400 ring-offset-1 shadow-[0_0_12px_#22d3ee]';
-    case 'perfect-attendance-aura':
-      return 'ring-2 ring-amber-400 ring-offset-1 shadow-[0_0_15px_#f59e0b]';
-    default:
-      return '';
-  }
 };
 
 const getNamecolorClass = (value) => {
@@ -82,13 +35,26 @@ const getNamecolorClass = (value) => {
   return classes[value] || value || '';
 };
 
-const StudentLeaderboard = () => {
+const StudentLeaderboard = ({ boardMode = 'mock_drive' }) => {
+  const isClusterBoard = boardMode === 'cluster';
+  const navigate = useNavigate();
   const { user, socket } = useAuth();
   const { selectedBatchId, selectedBatchName } = useGlobalBatch();
   const [batches, setBatches] = useState([]);
   const [selectedBatch, setSelectedBatch] = useState('');
   const [leaderboard, setLeaderboard] = useState([]);
-  const [clusterFilter, setClusterFilter] = useState('all');
+  const [mockDrivesList, setMockDrivesList] = useState([]);
+  const [totalMaxMockMarks, setTotalMaxMockMarks] = useState(0);
+  const driveScrollRef = useRef(null);
+  const [clusterBoardMeta, setClusterBoardMeta] = useState({
+    clusterId: null,
+    clusterName: '',
+    clusterColor: 'indigo',
+    isUnassignedStudent: false,
+    clusters: [],
+    entries: []
+  });
+  const [selectedClusterId, setSelectedClusterId] = useState('');
   const [loading, setLoading] = useState(true);
 
   // Profile Modal Compare states
@@ -96,17 +62,20 @@ const StudentLeaderboard = () => {
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [profileData, setProfileData] = useState(null);
   const [profileLoading, setProfileLoading] = useState(false);
+  const [profileError, setProfileError] = useState('');
 
   const handleViewProfile = async (studentId) => {
     setSelectedStudentId(studentId);
     setProfileModalOpen(true);
     setProfileLoading(true);
+    setProfileError('');
     setProfileData(null);
     try {
       const { data } = await axios.get(`/gamification/profile/${studentId}`);
       setProfileData(data);
     } catch (err) {
       console.error('Failed to fetch student profile:', err);
+      setProfileError(err.response?.data?.message || 'Could not load profile. Please try again.');
     } finally {
       setProfileLoading(false);
     }
@@ -149,52 +118,75 @@ const StudentLeaderboard = () => {
     }
   }, [selectedBatchId, user?.role]);
 
-  const fetchLeaderboardData = useCallback(async () => {
+  const userRole = user?.role;
+
+  const fetchLeaderboardData = useCallback(async (forceRefresh = false) => {
     if (!selectedBatch) return;
     try {
       setLoading(true);
-      const { data } = await axios.get(`/analytics/leaderboard/${selectedBatch}`);
-      setLeaderboard(data);
+      if (isClusterBoard) {
+        const params = new URLSearchParams();
+        if (forceRefresh) params.set('refresh', 'true');
+        if (selectedClusterId && (userRole === 'admin' || userRole === 'mentor')) {
+          params.set('clusterId', selectedClusterId);
+        }
+        const qs = params.toString();
+        const { data } = await axios.get(`/analytics/cluster-leaderboard/${selectedBatch}${qs ? `?${qs}` : ''}`);
+        setClusterBoardMeta({
+          clusterId: data?.clusterId || null,
+          clusterName: data?.clusterName || '',
+          clusterColor: data?.clusterColor || 'indigo',
+          isUnassignedStudent: Boolean(data?.isUnassignedStudent),
+          clusters: Array.isArray(data?.clusters) ? data.clusters : [],
+          entries: Array.isArray(data?.entries) ? data.entries : []
+        });
+        if (data?.clusterId && !selectedClusterId) {
+          setSelectedClusterId(data.clusterId);
+        }
+      } else {
+        const { data } = await axios.get(
+          `/analytics/leaderboard/${selectedBatch}?includeDrives=true${forceRefresh ? '&refresh=true' : ''}`
+        );
+        if (Array.isArray(data)) {
+          setLeaderboard(data);
+          setMockDrivesList([]);
+          setTotalMaxMockMarks(0);
+        } else {
+          setLeaderboard(Array.isArray(data?.entries) ? data.entries : []);
+          setMockDrivesList(Array.isArray(data?.mockDrives) ? data.mockDrives : []);
+          setTotalMaxMockMarks(Number(data?.totalMaxMockMarks) || 0);
+        }
+      }
     } catch (error) {
       console.error('Error fetching leaderboard:', error);
     } finally {
       setLoading(false);
     }
-  }, [selectedBatch]);
+  }, [selectedBatch, isClusterBoard, selectedClusterId, userRole]);
 
   useEffect(() => {
-    setClusterFilter('all');
+    setSelectedClusterId('');
+  }, [selectedBatch, isClusterBoard]);
+
+  useEffect(() => {
     fetchLeaderboardData();
   }, [fetchLeaderboardData]);
 
   useEffect(() => {
     if (!socket) return;
-    socket.on('clusters_updated', fetchLeaderboardData);
+    const handleClusterSync = () => fetchLeaderboardData(true);
+    socket.on('clusters_updated', handleClusterSync);
     return () => {
-      socket.off('clusters_updated', fetchLeaderboardData);
+      socket.off('clusters_updated', handleClusterSync);
     };
   }, [socket, fetchLeaderboardData]);
 
-  const availableClusters = useMemo(() => {
-    const map = new Map();
-    (leaderboard || []).forEach(s => {
-      if (s.clusterId && s.clusterName && !map.has(s.clusterId)) {
-        map.set(s.clusterId, { _id: s.clusterId, name: s.clusterName, color: s.clusterColor || 'indigo' });
-      }
-    });
-    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
-  }, [leaderboard]);
-
-  const filteredLeaderboard = useMemo(() => {
-    if (clusterFilter === 'all') return leaderboard;
-    if (clusterFilter === 'unassigned') return (leaderboard || []).filter(s => !s.clusterId && !s.clusterName);
-    return (leaderboard || []).filter(s => s.clusterId === clusterFilter);
-  }, [leaderboard, clusterFilter]);
+  const activeEntries = isClusterBoard ? (clusterBoardMeta.entries || []) : (leaderboard || []);
 
   const selectedLeaderboardStudent = useMemo(() => {
     if (!selectedStudentId) return null;
-    return (leaderboard || []).find(s => s.studentId === selectedStudentId) || null;
-  }, [leaderboard, selectedStudentId]);
+    return activeEntries.find(s => s.studentId === selectedStudentId) || null;
+  }, [activeEntries, selectedStudentId]);
 
   if (loading && !selectedBatch) return <Loader />;
 
@@ -212,82 +204,359 @@ const StudentLeaderboard = () => {
     );
   }
 
+  const isBoardInactive = activeEntries.length === 0 || activeEntries.every(s => (s.overallScore || 0) === 0);
+
   return (
-    <div className="space-y-6 max-w-7xl mx-auto pb-12">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-gradient-to-r from-indigo-500 to-purple-600 p-8 rounded-3xl text-white shadow-xl shadow-indigo-500/20 relative overflow-hidden">
-        <div className="absolute top-0 right-0 w-64 h-64 bg-white/10 rounded-full blur-3xl -mr-20 -mt-20"></div>
-        <div className="relative z-10">
-          <h1 className="text-3xl font-extrabold flex items-center gap-3">
-            <Trophy className="text-amber-300" size={32} />
-            Batch Leaderboard
-          </h1>
-          <p className="text-indigo-100 mt-2 font-medium">Compete with your peers and maintain your streaks!</p>
-        </div>
-        <div className="relative z-10 flex flex-wrap items-center gap-2.5">
-          {availableClusters.length > 0 && (
-            <select
-              value={clusterFilter}
-              onChange={(e) => setClusterFilter(e.target.value)}
-              className="bg-white/20 border border-white/30 text-white rounded-xl px-3.5 py-2 outline-none text-xs font-bold backdrop-blur-sm cursor-pointer"
-              title="Filter Leaderboard by Cluster"
-            >
-              <option value="all" className="text-slate-900">All Clusters ({leaderboard.length})</option>
-              {availableClusters.map(c => (
-                <option key={c._id} value={c._id} className="text-slate-900">{c.name}</option>
-              ))}
-              <option value="unassigned" className="text-slate-900">Unassigned</option>
-            </select>
-          )}
-          {(user?.role === 'admin' || user?.role === 'mentor') ? (
-            <div className="bg-white/20 border border-white/30 text-white rounded-xl px-4 py-2 font-bold backdrop-blur-sm flex items-center gap-2">
-              <span className="text-xs uppercase tracking-wider text-indigo-200">Active Scope:</span>
-              <span className="text-sm font-black text-white">{selectedBatchName || batches.find(b => (b.batchId?._id || b.batchId) === selectedBatch)?.batchId?.batchName || 'Batch'}</span>
+    <div className="space-y-4 max-w-7xl mx-auto pb-10">
+      {/* Compact Hero Header & Switcher */}
+      <div className={`flex flex-col gap-2 px-4 py-3 sm:px-5 sm:py-3.5 rounded-2xl text-white shadow-lg relative overflow-hidden ${
+        isClusterBoard
+          ? 'bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 shadow-emerald-500/15'
+          : 'bg-gradient-to-r from-indigo-600 via-purple-600 to-violet-600 shadow-indigo-500/15'
+      }`}>
+        <div className="relative z-10 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {isClusterBoard ? (
+              <Layers className="text-emerald-200 shrink-0" size={22} />
+            ) : (
+              <Trophy className="text-amber-300 shrink-0" size={22} />
+            )}
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h1 className="text-lg sm:text-xl font-extrabold tracking-tight truncate">
+                  {isClusterBoard ? 'Cluster Leaderboard' : 'Mock Drive Leaderboard'}
+                </h1>
+                <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-white/20 border border-white/25">
+                  {isClusterBoard ? 'Cluster' : `${activeEntries.length} Students`}
+                </span>
+                {(user?.role === 'admin' || user?.role === 'mentor') ? (
+                  <span className="hidden md:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-black/20 border border-white/20 text-white/95 truncate max-w-[230px]">
+                    {selectedBatchName || batches.find(b => (b.batchId?._id || b.batchId) === selectedBatch)?.batchId?.batchName || 'Batch'}
+                  </span>
+                ) : (
+                  <select
+                    className="bg-white/20 border border-white/30 text-white rounded-lg px-2.5 py-1 outline-none text-[11px] font-bold backdrop-blur-sm cursor-pointer"
+                    value={selectedBatch}
+                    onChange={(e) => setSelectedBatch(e.target.value)}
+                  >
+                    {batches.map(b => (
+                      <option key={b._id} value={b.batchId._id} className="text-slate-900">{b.batchId.batchName}</option>
+                    ))}
+                  </select>
+                )}
+              </div>
+              <p className="text-white/80 text-[11px] font-medium truncate">
+                {isClusterBoard
+                  ? `${clusterBoardMeta.clusterName ? `${clusterBoardMeta.clusterName} members` : 'Cluster members'} ranked by Tasks, LeetCode & XP.`
+                  : `Unified rankings across ${mockDrivesList.length || 0} visible drive${mockDrivesList.length === 1 ? '' : 's'} — click any student for details.`}
+              </p>
             </div>
-          ) : (
-            <select 
-              className="bg-white/20 border border-white/30 text-white rounded-xl px-4 py-2.5 outline-none font-medium appearance-none backdrop-blur-sm min-w-[200px]"
-              value={selectedBatch}
-              onChange={(e) => setSelectedBatch(e.target.value)}
+          </div>
+
+          {/* Two Separate Leaderboards Switcher */}
+          <div className="inline-flex p-0.5 rounded-xl bg-black/20 border border-white/20 backdrop-blur-sm shrink-0">
+            <button
+              type="button"
+              onClick={() => navigate('/student/leaderboard')}
+              className={`px-3 py-1.5 rounded-lg text-[11px] font-extrabold flex items-center gap-1.5 transition-all cursor-pointer ${
+                !isClusterBoard
+                  ? 'bg-white text-indigo-700 shadow-sm'
+                  : 'text-white/85 hover:text-white hover:bg-white/10'
+              }`}
             >
-              {batches.map(b => (
-                <option key={b._id} value={b.batchId._id} className="text-slate-900">{b.batchId.batchName}</option>
-              ))}
-            </select>
-          )}
+              <Trophy size={13} />
+              <span>Mock Drive</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('/student/cluster-leaderboard')}
+              className={`px-3 py-1.5 rounded-lg text-[11px] font-extrabold flex items-center gap-1.5 transition-all cursor-pointer ${
+                isClusterBoard
+                  ? 'bg-white text-teal-700 shadow-sm'
+                  : 'text-white/85 hover:text-white hover:bg-white/10'
+              }`}
+            >
+              <Layers size={13} />
+              <span>Cluster Board</span>
+            </button>
+          </div>
         </div>
+
+        {/* Cluster Filter Strip (Cluster Leaderboard only) */}
+        {isClusterBoard && (
+          <div className="relative z-10 flex flex-wrap items-center gap-1.5 pt-2 border-t border-white/15 text-[11px] font-bold">
+            {user?.role === 'student' ? (
+              clusterBoardMeta.clusterName ? (
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/15 border border-white/25">
+                  <Users size={12} className="text-emerald-200" />
+                  <span>{clusterBoardMeta.clusterName} ({activeEntries.length} members)</span>
+                </div>
+              ) : null
+            ) : (
+              clusterBoardMeta.clusters.map(c => (
+                <button
+                  key={c._id}
+                  type="button"
+                  onClick={() => setSelectedClusterId(c._id)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition-all cursor-pointer border ${
+                    (selectedClusterId || clusterBoardMeta.clusterId) === c._id
+                      ? 'bg-white text-teal-700 border-white shadow-sm'
+                      : 'bg-white/15 text-white border-white/25 hover:bg-white/25'
+                  }`}
+                >
+                  {c.name}
+                </button>
+              ))
+            )}
+          </div>
+        )}
       </div>
 
       {loading ? (
         <Loader />
-      ) : leaderboard.length === 0 || leaderboard.every(s => (s.overallScore || 0) === 0) ? (
+      ) : isClusterBoard && clusterBoardMeta.isUnassignedStudent ? (
         <div className="bg-white dark:bg-slate-800 rounded-3xl p-12 text-center border border-slate-200 dark:border-slate-700 shadow-lg space-y-4">
-          <div className="w-16 h-16 bg-amber-500/10 text-amber-500 rounded-2xl flex items-center justify-center mx-auto text-3xl">
-            🏆
+          <div className="w-16 h-16 bg-emerald-500/10 text-emerald-500 rounded-2xl flex items-center justify-center mx-auto">
+            <Layers size={30} />
           </div>
           <h3 className="text-xl font-bold text-slate-800 dark:text-slate-100">
-            Leaderboard Currently Inactive
+            Join a Cluster to View Your Cluster Leaderboard
           </h3>
           <p className="text-sm text-slate-500 dark:text-slate-400 max-w-lg mx-auto font-medium">
-            No grades, LeetCode challenge points, or Mock Drive scores have been recorded for this batch yet.
-            Complete tasks, solve LeetCode challenges, or participate in Mock Drives to activate rankings!
+            The Cluster Leaderboard shows rankings exclusively among students in your assigned cluster based on Tasks, LeetCode, and XP.
           </p>
         </div>
+      ) : isBoardInactive ? (
+        <div className="bg-white dark:bg-slate-800 rounded-3xl p-12 text-center border border-slate-200 dark:border-slate-700 shadow-lg space-y-4">
+          <div className="w-16 h-16 bg-amber-500/10 text-amber-500 rounded-2xl flex items-center justify-center mx-auto text-3xl">
+            {isClusterBoard ? '👥' : '🏆'}
+          </div>
+          <h3 className="text-xl font-bold text-slate-800 dark:text-slate-100">
+            {isClusterBoard ? 'Cluster Leaderboard Currently Inactive' : 'Mock Drive Leaderboard Currently Inactive'}
+          </h3>
+          <p className="text-sm text-slate-500 dark:text-slate-400 max-w-lg mx-auto font-medium">
+            {isClusterBoard
+              ? 'No Tasks, LeetCode, or XP scores have been recorded for this cluster yet.'
+              : 'No visible Mock Drive marks have been recorded for this batch yet. Participate in Mock Drives to activate rankings!'}
+          </p>
+        </div>
+      ) : !isClusterBoard ? (
+        <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-100 dark:border-slate-700 overflow-hidden">
+          {mockDrivesList.length > 0 && (
+            <div className="flex items-center justify-between px-4 py-2 bg-slate-50/80 dark:bg-slate-900/60 border-b border-slate-100 dark:border-slate-700/70 text-[11px] text-slate-500 dark:text-slate-400">
+              <span className="font-semibold">
+                Showing {mockDrivesList.length} Mock Drive{mockDrivesList.length === 1 ? '' : 's'} (Total Max: {formatScore(totalMaxMockMarks)}) — slide horizontally for all drives
+              </span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => driveScrollRef.current?.scrollBy({ left: -280, behavior: 'smooth' })}
+                  className="p-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer"
+                  title="Scroll drives left"
+                >
+                  <ChevronLeft size={14} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => driveScrollRef.current?.scrollBy({ left: 280, behavior: 'smooth' })}
+                  className="p-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer"
+                  title="Scroll drives right"
+                >
+                  <ChevronRight size={14} />
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div ref={driveScrollRef} className="overflow-x-auto w-full scroll-smooth">
+            <table className="w-full border-collapse text-left">
+              <thead>
+                <tr className="border-b border-slate-100 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-bold text-slate-500 dark:text-slate-400 text-[11px] uppercase tracking-wider">
+                  <th className="sticky left-0 z-20 bg-slate-50 dark:bg-slate-900 w-14 min-w-[56px] px-3 py-3 text-center">
+                    RANK
+                  </th>
+                  <th className="sticky left-[56px] z-20 bg-slate-50 dark:bg-slate-900 min-w-[235px] max-w-[260px] px-3 py-3 border-r border-slate-200/80 dark:border-slate-700 shadow-[4px_0_8px_-4px_rgba(0,0,0,0.06)]">
+                    STUDENT
+                  </th>
+                  {mockDrivesList.length > 0 ? (
+                    mockDrivesList.map((drive) => (
+                      <th key={drive.driveId} className="min-w-[145px] px-3 py-2.5 text-center whitespace-nowrap">
+                        <div className="truncate max-w-[140px] mx-auto text-slate-700 dark:text-slate-200 font-extrabold" title={drive.title}>
+                          {drive.title}
+                        </div>
+                        <div className="text-[10px] font-semibold text-slate-400 dark:text-slate-500 mt-0.5">
+                          Max {formatScore(drive.maxMarks)}
+                        </div>
+                      </th>
+                    ))
+                  ) : (
+                    <th className="min-w-[140px] px-3 py-3 text-center">MOCK DRIVES</th>
+                  )}
+                  <th className="sticky right-[96px] z-20 bg-slate-50 dark:bg-slate-900 min-w-[104px] w-[104px] px-3 py-3 text-center border-l border-slate-200/80 dark:border-slate-700 shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.06)]">
+                    OVER ALL
+                  </th>
+                  <th className="sticky right-0 z-20 bg-slate-50 dark:bg-slate-900 min-w-[96px] w-[96px] px-3 py-3 text-center">
+                    PERCENTAGE
+                  </th>
+                </tr>
+              </thead>
+
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-700/50">
+                {activeEntries.map((student) => {
+                  const isCurrentUser = student.studentId === user._id;
+                  let rankIcon = null;
+                  if (student.rank === 1) rankIcon = <Medal className="text-amber-400 drop-shadow-sm mx-auto" size={22} />;
+                  else if (student.rank === 2) rankIcon = <Medal className="text-slate-300 drop-shadow-sm mx-auto" size={22} />;
+                  else if (student.rank === 3) rankIcon = <Medal className="text-amber-600 drop-shadow-sm mx-auto" size={22} />;
+
+                  const stickyCellBg = isCurrentUser
+                    ? 'bg-indigo-50 dark:bg-indigo-950'
+                    : 'bg-white dark:bg-slate-800 group-hover:bg-slate-50 dark:group-hover:bg-slate-700/60';
+                  const overallPct = student.mockPercentage ?? (totalMaxMockMarks > 0 ? ((student.overallScore || 0) / totalMaxMockMarks) * 100 : 0);
+
+                  return (
+                    <tr
+                      key={student.studentId}
+                      className={`group transition-colors ${isCurrentUser ? 'bg-indigo-50/70 dark:bg-indigo-950/60' : 'hover:bg-slate-50/80 dark:hover:bg-slate-700/30'}`}
+                    >
+                      <td className={`sticky left-0 z-10 w-14 min-w-[56px] px-3 py-3 text-center ${stickyCellBg}`}>
+                        {rankIcon ? rankIcon : <span className="font-black text-base text-slate-400">{student.rank}</span>}
+                      </td>
+
+                      <td
+                        onClick={() => handleViewProfile(student.studentId)}
+                        className={`sticky left-[56px] z-10 min-w-[235px] max-w-[260px] px-3 py-3 border-r border-slate-100 dark:border-slate-700/80 shadow-[4px_0_8px_-4px_rgba(0,0,0,0.06)] cursor-pointer ${stickyCellBg}`}
+                        title="Click to view student profile"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="relative shrink-0">
+                            <div className={`w-9 h-9 rounded-full flex items-center justify-center relative ${
+                              student.profileBorder
+                                ? `border-2 p-0.5 ${getBorderPreviewClass(student.profileBorder)}`
+                                : 'border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900'
+                            } ${getEffectRingClass(student.equippedEffect)}`}>
+                              <div className="w-full h-full rounded-full overflow-hidden flex items-center justify-center">
+                                {student.equippedAvatar ? (
+                                  <img
+                                    src={
+                                      student.equippedAvatar.startsWith('/uploads')
+                                        ? `${import.meta.env.VITE_API_URL || ''}${student.equippedAvatar}`
+                                        : student.equippedAvatar
+                                    }
+                                    alt={student.name}
+                                    className="w-full h-full object-cover object-top"
+                                  />
+                                ) : (
+                                  <span className="text-xs font-bold text-slate-600 dark:text-slate-300">{student.name.charAt(0)}</span>
+                                )}
+                              </div>
+                            </div>
+                            {student.equippedPet && (
+                              <div className="absolute -bottom-1 -right-1 bg-white dark:bg-slate-800 shadow border border-slate-200 dark:border-slate-700 rounded-full w-4 h-4 flex items-center justify-center text-[9px]" title={`Pet: ${student.equippedPet}`}>
+                                {PET_EMOJIS[student.equippedPet] || '🐾'}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="min-w-0">
+                            <h3 className={`text-sm font-bold truncate flex items-center gap-1.5 flex-wrap ${
+                              student.currentNamecolor
+                                ? getNamecolorClass(student.currentNamecolor)
+                                : (isCurrentUser ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-800 dark:text-slate-100')
+                            }`}>
+                              <span className="truncate">{student.name}</span>
+                              {student.clusterName && (
+                                <ClusterBadge name={student.clusterName} color={student.clusterColor || 'indigo'} size="xs" />
+                              )}
+                              {isCurrentUser && <span className="text-[10px] bg-indigo-500/10 text-indigo-500 dark:text-indigo-400 px-1 rounded font-medium shrink-0">(You)</span>}
+                            </h3>
+                            <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+                              {student.currentTitle && (
+                                <span className={`inline-flex items-center px-1.5 py-0.2 rounded-full border text-[9px] uppercase tracking-wider font-extrabold ${getTitleEffectClass(student.currentTitle)}`}>
+                                  🏆 {student.currentTitle}
+                                </span>
+                              )}
+                              {student.badges && student.badges.length > 0 && (
+                                <span className="inline-flex items-center gap-0.5">
+                                  {student.badges.slice(0, 3).map((b, i) => (
+                                    <span key={i} className="text-[11px]" title={b.name}>{b.icon}</span>
+                                  ))}
+                                  {student.badges.length > 3 && (
+                                    <span className="text-[10px] text-slate-400 font-bold">+{student.badges.length - 3}</span>
+                                  )}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+
+                      {mockDrivesList.length > 0 ? (
+                        mockDrivesList.map((drive) => {
+                          const dScore = student.driveScores?.[drive.driveId];
+                          return (
+                            <td key={drive.driveId} className="min-w-[145px] px-3 py-3 text-center whitespace-nowrap">
+                              {dScore ? (
+                                <div>
+                                  <span className="text-sm font-bold text-slate-700 dark:text-slate-200">
+                                    {formatScore(dScore.totalMarks)}
+                                  </span>
+                                  <span className="text-[10px] text-slate-400 dark:text-slate-500 ml-1">
+                                    /{formatScore(drive.maxMarks)}
+                                  </span>
+                                </div>
+                              ) : (
+                                <span className="text-xs font-semibold text-slate-300 dark:text-slate-600">—</span>
+                              )}
+                            </td>
+                          );
+                        })
+                      ) : (
+                        <td className="px-3 py-3 text-center font-semibold text-slate-600 dark:text-slate-300 text-sm">
+                          {formatScore(student.totalMockDriveScore || 0)}
+                        </td>
+                      )}
+
+                      <td className={`sticky right-[96px] z-10 min-w-[104px] w-[104px] px-3 py-3 text-center border-l border-slate-100 dark:border-slate-700/80 shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.06)] ${stickyCellBg}`}>
+                        <span className="inline-flex items-center justify-center px-2.5 py-1 rounded-lg font-black text-xs bg-indigo-100 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300">
+                          {Number(student.overallScore || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                        </span>
+                      </td>
+
+                      <td className={`sticky right-0 z-10 min-w-[96px] w-[96px] px-3 py-3 text-center ${stickyCellBg}`}>
+                        <span className={`inline-flex items-center justify-center px-2.5 py-1 rounded-lg font-extrabold text-xs ${
+                          overallPct >= 75
+                            ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300'
+                            : overallPct >= 50
+                              ? 'bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300'
+                              : 'bg-rose-100 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300'
+                        }`}>
+                          {formatScore(overallPct)}%
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
       ) : (
-        <div className="bg-white dark:bg-slate-800 rounded-3xl shadow-xl border border-slate-100 dark:border-slate-700 overflow-hidden">
+        <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-lg border border-slate-100 dark:border-slate-700 overflow-hidden">
           <div className="overflow-x-auto w-full">
-            <div className="min-w-[900px]">
-              <div className="grid grid-cols-12 gap-4 p-4 border-b border-slate-100 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50 font-bold text-slate-500 dark:text-slate-400 text-xs sm:text-sm uppercase tracking-wider">
+            <div className="min-w-[880px]">
+              <div className="grid grid-cols-12 gap-4 p-4 border-b border-slate-100 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50 font-bold text-slate-500 dark:text-slate-400 text-xs uppercase tracking-wider">
                 <div className="col-span-1 text-center">RANK</div>
                 <div className="col-span-4">STUDENT</div>
                 <div className="col-span-1 text-center">TASKS</div>
                 <div className="col-span-2 text-center">LEETCODE</div>
-                <div className="col-span-1 text-center">MOCKS</div>
+                <div className="col-span-1 text-center">XP</div>
                 <div className="col-span-2 text-center">OVER ALL</div>
                 <div className="col-span-1 text-center">ACTION</div>
               </div>
               
               <div className="divide-y divide-slate-100 dark:divide-slate-700/50">
-                {filteredLeaderboard.map((student) => {
+                {activeEntries.map((student) => {
                   const isCurrentUser = student.studentId === user._id;
                   let rankIcon = null;
                   if (student.rank === 1) rankIcon = <Medal className="text-amber-400 drop-shadow-md" size={24} />;
@@ -300,14 +569,14 @@ const StudentLeaderboard = () => {
                         {rankIcon ? rankIcon : <span className="font-black text-lg text-slate-400">{student.rank}</span>}
                       </div>
                       
-                      <div className="col-span-4 flex items-center gap-3 min-w-0">
+                      <div className={`${isClusterBoard ? 'col-span-4' : 'col-span-6'} flex items-center gap-3 min-w-0`}>
                         {/* Avatar block with border & effect & pet */}
                         <div className="relative shrink-0">
                           <div className={`w-10 h-10 rounded-full flex items-center justify-center relative ${
                             student.profileBorder
                               ? `border-2 p-0.5 ${getBorderPreviewClass(student.profileBorder)}` 
                               : 'border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900'
-                          } ${getEffectStyles(student.equippedEffect)}`}>
+                          } ${getEffectRingClass(student.equippedEffect)}`}>
                             <div className="w-full h-full rounded-full overflow-hidden flex items-center justify-center">
                               {student.equippedAvatar ? (
                                 <img 
@@ -345,15 +614,17 @@ const StudentLeaderboard = () => {
                           </h3>
                           <div className="flex flex-col gap-0.5 mt-0.5">
                             {student.currentTitle && (
-                              <div className="text-[9px] uppercase tracking-wider font-extrabold text-violet-400 dark:text-violet-300 animate-pulse">
+                              <div className={`inline-flex items-center w-fit px-2 py-0.5 rounded-full border text-[9px] uppercase tracking-wider font-extrabold ${getTitleEffectClass(student.currentTitle)}`}>
                                 🏆 {student.currentTitle}
                               </div>
                             )}
                             <div className="flex items-center gap-2">
-                              <div className="flex items-center gap-1 text-[11px] font-medium text-orange-500">
-                                <Flame size={10} fill="currentColor" />
-                                <span>{student.leetcodeStreak} Day Streak</span>
-                              </div>
+                              {isClusterBoard && (
+                                <div className="flex items-center gap-1 text-[11px] font-medium text-orange-500">
+                                  <Flame size={10} fill="currentColor" />
+                                  <span>{student.leetcodeStreak}d Streak</span>
+                                </div>
+                              )}
                               {student.badges && student.badges.length > 0 && (
                                 <div className="flex items-center gap-0.5">
                                   {student.badges.slice(0, 3).map((b, i) => (
@@ -369,21 +640,40 @@ const StudentLeaderboard = () => {
                         </div>
                       </div>
                       
-                      <div className="col-span-1 text-center font-semibold text-slate-600 dark:text-slate-300 text-sm">
-                        {formatScore(student.totalTaskScore)}
-                      </div>
-    
-                      <div className="col-span-2 text-center font-semibold text-slate-600 dark:text-slate-300 text-sm">
-                        {formatScore(student.streakScore)}
-                      </div>
-     
-                      <div className="col-span-1 text-center font-semibold text-slate-600 dark:text-slate-300 text-sm">
-                        {formatScore(student.totalMockDriveScore || 0)}
-                      </div>
+                      {isClusterBoard ? (
+                        <>
+                          <div className="col-span-1 text-center font-semibold text-slate-600 dark:text-slate-300 text-sm">
+                            <span className="inline-flex items-center gap-1">
+                              <CheckSquare size={12} className="text-emerald-500" />
+                              {formatScore(student.totalTaskScore)}
+                            </span>
+                          </div>
+                          <div className="col-span-2 text-center font-semibold text-slate-600 dark:text-slate-300 text-sm">
+                            <div>{formatScore(student.leetcodeScore)}</div>
+                            <div className="text-[10px] font-bold text-orange-500">
+                              {student.leetcodeCount || 0} solved · {student.leetcodeStreak || 0}d
+                            </div>
+                          </div>
+                          <div className="col-span-1 text-center font-semibold text-violet-600 dark:text-violet-300 text-sm">
+                            <span className="inline-flex items-center gap-0.5">
+                              <Zap size={12} className="text-violet-500" />
+                              {Number(student.xpScore || 0).toLocaleString()}
+                            </span>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="col-span-2 text-center font-semibold text-slate-600 dark:text-slate-300 text-sm">
+                          {formatScore(student.totalMockDriveScore || 0)}
+                        </div>
+                      )}
                       
                       <div className="col-span-2 flex justify-center items-center">
-                        <div className="inline-flex items-center justify-center px-3 py-1 rounded-lg bg-indigo-100 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300 font-black text-sm">
-                          {formatScore(student.overallScore)}
+                        <div className={`inline-flex items-center justify-center px-3 py-1 rounded-lg font-black text-sm ${
+                          isClusterBoard
+                            ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300'
+                            : 'bg-indigo-100 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300'
+                        }`}>
+                          {Number(student.overallScore || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}
                         </div>
                       </div>
 
@@ -430,7 +720,7 @@ const StudentLeaderboard = () => {
                     profileData?.profileBorder
                       ? `border-4 p-0.5 bg-white dark:bg-slate-800 ${getBorderPreviewClass(profileData.profileBorder)}` 
                       : 'border-4 border-white dark:border-slate-800 bg-slate-100 dark:bg-slate-900'
-                  } ${getEffectStyles(profileData?.equippedEffect)}`}>
+                  } ${getEffectRingClass(profileData?.equippedEffect)}`}>
                     <div className="w-full h-full rounded-full overflow-hidden flex items-center justify-center bg-white dark:bg-slate-800">
                       {profileData?.equippedAvatar ? (
                         <img 
@@ -571,8 +861,19 @@ const StudentLeaderboard = () => {
 
                 </div>
               ) : (
-                <div className="py-8 text-center text-xs text-slate-400">
-                  Could not load profile. Please try again.
+                <div className="py-8 text-center space-y-3">
+                  <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    {profileError || 'Could not load profile. Please try again.'}
+                  </p>
+                  {selectedStudentId && (
+                    <button
+                      type="button"
+                      onClick={() => handleViewProfile(selectedStudentId)}
+                      className="px-4 py-1.5 text-xs font-bold rounded-xl bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-700 hover:bg-indigo-100 cursor-pointer"
+                    >
+                      Retry Loading Profile
+                    </button>
+                  )}
                 </div>
               )}
             </div>

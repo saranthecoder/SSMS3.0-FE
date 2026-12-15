@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Link, useOutletContext, useNavigate } from 'react-router-dom';
 import axios from 'axios';
+import Swal from 'sweetalert2';
 import { useAuth } from '../../context/AuthContext';
 import { useGlobalBatch } from '../../context/GlobalBatchContext';
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, PieChart, Pie, Cell } from 'recharts';
@@ -9,16 +10,141 @@ import {
   MessageCircle, Code, Gamepad2, Calendar, ChevronRight, RefreshCw, Activity, 
   TrendingUp, ShieldCheck, ShieldAlert, FileWarning, Ban, Coins, Scale,
   Lock, Globe, Briefcase, Trophy, Network, LayoutTemplate, 
-  X, Copy, Check, ExternalLink, GraduationCap, UserCheck, Share2 
+  X, Copy, Check, ExternalLink, GraduationCap, UserCheck, Share2, Wrench
 } from 'lucide-react';
 import SkeletonLoader from '../../components/SkeletonLoader';
 import { MagicDust } from '../../components/ui/magic-dust-shader';
 
 const AdminDashboard = () => {
-  const { user, customPanelName, customPanelSubheading, trafficConfig } = useAuth();
+  const { user, customPanelName, customPanelSubheading, trafficConfig, maintenanceMode, setMaintenanceMode, refreshMaintenanceMode } = useAuth();
   const { selectedBatchId, selectedBatchName, batchesList } = useGlobalBatch();
   const { themeColor, activeTheme, fetchCounts } = useOutletContext();
   const navigate = useNavigate();
+  const [maintNowMs, setMaintNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!maintenanceMode?.enabled) return;
+    setMaintNowMs(Date.now());
+    const timer = setInterval(() => {
+      const now = Date.now();
+      setMaintNowMs(now);
+      if (maintenanceMode?.endsAt && now >= new Date(maintenanceMode.endsAt).getTime()) {
+        setMaintenanceMode({ enabled: false, endsAt: null, message: '', startedAt: null, startedByName: '' });
+        refreshMaintenanceMode?.();
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [maintenanceMode?.enabled, maintenanceMode?.endsAt]);
+
+  const maintEndsMs = maintenanceMode?.endsAt ? new Date(maintenanceMode.endsAt).getTime() : null;
+  const maintRemSec = maintEndsMs ? Math.max(0, Math.ceil((maintEndsMs - maintNowMs) / 1000)) : 0;
+  const isMaintenanceActive = Boolean(
+    maintenanceMode?.enabled && (!maintEndsMs || maintEndsMs > maintNowMs)
+  );
+
+  const handleConfigureMaintenance = async () => {
+    const isDark = document.documentElement.classList.contains('dark');
+    if (isMaintenanceActive) {
+      const res = await Swal.fire({
+        icon: 'warning',
+        title: 'Under Maintenance Active',
+        html: `
+          <div class="text-left text-xs space-y-2">
+            <p class="text-slate-600 dark:text-slate-300">
+              All student panels currently show the maintenance countdown (${Math.floor(maintRemSec / 60)}m ${maintRemSec % 60}s remaining).
+            </p>
+            <p class="text-[11px] font-semibold text-amber-600 dark:text-amber-300">
+              ${maintenanceMode.message || 'Scheduled maintenance in progress.'}
+            </p>
+            <div class="pt-1">
+              <label class="block font-bold mb-1 text-slate-700 dark:text-slate-200">Extend / Set New Duration (Minutes)</label>
+              <input id="swal-maint-mins" type="number" min="1" max="10080" value="15" class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs" />
+            </div>
+          </div>
+        `,
+        showCancelButton: true,
+        showDenyButton: true,
+        confirmButtonText: 'End Maintenance Now',
+        confirmButtonColor: '#10b981',
+        denyButtonText: 'Reset Timer',
+        denyButtonColor: '#f59e0b',
+        cancelButtonText: 'Keep Running',
+        background: isDark ? '#0f172a' : '#ffffff',
+        color: isDark ? '#f1f5f9' : '#0f172a'
+      });
+
+      if (res.isConfirmed) {
+        try {
+          const { data } = await axios.post('/traffic/maintenance', { enabled: false });
+          if (data?.maintenanceMode) setMaintenanceMode(data.maintenanceMode);
+          Swal.fire({ icon: 'success', title: 'Maintenance Ended', text: 'Student panels are back to normal.', timer: 1600, showConfirmButton: false });
+        } catch (err) {
+          Swal.fire('Error', err.response?.data?.message || 'Failed to stop maintenance.', 'error');
+        }
+      } else if (res.isDenied) {
+        const mins = Number(document.getElementById('swal-maint-mins')?.value) || 15;
+        try {
+          const { data } = await axios.post('/traffic/maintenance', { enabled: true, durationMinutes: mins, message: maintenanceMode.message });
+          if (data?.maintenanceMode) setMaintenanceMode(data.maintenanceMode);
+          Swal.fire({ icon: 'success', title: 'Maintenance Timer Updated', text: `Timer set for ${mins} minute(s).`, timer: 1600, showConfirmButton: false });
+        } catch (err) {
+          Swal.fire('Error', err.response?.data?.message || 'Failed to update timer.', 'error');
+        }
+      }
+      return;
+    }
+
+    const { value: formVal } = await Swal.fire({
+      icon: 'question',
+      title: 'Enable Student Portal Under Maintenance?',
+      html: `
+        <div class="text-left text-xs space-y-3 pt-1">
+          <p class="text-slate-600 dark:text-slate-300">
+            All students will immediately see an Under Maintenance screen with a live countdown. Once the timer ends, access returns to normal automatically.
+          </p>
+          <div>
+            <label class="block font-bold mb-1 text-slate-700 dark:text-slate-200">Quick Presets &amp; Duration (Minutes)</label>
+            <div class="flex flex-wrap gap-1.5 mb-2">
+              ${[5, 10, 15, 30, 60, 120].map(m => `<button type="button" onclick="document.getElementById('swal-maint-mins').value=${m}" class="px-2 py-1 rounded-lg bg-slate-200 dark:bg-slate-700 font-bold text-[11px] cursor-pointer">${m >= 60 ? `${m / 60}h` : `${m}m`}</button>`).join('')}
+            </div>
+            <input id="swal-maint-mins" type="number" min="1" max="10080" value="15" class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-bold" />
+          </div>
+          <div>
+            <label class="block font-bold mb-1 text-slate-700 dark:text-slate-200">Maintenance Message</label>
+            <textarea id="swal-maint-msg" rows="2" placeholder="e.g., System upgrades in progress. Back shortly!" class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs">Platform upgrades &amp; scheduled maintenance in progress. Please wait until the countdown completes.</textarea>
+          </div>
+        </div>
+      `,
+      showCancelButton: true,
+      confirmButtonText: 'Start Maintenance',
+      confirmButtonColor: '#f59e0b',
+      background: isDark ? '#0f172a' : '#ffffff',
+      color: isDark ? '#f1f5f9' : '#0f172a',
+      preConfirm: () => ({
+        durationMinutes: Math.max(1, Number(document.getElementById('swal-maint-mins')?.value) || 15),
+        message: document.getElementById('swal-maint-msg')?.value || ''
+      })
+    });
+
+    if (!formVal) return;
+    try {
+      const { data } = await axios.post('/traffic/maintenance', {
+        enabled: true,
+        durationMinutes: formVal.durationMinutes,
+        message: formVal.message
+      });
+      if (data?.maintenanceMode) setMaintenanceMode(data.maintenanceMode);
+      Swal.fire({
+        icon: 'success',
+        title: 'Maintenance Activated!',
+        text: `Student portal shows Under Maintenance for ${formVal.durationMinutes} minute(s).`,
+        timer: 1800,
+        showConfirmButton: false
+      });
+    } catch (err) {
+      Swal.fire('Error', err.response?.data?.message || 'Could not enable maintenance mode.', 'error');
+    }
+  };
 
   const [clearedNotifs, setClearedNotifs] = useState(() => {
     try {
@@ -216,7 +342,7 @@ const AdminDashboard = () => {
               particleSize={0.022}
               holdDuration={2.2}
               sequence={[
-                { type: 'text', text: customPanelName || 'SSMS 2.0', offset: [0, 0, 0] },
+                { type: 'text', text: customPanelName || 'SRSMS', offset: [0, 0, 0] },
                 { type: 'shape', shape: 'torus', offset: [0, 0, 0] },
                 { type: 'text', text: user?.role === 'mentor' ? 'MENTOR' : 'SYSTEMS', offset: [0, 0, 0] },
                 { type: 'shape', shape: 'sphere', offset: [0, 0, 0] }
@@ -231,8 +357,8 @@ const AdminDashboard = () => {
               </span>
               <h2 className="text-2xl font-black text-white mt-2 drop-shadow-md">
                 {user?.role === 'mentor' 
-                  ? 'SSMS - Saran Students Management System' 
-                  : (customPanelName ? `${customPanelName} - Admin Console` : 'SSMS 2.0 Supercharged Admin Console')}
+                  ? "SRSMS - SaRu Student's Management System" 
+                  : (customPanelName ? `${customPanelName} - Admin Console` : "SRSMS - SaRu Student's Management System Admin Console")}
               </h2>
               <p className="text-xs text-slate-400 mt-1 font-medium max-w-md drop-shadow">
                 {user?.role === 'mentor'
@@ -240,9 +366,32 @@ const AdminDashboard = () => {
                   : (customPanelSubheading || 'Live database monitoring, socket streams, and gamification controls active.')}
               </p>
             </div>
-            <div className="hidden md:flex items-center gap-2 bg-slate-900/90 backdrop-blur-md px-4 py-2 rounded-2xl border border-slate-700/80 text-xs font-extrabold text-white shadow-lg">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
-              <span className="text-white font-bold">All Services Operational</span>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {user?.role === 'admin' && (
+                <button
+                  type="button"
+                  onClick={handleConfigureMaintenance}
+                  className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl border text-xs font-extrabold shadow-lg cursor-pointer transition-all ${
+                    isMaintenanceActive
+                      ? 'bg-amber-500 hover:bg-amber-600 border-amber-300 text-slate-950 animate-pulse'
+                      : 'bg-slate-900/90 hover:bg-amber-500/20 border-amber-400/40 text-amber-300 backdrop-blur-md'
+                  }`}
+                  title="Put student panels under maintenance with an auto-restoring countdown timer"
+                >
+                  <Wrench size={14} />
+                  <span>
+                    {isMaintenanceActive
+                      ? `Under Maintenance (${Math.floor(maintRemSec / 60)}:${String(maintRemSec % 60).padStart(2, '0')})`
+                      : 'Under Maintenance'}
+                  </span>
+                </button>
+              )}
+              <div className="hidden md:flex items-center gap-2 bg-slate-900/90 backdrop-blur-md px-4 py-2 rounded-2xl border border-slate-700/80 text-xs font-extrabold text-white shadow-lg">
+                <span className={`w-2.5 h-2.5 rounded-full animate-pulse ${isMaintenanceActive ? 'bg-amber-400' : 'bg-emerald-400'}`}></span>
+                <span className="text-white font-bold">
+                  {isMaintenanceActive ? 'Students Under Maintenance' : 'All Services Operational'}
+                </span>
+              </div>
             </div>
           </div>
         </div>

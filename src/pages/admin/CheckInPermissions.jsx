@@ -5,12 +5,14 @@ import {
   Loader2, ShieldCheck, Search, CheckCircle2, XCircle, Users, 
   RefreshCw, Clock, Calendar, Building2, Home, Layers, Save,
   Sliders, AlertCircle, Lock, Unlock, ClipboardCheck, UserCheck,
-  Copy, LayoutGrid, ChevronUp, ChevronDown
+  Copy, LayoutGrid, ChevronUp, ChevronDown, PartyPopper, Sparkles
 } from 'lucide-react';
 import Swal from 'sweetalert2';
 import Loader from '../../components/Loader';
 import ClusterBadge from '../../components/ClusterBadge';
 import ClusterManagerModal from '../../components/ClusterManagerModal';
+import SaruAiAvatar from '../../components/SaruAiAvatar';
+import FestivalDatesModal from '../../components/FestivalDatesModal';
 import { useAuth } from '../../context/AuthContext';
 
 const hasAssignedAttendanceRecord = (att) => {
@@ -23,6 +25,8 @@ const hasAssignedAttendanceRecord = (att) => {
     (att.sessionDurationSeconds || 0) > 0
   );
 };
+
+const isClusterBDef = (cl) => Boolean(cl && (cl.workloadType === 'B' || /cluster\s*b/i.test(cl.name || '')));
 
 const CheckInPermissions = () => {
   const { user, selectedBatchId, socket } = useAuth();
@@ -51,6 +55,14 @@ const CheckInPermissions = () => {
   const [overridingWorkloads, setOverridingWorkloads] = useState(false);
   const [clusterFilter, setClusterFilter] = useState('all'); // 'all' | 'unassigned' | clusterId
   const [clusterModalOpen, setClusterModalOpen] = useState(false);
+  const [festivalDates, setFestivalDates] = useState([]);
+  const [todayFestival, setTodayFestival] = useState(null);
+  const [festivalModalOpen, setFestivalModalOpen] = useState(false);
+  const [clusterBTierBreakdown, setClusterBTierBreakdown] = useState({
+    totalStudents: 0,
+    percentCounts: { 100: 0, 75: 0, 50: 0, 25: 0 },
+    exclusionCounts: { noSunday: 0, noFestival: 0, noDailyWfh: 0 }
+  });
 
   // Daily Workload Record State
   const [dailyWorkload, setDailyWorkload] = useState({
@@ -147,11 +159,16 @@ const CheckInPermissions = () => {
   };
 
   const buildMatrixDrafts = (batchClusters, wlMap) => {
-    const keys = ['batch', ...(Array.isArray(batchClusters) ? batchClusters.map(c => c._id) : [])];
+    const list = Array.isArray(batchClusters) ? batchClusters : [];
+    const keys = ['batch', ...list.map(c => c._id)];
     const drafts = {};
     const batchFallback = toEditableWorkload(wlMap?.['batch']);
+    const clusterACand = list.find(cl => !isClusterBDef(cl) && /cluster[\s_-]*a\b/i.test(cl?.name || '')) || list.find(cl => !isClusterBDef(cl)) || null;
+    const clusterAFallback = clusterACand ? toEditableWorkload(wlMap?.[clusterACand._id] || wlMap?.['batch'], batchFallback) : batchFallback;
     keys.forEach(k => {
-      drafts[k] = toEditableWorkload(wlMap?.[k] || wlMap?.['batch'], batchFallback);
+      const clusterObj = list.find(c => c._id === k);
+      const fb = isClusterBDef(clusterObj) ? clusterAFallback : batchFallback;
+      drafts[k] = toEditableWorkload(wlMap?.[k] || (isClusterBDef(clusterObj) ? (wlMap?.[clusterACand?._id] || wlMap?.['batch']) : wlMap?.['batch']), fb);
     });
     return drafts;
   };
@@ -173,12 +190,81 @@ const CheckInPermissions = () => {
     }
   };
 
+  const editableClusters = useMemo(() => clusters.filter(cl => !isClusterBDef(cl)), [clusters]);
+  const autoClusterB = useMemo(() => clusters.find(cl => isClusterBDef(cl)) || null, [clusters]);
+
+  const clusterBAutoSummary = useMemo(() => {
+    if (!autoClusterB) return null;
+    const scaleHours = (hrs, pct) => {
+      const n = Number(hrs);
+      if (!Number.isFinite(n) || n <= 0) return 0;
+      if (pct === 100) return n;
+      const rounded = Math.round(((n * pct) / 100) * 2) / 2;
+      return Math.max(0.5, rounded);
+    };
+    const clusterACand = clusters.find(cl => !isClusterBDef(cl) && /cluster[\s_-]*a\b/i.test(cl?.name || '')) || clusters.find(cl => !isClusterBDef(cl)) || null;
+    const sourceKey = clusterACand ? String(clusterACand._id) : 'batch';
+
+    const src = (workloadViewMode === 'single' && (selectedClusterKey === sourceKey || selectedClusterKey === 'batch'))
+      ? dailyWorkload
+      : (matrixDrafts?.[sourceKey] || workloadsByCluster?.[sourceKey] || matrixDrafts?.batch || workloadsByCluster?.batch || dailyWorkload);
+
+    const osOn = Boolean(src?.onsiteAllocated);
+    const osMin = Number(src?.onsiteMinHours) || 0;
+    const osMax = Number(src?.onsiteMaxHours) || 10;
+    const wfhOn = Boolean(src?.wfhAllocated);
+    const wfhMin = Number(src?.wfhMinHours) || 0;
+    const wfhMax = Number(src?.wfhMaxHours) || 10;
+
+    const bKey = String(autoClusterB._id);
+    const bDraft = workloadViewMode === 'matrix'
+      ? (matrixDrafts?.[bKey] || workloadsByCluster?.[bKey] || src)
+      : (workloadsByCluster?.[bKey] || src);
+    const autoOnsiteCheckoutEnabled = Boolean(bDraft?.autoOnsiteCheckoutEnabled ?? src?.autoOnsiteCheckoutEnabled);
+    const autoOnsiteCheckoutTime = bDraft?.autoOnsiteCheckoutTime || src?.autoOnsiteCheckoutTime || '17:00';
+    const autoWfhEnabled = Boolean(bDraft?.autoWfhEnabled ?? src?.autoWfhEnabled);
+    const autoWfhTime = bDraft?.autoWfhTime || src?.autoWfhTime || '19:00';
+
+    const totalBStudents = clusterBTierBreakdown?.totalStudents > 0
+      ? clusterBTierBreakdown.totalStudents
+      : (Number(autoClusterB?.studentCount) || 0);
+    const pctCounts = clusterBTierBreakdown?.percentCounts || { 100: 0, 75: 0, 50: 0, 25: 0 };
+    const ex = clusterBTierBreakdown?.exclusionCounts || { noSunday: 0, noFestival: 0, noDailyWfh: 0 };
+
+    // Keep On-Site hours the same for all students; scale only WFH hours by chosen %
+    const tiers = [100, 75, 50, 25].map(pct => ({
+      pct,
+      students: pctCounts[pct] || 0,
+      osAllocated: osOn,
+      osMin: osOn ? osMin : 0,
+      osMax: osOn ? osMax : 0,
+      wfhAllocated: wfhOn,
+      wfhMin: wfhOn ? scaleHours(wfhMin, pct) : 0,
+      wfhMax: wfhOn ? scaleHours(wfhMax, pct) : 0
+    }));
+
+    return {
+      sourceLabel: clusterACand?.name || 'Batch Default',
+      clusterBKey: bKey,
+      totalStudents: totalBStudents,
+      exclusions: ex,
+      autoOnsiteCheckoutEnabled,
+      autoOnsiteCheckoutTime,
+      autoWfhEnabled,
+      autoWfhTime,
+      tiers
+    };
+  }, [autoClusterB, clusters, workloadViewMode, selectedClusterKey, dailyWorkload, matrixDrafts, workloadsByCluster, clusterBTierBreakdown]);
+
   const handleClusterFilterChange = (nextFilter) => {
     setClusterFilter(nextFilter);
     setSelectAllPrevTasksCompleted(false);
     setSelectPresentYesterday(false);
     setSelectedStudents([]);
-    const nextWorkloadKey = (nextFilter === 'all' || nextFilter === 'unassigned') ? 'batch' : nextFilter;
+    const pickedCluster = clusters.find(c => c._id === nextFilter);
+    const nextWorkloadKey = (nextFilter === 'all' || nextFilter === 'unassigned' || isClusterBDef(pickedCluster))
+      ? 'batch'
+      : nextFilter;
     setSelectedClusterKey(nextWorkloadKey);
     applyWorkloadFromMap(nextWorkloadKey, workloadsByCluster);
   };
@@ -217,13 +303,25 @@ const CheckInPermissions = () => {
     setMatrixDrafts(buildMatrixDrafts(batchClusters, wlMap));
     setEligibilityByStudent(eligMap);
     setEligibilitySummary(eligSummary);
+    if (Array.isArray(accessData?.festivalDates) || resetSelection) {
+      setFestivalDates(Array.isArray(accessData?.festivalDates) ? accessData.festivalDates : []);
+      setTodayFestival(accessData?.todayFestival || null);
+    }
+    if (accessData?.clusterBTierBreakdown || resetSelection) {
+      setClusterBTierBreakdown(accessData?.clusterBTierBreakdown || {
+        totalStudents: 0,
+        percentCounts: { 100: 0, 75: 0, 50: 0, 25: 0 },
+        exclusionCounts: { noSunday: 0, noFestival: 0, noDailyWfh: 0 }
+      });
+    }
 
     let activeKey = selectedClusterKey;
     if (resetSelection) {
       setSelectAllPrevTasksCompleted(false);
       setSelectPresentYesterday(false);
       setSelectedStudents([]);
-      activeKey = (selectedClusterKey !== 'batch' && !batchClusters.some(c => c._id === selectedClusterKey))
+      const validEditable = batchClusters.filter(c => !isClusterBDef(c));
+      activeKey = (selectedClusterKey !== 'batch' && !validEditable.some(c => c._id === selectedClusterKey))
         ? 'batch'
         : selectedClusterKey;
       if (activeKey !== selectedClusterKey) setSelectedClusterKey(activeKey);
@@ -432,13 +530,32 @@ const CheckInPermissions = () => {
   };
 
   const handleMatrixFieldChange = (clusterKey, field, value) => {
-    setMatrixDrafts(prev => ({
-      ...prev,
-      [clusterKey]: {
-        ...(prev[clusterKey] || DEFAULT_WORKLOAD_STATE),
-        [field]: value
+    setMatrixDrafts(prev => {
+      const next = {
+        ...prev,
+        [clusterKey]: {
+          ...(prev[clusterKey] || DEFAULT_WORKLOAD_STATE),
+          [field]: value
+        }
+      };
+      // Mirror CO / Auto schedule changes from Cluster A (or Batch Default fallback) to Cluster B unless customized
+      const scheduleFields = ['autoOnsiteCheckoutEnabled', 'autoOnsiteCheckoutTime', 'autoWfhEnabled', 'autoWfhTime'];
+      if (autoClusterB && clusterKey !== autoClusterB._id && scheduleFields.includes(field)) {
+        const clusterACand = clusters.find(cl => !isClusterBDef(cl) && /cluster[\s_-]*a\b/i.test(cl?.name || '')) || clusters.find(cl => !isClusterBDef(cl)) || null;
+        const primarySourceKey = clusterACand ? String(clusterACand._id) : 'batch';
+        if (clusterKey === primarySourceKey) {
+          const prevSrcVal = (prev[clusterKey] || DEFAULT_WORKLOAD_STATE)[field];
+          const prevB = prev[autoClusterB._id] || DEFAULT_WORKLOAD_STATE;
+          if (prevB[field] === prevSrcVal || prevB[field] === undefined) {
+            next[autoClusterB._id] = {
+              ...prevB,
+              [field]: value
+            };
+          }
+        }
       }
-    }));
+      return next;
+    });
   };
 
   const handleCopyBatchIntoClusterRow = (clusterKey) => {
@@ -458,7 +575,7 @@ const CheckInPermissions = () => {
       return;
     }
 
-    const keys = ['batch', ...clusters.map(c => c._id)];
+    const keys = ['batch', ...editableClusters.map(c => c._id), ...(autoClusterB ? [autoClusterB._id] : [])];
     const workloadPayloads = keys.map(k => toWorkloadRequestItem(k, matrixDrafts[k] || workloadsByCluster[k] || DEFAULT_WORKLOAD_STATE));
 
     setSavingWorkload(true);
@@ -564,9 +681,9 @@ const CheckInPermissions = () => {
       return;
     }
 
-    const keys = ['batch', ...clusters.map(c => c._id)];
+    const keys = ['batch', ...editableClusters.map(c => c._id), ...(autoClusterB ? [autoClusterB._id] : [])];
     const workloadsPayload = keys.map(k => {
-      if (workloadViewMode === 'matrix' && clusters.length > 0) {
+      if (workloadViewMode === 'matrix' && editableClusters.length > 0) {
         return toWorkloadRequestItem(k, matrixDrafts[k] || workloadsByCluster[k] || DEFAULT_WORKLOAD_STATE);
       }
       if (k === selectedClusterKey) {
@@ -577,8 +694,9 @@ const CheckInPermissions = () => {
         : toWorkloadRequestItem(k, k === 'batch' ? dailyWorkload : (workloadsByCluster['batch'] || dailyWorkload));
     });
 
-    const summaryRowsHtml = keys.map(k => {
-      const label = k === 'batch' ? 'Batch Default' : (clusters.find(c => c._id === k)?.name || 'Cluster');
+    const summaryKeys = ['batch', ...editableClusters.map(c => c._id)];
+    const summaryRowsHtml = summaryKeys.map(k => {
+      const label = k === 'batch' ? 'Batch Default' : (editableClusters.find(c => c._id === k)?.name || 'Cluster');
       const item = workloadsPayload.find(w => (w.clusterId || 'batch') === k) || workloadsPayload[0];
       return `
         <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800/80 text-[11px]">
@@ -1184,6 +1302,14 @@ const CheckInPermissions = () => {
                 <span className="text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
                   Today
                 </span>
+                {todayFestival && (
+                  <span
+                    className="inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-purple-500/25 text-purple-200 border border-purple-400/40"
+                    title="Today is marked as a Festival Holiday for Cluster B holiday-exempt students"
+                  >
+                    <PartyPopper size={10} /> Festival: {todayFestival.name || 'Holiday'}
+                  </span>
+                )}
                 {(loading || refreshing) && (
                   <span className="inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-400/30">
                     <Loader2 size={10} className="animate-spin" /> Syncing
@@ -1194,7 +1320,7 @@ const CheckInPermissions = () => {
                 <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[10px] text-slate-300">
                   {[
                     { key: 'batch', label: 'Default' },
-                    ...clusters.map(cl => ({ key: cl._id, label: cl.name }))
+                    ...editableClusters.map(cl => ({ key: cl._id, label: cl.name }))
                   ].map(item => {
                     const wl = workloadsByCluster[item.key] || workloadsByCluster['batch'];
                     return (
@@ -1203,6 +1329,11 @@ const CheckInPermissions = () => {
                       </span>
                     );
                   })}
+                  {autoClusterB && (
+                    <span className="px-2 py-0.5 rounded-md bg-purple-500/20 text-purple-200 font-bold inline-flex items-center gap-1">
+                      <Sparkles size={10} /> {autoClusterB.name}: Auto from Cluster A (%)
+                    </span>
+                  )}
                 </div>
               )}
             </div>
@@ -1222,7 +1353,7 @@ const CheckInPermissions = () => {
               </button>
             )}
 
-            {clusters.length > 0 && (
+            {editableClusters.length > 0 && (
               <div className="inline-flex items-center p-0.5 rounded-lg bg-black/30 border border-white/10">
                 <button
                   type="button"
@@ -1261,6 +1392,20 @@ const CheckInPermissions = () => {
 
             <button
               type="button"
+              onClick={() => setFestivalModalOpen(true)}
+              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-all cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+                todayFestival
+                  ? 'bg-purple-500/30 hover:bg-purple-500/40 text-purple-200 border-purple-400/50'
+                  : 'bg-purple-500/15 hover:bg-purple-500/25 text-purple-300 border-purple-400/30'
+              }`}
+              title="Mark Festival / Public Holiday dates (students with No Festival get 0 hours & 0 tasks)"
+            >
+              <PartyPopper size={12} />
+              <span>Festivals{festivalDates.length > 0 ? ` (${festivalDates.length})` : ''}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setClusterModalOpen(true)}
               className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-400/30 transition-all cursor-pointer flex items-center gap-1 whitespace-nowrap"
               title="Manage Clusters"
@@ -1284,17 +1429,17 @@ const CheckInPermissions = () => {
             </button>
 
             <button
-              onClick={workloadViewMode === 'matrix' && clusters.length > 0 ? handleSaveAllWorkloads : handleSaveWorkload}
+              onClick={workloadViewMode === 'matrix' && editableClusters.length > 0 ? handleSaveAllWorkloads : handleSaveWorkload}
               disabled={isWorkloadLocked || savingWorkload || overridingWorkloads || copyingPrevious || grantingAccess || loading}
               className={`px-3.5 py-1.5 text-[11px] font-black text-white rounded-lg transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed ${
                 !isWorkloadLocked
                   ? 'bg-emerald-500 hover:bg-emerald-600 ring-2 ring-emerald-400/50 shadow-md shadow-emerald-500/30'
                   : 'bg-emerald-500 hover:bg-emerald-600 shadow-sm shadow-emerald-500/25'
               }`}
-              title={isWorkloadLocked ? 'Unlock workload settings first to save changes' : (workloadViewMode === 'matrix' && clusters.length > 0 ? 'Save workloads for all clusters in one click' : 'Save Daily Workload Record')}
+              title={isWorkloadLocked ? 'Unlock workload settings first to save changes' : (workloadViewMode === 'matrix' && editableClusters.length > 0 ? 'Save Batch Default & Cluster A workloads and auto-assign Cluster B' : 'Save Daily Workload Record')}
             >
               {savingWorkload ? <Loader2 size={12} className="animate-spin" /> : <Save size={13} />}
-              <span>{workloadViewMode === 'matrix' && clusters.length > 0 ? 'Save All' : 'Save'}</span>
+              <span>{workloadViewMode === 'matrix' && editableClusters.length > 0 ? 'Save All' : 'Save'}</span>
             </button>
 
             {hasAssignedWorkloads && (
@@ -1328,7 +1473,7 @@ const CheckInPermissions = () => {
         {!isWorkloadCollapsed && (
           <>
             {/* Cluster Workload Selector Bar (Detailed single-cluster mode only) */}
-            {(workloadViewMode === 'single' || clusters.length === 0) && (
+            {(workloadViewMode === 'single' || editableClusters.length === 0) && (
               <div className="flex flex-wrap items-center gap-1.5 bg-black/25 px-3 py-2 rounded-xl border border-white/10">
                 <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 mr-1">
                   Target:
@@ -1350,7 +1495,7 @@ const CheckInPermissions = () => {
                   )}
                 </button>
 
-                {clusters.map(cl => {
+                {editableClusters.map(cl => {
                   const isSelected = selectedClusterKey === cl._id;
                   const clWl = workloadsByCluster[cl._id];
                   return (
@@ -1376,15 +1521,22 @@ const CheckInPermissions = () => {
                     </button>
                   );
                 })}
+
+                {autoClusterB && (
+                  <span className="ml-auto inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-1 rounded-lg bg-purple-500/15 text-purple-200 border border-purple-400/30">
+                    <Sparkles size={11} />
+                    {autoClusterB.name} ({getClusterStudentCount(autoClusterB)}): Auto from Cluster A (%)
+                  </span>
+                )}
               </div>
             )}
 
             {/* Workload Inputs: Compact Single-Row-per-Cluster Matrix OR Single-Cluster Detailed Cards */}
-            {workloadViewMode === 'matrix' && clusters.length > 0 ? (
+            {workloadViewMode === 'matrix' && editableClusters.length > 0 ? (
               <fieldset disabled={isWorkloadLocked} className={`space-y-2 transition-opacity ${isWorkloadLocked ? 'opacity-85' : ''}`}>
                 {[
-                  { key: 'batch', name: 'Batch Default', count: null, isBatch: true },
-                  ...clusters.map(cl => ({ key: cl._id, name: cl.name, count: getClusterStudentCount(cl), isBatch: false }))
+                  { key: 'batch', name: 'Batch Default', count: null, isBatch: true, workloadType: '' },
+                  ...editableClusters.map(cl => ({ key: cl._id, name: cl.name, count: getClusterStudentCount(cl), isBatch: false, workloadType: cl.workloadType || '' }))
                 ].map(row => {
                   const draft = matrixDrafts[row.key] || toEditableWorkload(workloadsByCluster[row.key] || workloadsByCluster['batch']);
                   const isConfiguredToday = Boolean(workloadsByCluster[row.key]);
@@ -1807,6 +1959,135 @@ const CheckInPermissions = () => {
           </div>
         </fieldset>
         )}
+        {autoClusterB && clusterBAutoSummary && (
+          <div className="p-2.5 rounded-xl bg-purple-500/10 border border-purple-400/25 space-y-2 text-[11px]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 font-bold text-purple-200">
+                  <SaruAiAvatar size={16} />
+                  <span>
+                    {autoClusterB.name} ({clusterBAutoSummary.totalStudents} students)
+                  </span>
+                  <span className="text-[10px] font-semibold text-purple-300/80">
+                    &bull; On-Site same for all &bull; WFH % from {clusterBAutoSummary.sourceLabel}
+                  </span>
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+                  {todayFestival && clusterBAutoSummary.exclusions.noFestival > 0 && (
+                    <span className="px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-200 border border-amber-400/30">
+                      {clusterBAutoSummary.exclusions.noFestival} Holiday Exempt (0h)
+                    </span>
+                  )}
+                  {clusterBAutoSummary.exclusions.noDailyWfh > 0 && (
+                    <span className="px-2 py-0.5 rounded-md bg-sky-500/20 text-sky-200 border border-sky-400/30">
+                      {clusterBAutoSummary.exclusions.noDailyWfh} No WFH (WFH 0h)
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Cluster B CO & Auto Schedule Controls / Indicators */}
+              <fieldset
+                disabled={isWorkloadLocked || workloadViewMode !== 'matrix'}
+                className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold disabled:opacity-90"
+              >
+                <div className={`px-2 py-1 rounded-lg border flex items-center gap-1.5 ${
+                  clusterBAutoSummary.autoOnsiteCheckoutEnabled
+                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+                    : 'bg-black/25 border-white/10 text-slate-400'
+                }`}>
+                  <label className={`flex items-center gap-1 whitespace-nowrap ${workloadViewMode === 'matrix' && !isWorkloadLocked ? 'cursor-pointer' : ''}`}>
+                    <input
+                      type="checkbox"
+                      checked={clusterBAutoSummary.autoOnsiteCheckoutEnabled}
+                      onChange={(e) => handleMatrixFieldChange(clusterBAutoSummary.clusterBKey, 'autoOnsiteCheckoutEnabled', e.target.checked)}
+                      className="w-3 h-3 accent-emerald-500 rounded cursor-pointer"
+                    />
+                    <span>CO</span>
+                  </label>
+                  {clusterBAutoSummary.autoOnsiteCheckoutEnabled ? (
+                    workloadViewMode === 'matrix' && !isWorkloadLocked ? (
+                      <input
+                        type="time"
+                        value={clusterBAutoSummary.autoOnsiteCheckoutTime || '17:00'}
+                        onChange={(e) => handleMatrixFieldChange(clusterBAutoSummary.clusterBKey, 'autoOnsiteCheckoutTime', e.target.value)}
+                        className="px-1 py-0.2 text-[10px] font-bold bg-black/30 border border-white/15 rounded text-emerald-200 outline-none focus:border-emerald-400 cursor-pointer"
+                      />
+                    ) : (
+                      <span className="text-emerald-300 font-black">{format12Hour(clusterBAutoSummary.autoOnsiteCheckoutTime)}</span>
+                    )
+                  ) : (
+                    <span className="text-slate-400">Off</span>
+                  )}
+                </div>
+
+                <div className={`px-2 py-1 rounded-lg border flex items-center gap-1.5 ${
+                  clusterBAutoSummary.autoWfhEnabled
+                    ? 'bg-sky-500/10 border-sky-500/30 text-sky-200'
+                    : 'bg-black/25 border-white/10 text-slate-400'
+                }`}>
+                  <label className={`flex items-center gap-1 whitespace-nowrap ${workloadViewMode === 'matrix' && !isWorkloadLocked ? 'cursor-pointer' : ''}`}>
+                    <input
+                      type="checkbox"
+                      checked={clusterBAutoSummary.autoWfhEnabled}
+                      onChange={(e) => handleMatrixFieldChange(clusterBAutoSummary.clusterBKey, 'autoWfhEnabled', e.target.checked)}
+                      className="w-3 h-3 accent-sky-500 rounded cursor-pointer"
+                    />
+                    <span>Auto</span>
+                  </label>
+                  {clusterBAutoSummary.autoWfhEnabled ? (
+                    workloadViewMode === 'matrix' && !isWorkloadLocked ? (
+                      <input
+                        type="time"
+                        value={clusterBAutoSummary.autoWfhTime || '19:00'}
+                        onChange={(e) => handleMatrixFieldChange(clusterBAutoSummary.clusterBKey, 'autoWfhTime', e.target.value)}
+                        className="px-1 py-0.2 text-[10px] font-bold bg-black/30 border border-white/15 rounded text-sky-200 outline-none focus:border-sky-400 cursor-pointer"
+                      />
+                    ) : (
+                      <span className="text-sky-300 font-black">{format12Hour(clusterBAutoSummary.autoWfhTime)}</span>
+                    )
+                  ) : (
+                    <span className="text-slate-400">Off</span>
+                  )}
+                </div>
+              </fieldset>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {clusterBAutoSummary.tiers.map(t => (
+                <div
+                  key={t.pct}
+                  className="px-2.5 py-1.5 rounded-lg bg-black/25 border border-purple-400/20 flex flex-col gap-0.5"
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="font-black text-purple-200 text-[11px]">{t.pct}% WFH</span>
+                    <span className="text-[10px] font-bold text-purple-300/90 bg-purple-500/20 px-1.5 py-0.2 rounded">
+                      {t.students} stu
+                    </span>
+                  </div>
+                  <div className="flex flex-col gap-0.5 text-[10px] font-bold">
+                    <div className="flex flex-wrap items-center justify-between gap-1">
+                      <span className={t.osAllocated ? 'text-emerald-300' : 'text-slate-400'}>
+                        OS: {t.osAllocated ? `${t.osMin}–${t.osMax}h` : 'Off'}
+                      </span>
+                      <span className={clusterBAutoSummary.autoOnsiteCheckoutEnabled ? 'text-emerald-200/80' : 'text-slate-500'}>
+                        CO {clusterBAutoSummary.autoOnsiteCheckoutEnabled ? format12Hour(clusterBAutoSummary.autoOnsiteCheckoutTime) : 'Off'}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-1">
+                      <span className={t.wfhAllocated ? 'text-sky-300' : 'text-slate-400'}>
+                        WFH: {t.wfhAllocated ? `${t.wfhMin}–${t.wfhMax}h` : 'Off'}
+                      </span>
+                      <span className={clusterBAutoSummary.autoWfhEnabled ? 'text-sky-200/80' : 'text-slate-500'}>
+                        Auto {clusterBAutoSummary.autoWfhEnabled ? format12Hour(clusterBAutoSummary.autoWfhTime) : 'Off'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
           </>
         )}
       </div>
@@ -2163,9 +2444,20 @@ const CheckInPermissions = () => {
                 const onsiteSec = att?.onsiteDurationSeconds || 0;
                 const wfhSec = att?.wfhDurationSeconds || 0;
                 const totalSec = att?.sessionDurationSeconds || (onsiteSec + wfhSec);
-                const studentWl = (student.clusterId && workloadsByCluster[student.clusterId])
+                const rawStudentWl = (student.clusterId && workloadsByCluster[student.clusterId])
                   || workloadsByCluster['batch']
                   || dailyWorkload;
+                const studentWl = access
+                  ? {
+                      ...rawStudentWl,
+                      onsiteAllocated: access.onsiteAllocated ?? rawStudentWl.onsiteAllocated,
+                      onsiteMinHours: access.onsiteMinHours ?? rawStudentWl.onsiteMinHours,
+                      onsiteMaxHours: access.onsiteMaxHours ?? rawStudentWl.onsiteMaxHours,
+                      wfhAllocated: access.wfhAllocated ?? rawStudentWl.wfhAllocated,
+                      wfhMinHours: access.wfhMinHours ?? rawStudentWl.wfhMinHours,
+                      wfhMaxHours: access.wfhMaxHours ?? rawStudentWl.wfhMaxHours
+                    }
+                  : rawStudentWl;
 
                 return (
                   <div
@@ -2289,6 +2581,7 @@ const CheckInPermissions = () => {
                         const yTotalSec = yd.totalSeconds || (yOnsiteSec + yWfhSec);
                         const pendingCount = Math.max(0, (elig.totalPrevTasks || 0) - (elig.completedPrevTasksCount || 0));
                         const yIsLeave = elig.yesterdayStatus === 'Leave';
+                        const yIsHoliday = elig.yesterdayStatus === 'Holiday';
 
                         return (
                           <div className="mt-1.5 pt-2 border-t border-slate-200/70 dark:border-slate-700/70 space-y-1.5 text-[10px]">
@@ -2298,7 +2591,9 @@ const CheckInPermissions = () => {
                               </span>
                               <span
                                 className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-black ${
-                                  elig.presentYesterday
+                                  yIsHoliday
+                                    ? 'bg-purple-500/15 text-purple-600 dark:text-purple-300'
+                                    : elig.presentYesterday
                                     ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
                                     : yIsLeave
                                     ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
@@ -2306,7 +2601,7 @@ const CheckInPermissions = () => {
                                 }`}
                               >
                                 <UserCheck size={10} />
-                                {yIsLeave ? 'Approved Leave' : elig.yesterdayStatus}
+                                {yIsLeave ? 'Approved Leave' : yIsHoliday ? 'Holiday Exempt' : elig.yesterdayStatus}
                               </span>
                             </div>
 
@@ -2382,6 +2677,20 @@ const CheckInPermissions = () => {
         batchId={effectiveBatchId}
         batchName={batches.find(b => b._id === effectiveBatchId)?.batchName || ''}
         onChanged={refreshAccessGrants}
+      />
+
+      {/* Festival / Public Holiday Dates Modal */}
+      <FestivalDatesModal
+        isOpen={festivalModalOpen}
+        onClose={() => setFestivalModalOpen(false)}
+        batchId={effectiveBatchId}
+        batchName={batches.find(b => b._id === effectiveBatchId)?.batchName || ''}
+        initialFestivals={festivalDates}
+        onChanged={(nextFestivals, nextTodayFest) => {
+          setFestivalDates(nextFestivals);
+          setTodayFestival(nextTodayFest);
+          refreshAccessGrants();
+        }}
       />
     </div>
   );

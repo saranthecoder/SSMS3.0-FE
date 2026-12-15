@@ -3,12 +3,11 @@ import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { useAuth } from '../../context/AuthContext';
 import {
-  Users, UserPlus, UserCheck, MessageCircle, Coins, Search,
+  Users, UserPlus, UserCheck, MessageCircle, Search,
   Check, X, Clock, Flame, Shield, ArrowRight, RefreshCw,
-  UserX, Sparkles, Send, Gift, AlertCircle, Heart
+  UserX, Sparkles, Send, AlertCircle, Heart
 } from 'lucide-react';
 import Swal from 'sweetalert2';
-import GoldCoinIcon from '../../components/GoldCoinIcon';
 
 const StudentConnections = () => {
   const { user, socket } = useAuth();
@@ -24,21 +23,12 @@ const StudentConnections = () => {
   const [pendingIncoming, setPendingIncoming] = useState([]);
   const [pendingOutgoing, setPendingOutgoing] = useState([]);
   const [discoverPeers, setDiscoverPeers] = useState([]);
-  const [userCoins, setUserCoins] = useState(user?.coins || 0);
-  const [lastSharedDate, setLastSharedDate] = useState(null);
-  const [canShareCoins, setCanShareCoins] = useState(true);
-  const [cooldownDays, setCooldownDays] = useState(0);
 
   // Search & Filter
   const [friendSearchTerm, setFriendSearchTerm] = useState('');
   const [discoverSearchQuery, setDiscoverSearchQuery] = useState('');
   const [isSearchingStudents, setIsSearchingStudents] = useState(false);
   const [searchResults, setSearchResults] = useState([]);
-
-  // Coin Share Modal State
-  const [selectedFriendForCoins, setSelectedFriendForCoins] = useState(null);
-  const [coinAmount, setCoinAmount] = useState(25);
-  const [isSharingCoins, setIsSharingCoins] = useState(false);
 
   // Fetch Friends Data from Centralised API
   const fetchConnectionsData = useCallback(async (isSilent = false) => {
@@ -49,10 +39,6 @@ const StudentConnections = () => {
       setPendingIncoming(data.pendingIncoming || []);
       setPendingOutgoing(data.pendingOutgoing || []);
       setDiscoverPeers(data.discoverPeers || []);
-      if (typeof data.userCoins === 'number') setUserCoins(data.userCoins);
-      setLastSharedDate(data.lastSharedCoinsDate || null);
-      setCanShareCoins(Boolean(data.canShareCoins));
-      setCooldownDays(data.cooldownDaysRemaining || 0);
     } catch (err) {
       console.error('Failed to load friends data:', err);
     } finally {
@@ -77,23 +63,17 @@ const StudentConnections = () => {
       fetchConnectionsData(true);
     };
 
-    const handleCoinsReceived = (data) => {
-      if (typeof data.newCoins === 'number') setUserCoins(data.newCoins);
-    };
-
     const handleFriendRemoved = () => {
       fetchConnectionsData(true);
     };
 
     socket.on('friend-request-received', handleReqReceived);
     socket.on('friend-request-accepted', handleReqAccepted);
-    socket.on('coins-received', handleCoinsReceived);
     socket.on('friend-removed', handleFriendRemoved);
 
     return () => {
       socket.off('friend-request-received', handleReqReceived);
       socket.off('friend-request-accepted', handleReqAccepted);
-      socket.off('coins-received', handleCoinsReceived);
       socket.off('friend-removed', handleFriendRemoved);
     };
   }, [socket, fetchConnectionsData]);
@@ -215,54 +195,6 @@ const StudentConnections = () => {
     }
   };
 
-  // Share Coins Submission
-  const handleShareCoinsSubmit = async (e) => {
-    e.preventDefault();
-    if (!selectedFriendForCoins) return;
-
-    const amount = Number(coinAmount);
-    if (!amount || amount <= 0) {
-      Swal.fire({ icon: 'warning', title: 'Invalid Amount', text: 'Enter a valid coin amount.' });
-      return;
-    }
-
-    if (amount > userCoins) {
-      Swal.fire({ icon: 'warning', title: 'Insufficient Coins', text: `You only have ${userCoins} coins available.` });
-      return;
-    }
-
-    setIsSharingCoins(true);
-    try {
-      const { data } = await axios.post('/gamification/friends/share-coins', {
-        friendId: selectedFriendForCoins.friendId,
-        amount
-      });
-
-      setUserCoins(data.senderCoins || (userCoins - amount));
-      setCanShareCoins(false);
-      setCooldownDays(7);
-      setSelectedFriendForCoins(null);
-
-      Swal.fire({
-        icon: 'success',
-        title: '🎉 Coins Sent!',
-        text: data.message || `Successfully shared ${amount} coins with ${selectedFriendForCoins.name}!`,
-        confirmButtonColor: 'var(--color-theme-primary)'
-      });
-
-      fetchConnectionsData(true);
-    } catch (err) {
-      Swal.fire({
-        icon: 'error',
-        title: 'Transfer Failed',
-        text: err.response?.data?.message || 'Failed to share coins.',
-        confirmButtonColor: 'var(--color-theme-primary)'
-      });
-    } finally {
-      setIsSharingCoins(false);
-    }
-  };
-
   // Quick Action: Navigate to Private Chat with Connected Friend
   const handleStartPrivateChat = (friend) => {
     navigate(`/student/chat?userId=${friend.friendId}`);
@@ -294,7 +226,7 @@ const StudentConnections = () => {
               Friend Connections & Social Hub
             </h1>
             <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 font-medium max-w-2xl mt-1.5 leading-relaxed">
-              Connect with your classmates! In SSMS, only connected friends can share gamification coins and engage in 1-on-1 private messaging.
+              Connect with your classmates! In SRSMS, only connected friends can share gamification coins and engage in 1-on-1 private messaging.
             </p>
           </div>
 
@@ -323,17 +255,6 @@ const StudentConnections = () => {
               <div>
                 <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Requests</p>
                 <p className="text-lg font-black text-slate-900 dark:text-white leading-tight">{pendingIncoming.length}</p>
-              </div>
-            </div>
-
-            {/* Available Coins */}
-            <div className="bg-white/80 dark:bg-slate-800/80 border border-slate-200/80 dark:border-white/10 px-4 py-3 rounded-2xl shadow-xs flex items-center gap-3 backdrop-blur-md">
-              <div className="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-500 flex items-center justify-center shrink-0">
-                <GoldCoinIcon size={22} />
-              </div>
-              <div>
-                <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Your Coins</p>
-                <p className="text-lg font-black text-amber-600 dark:text-amber-400 leading-tight">{userCoins}</p>
               </div>
             </div>
 
@@ -468,16 +389,6 @@ const StudentConnections = () => {
                     >
                       <MessageCircle size={14} />
                       Private Chat
-                    </button>
-
-                    {/* Share Coins Button */}
-                    <button
-                      onClick={() => setSelectedFriendForCoins(friend)}
-                      className="flex items-center justify-center gap-1 py-2 px-3 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-700 dark:text-amber-300 font-extrabold text-xs border border-amber-500/30 active:scale-95 transition-all cursor-pointer"
-                      title="Share Gamification Coins"
-                    >
-                      <Coins size={14} />
-                      Share
                     </button>
 
                     {/* Disconnect Button */}
@@ -801,108 +712,6 @@ const StudentConnections = () => {
               <div className="text-center py-8 text-slate-400 text-xs sm:text-sm font-medium">
                 All batch peers are already connected or have pending requests!
               </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* ═══ COIN SHARING MODAL ═════════════════════════════════════ */}
-      {selectedFriendForCoins && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fadeIn">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl max-w-md w-full p-6 shadow-2xl relative">
-            <button
-              onClick={() => setSelectedFriendForCoins(null)}
-              className="absolute top-4 right-4 p-2 text-slate-400 hover:text-rose-500 rounded-xl transition-colors cursor-pointer"
-            >
-              <X size={18} />
-            </button>
-
-            <div className="flex items-center gap-3 mb-4">
-              <div className="w-12 h-12 rounded-2xl bg-amber-500/15 text-amber-500 flex items-center justify-center shadow-xs shrink-0">
-                <GoldCoinIcon size={26} />
-              </div>
-              <div>
-                <h3 className="font-black text-lg text-slate-900 dark:text-white">Share Coins</h3>
-                <p className="text-xs text-slate-500 font-medium">
-                  Transfer gamification coins to your connected friend
-                </p>
-              </div>
-            </div>
-
-            {/* Recipient Preview */}
-            <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60 flex items-center gap-3 mb-4">
-              <img
-                src={selectedFriendForCoins.avatar || '/logo.png'}
-                alt=""
-                className="w-10 h-10 rounded-xl object-cover"
-                onError={(e) => { e.target.src = '/logo.png'; }}
-              />
-              <div className="min-w-0">
-                <p className="font-black text-sm text-slate-900 dark:text-white truncate">{selectedFriendForCoins.name}</p>
-                <p className="text-xs text-slate-500 font-mono">{selectedFriendForCoins.rollNumber}</p>
-              </div>
-            </div>
-
-            {/* Cooldown Alert */}
-            {!canShareCoins ? (
-              <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-600 dark:text-rose-400 text-xs mb-4">
-                <p className="font-bold flex items-center gap-1.5 mb-1">
-                  <AlertCircle size={14} /> Weekly Sharing Limit Active
-                </p>
-                <p>
-                  You recently shared coins. You can share coins again in <b>{cooldownDays} day(s)</b>.
-                </p>
-              </div>
-            ) : (
-              <form onSubmit={handleShareCoinsSubmit} className="space-y-4">
-                <div>
-                  <div className="flex justify-between items-center text-xs font-bold mb-1.5">
-                    <span className="text-slate-600 dark:text-slate-400">Coins to Send</span>
-                    <span className="text-amber-600 dark:text-amber-400">Balance: {userCoins} Coins</span>
-                  </div>
-                  <input
-                    type="number"
-                    min="1"
-                    max={userCoins}
-                    value={coinAmount}
-                    onChange={(e) => setCoinAmount(Math.max(1, Math.min(userCoins, Number(e.target.value))))}
-                    className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-black text-lg focus:outline-none focus:ring-2 focus:ring-amber-500/30"
-                  />
-                </div>
-
-                {/* Quick Amount Buttons */}
-                <div className="flex items-center gap-2">
-                  {[25, 50, 100, 250].map(val => (
-                    <button
-                      key={val}
-                      type="button"
-                      disabled={val > userCoins}
-                      onClick={() => setCoinAmount(val)}
-                      className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                        coinAmount === val
-                          ? 'bg-amber-500 text-white font-black'
-                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 disabled:opacity-40'
-                      }`}
-                    >
-                      +{val}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="pt-2 flex items-center justify-between text-[11px] text-slate-500">
-                  <span>Balance after sending:</span>
-                  <span className="font-bold text-slate-800 dark:text-slate-200">{Math.max(0, userCoins - Number(coinAmount))} Coins</span>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={isSharingCoins || userCoins < coinAmount || coinAmount <= 0}
-                  className="w-full py-3 rounded-2xl bg-amber-500 hover:bg-amber-600 text-white font-black text-sm shadow-md hover:shadow-lg transition-all disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer active:scale-95"
-                >
-                  <Gift size={16} />
-                  {isSharingCoins ? 'Sending Coins...' : `Send ${coinAmount} Coins`}
-                </button>
-              </form>
             )}
           </div>
         </div>

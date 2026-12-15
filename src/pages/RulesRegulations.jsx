@@ -99,7 +99,7 @@ const RulesRegulations = () => {
     setDraft({
       title: policy.title || '',
       subtitle: policy.subtitle || '',
-      maxWarningsBeforeBlock: policy.maxWarningsBeforeBlock ?? 3,
+      maxWarningsBeforeBlock: policy.maxWarningsBeforeBlock ?? 5,
       coinPenaltyPercent: policy.coinPenaltyPercent ?? 50,
       autoBlockOnUnapprovedAbsence: policy.autoBlockOnUnapprovedAbsence !== false,
       requireLetterApprovalToUnblock: policy.requireLetterApprovalToUnblock !== false,
@@ -235,7 +235,7 @@ const RulesRegulations = () => {
     return <Loader text="Loading Rules & Regulations..." />;
   }
 
-  const maxWarnings = policy.maxWarningsBeforeBlock ?? 3;
+  const maxWarnings = policy.maxWarningsBeforeBlock ?? 5;
   const coinPct = policy.coinPenaltyPercent ?? 50;
   const activeWarnings = user?.activeWarningCount || 0;
 
