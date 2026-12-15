@@ -1120,11 +1120,19 @@ const MobileCollectionDashboard = () => {
                               Returned @ {formatISTTime(rec.returnedAt)}
                             </p>
                           )}
-                          {s.isCheckedInActive && (
+                          {s.isCheckedInActive ? (
                             <span className="inline-block px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
                               Checked-In Live
                             </span>
-                          )}
+                          ) : (s.status === 'deposited' || s.status === 'not_brought_approved') ? (
+                            <span className="inline-block px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
+                              Check-In Enabled
+                            </span>
+                          ) : session?.isEnforced !== false ? (
+                            <span className="inline-block px-2 py-0.5 rounded bg-slate-500/10 text-slate-500 dark:text-slate-400 text-[10px] font-bold">
+                              Check-In Blocked
+                            </span>
+                          ) : null}
                         </td>
                         <td className="py-3 px-3 align-top text-[11px] text-slate-600 dark:text-slate-300 space-y-0.5">
                           {rec?.scannedAt && (

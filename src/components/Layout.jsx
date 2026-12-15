@@ -2012,6 +2012,22 @@ const Layout = () => {
     const handleCheckInAccessUpdated = () => {
       syncAttendanceSession();
     };
+    const handleMobileCollectionUpdated = (payload) => {
+      syncAttendanceSession();
+      if (user?.role === 'student' && (payload?.action === 'deposit_confirmed' || payload?.action === 'not_brought_approved')) {
+        playNotifSound('task_graded');
+        showGlossyNotification({
+          typeLabel: 'Mobile Collection Verified',
+          title: 'Daily Check-In Unlocked!',
+          subtitle: payload?.action === 'not_brought_approved' ? 'Admin Approved Exemption' : 'Physical Deposit Confirmed',
+          text: 'Your mobile submission is verified. You can now click Check In on your Student Dashboard.',
+          iconLetter: '📱',
+          gradient: 'linear-gradient(135deg, #10b981, #0d9488)',
+          actionText: 'Go to Dashboard',
+          route: '/student'
+        });
+      }
+    };
     const handleClustersUpdated = (payload) => {
       syncAttendanceSession();
       if (user?.role === 'student' && payload?.resetAll) {
@@ -2046,7 +2062,7 @@ const Layout = () => {
     };
     socket.on('checkin-access-updated', handleCheckInAccessUpdated);
     socket.on('checkin_access_updated', handleCheckInAccessUpdated);
-    socket.on('mobile-collection-updated', handleCheckInAccessUpdated);
+    socket.on('mobile-collection-updated', handleMobileCollectionUpdated);
     socket.on('daily-workload-updated', handleCheckInAccessUpdated);
     socket.on('attendance_policy_updated', handleCheckInAccessUpdated);
     socket.on('attendance_updated', handleCheckInAccessUpdated);
@@ -2103,7 +2119,7 @@ const Layout = () => {
       socket.off('task-graded', handleTaskGraded);
       socket.off('checkin-access-updated', handleCheckInAccessUpdated);
       socket.off('checkin_access_updated', handleCheckInAccessUpdated);
-      socket.off('mobile-collection-updated', handleCheckInAccessUpdated);
+      socket.off('mobile-collection-updated', handleMobileCollectionUpdated);
       socket.off('daily-workload-updated', handleCheckInAccessUpdated);
       socket.off('attendance_policy_updated', handleCheckInAccessUpdated);
       socket.off('attendance_updated', handleCheckInAccessUpdated);

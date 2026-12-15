@@ -157,10 +157,10 @@ const StudentDashboard = () => {
   });
   const [localCheckInAccess, setLocalCheckInAccess] = useState({ hasAccess: false, accessType: null });
 
-  // Prefer whichever source has active access; fall back to contextCheckInAccess then localCheckInAccess
-  const checkInAccess = (contextCheckInAccess?.hasAccess)
+  // Always prefer authoritative contextCheckInAccess once loaded so mobile submission locks/unlocks reflect immediately
+  const checkInAccess = (contextCheckInAccess?.policy || contextCheckInAccess?.mobileCollection)
     ? contextCheckInAccess
-    : (localCheckInAccess?.hasAccess ? localCheckInAccess : (contextCheckInAccess?.policy ? contextCheckInAccess : localCheckInAccess));
+    : (localCheckInAccess?.policy || localCheckInAccess?.mobileCollection ? localCheckInAccess : (contextCheckInAccess?.hasAccess ? contextCheckInAccess : localCheckInAccess));
 
   const [activeLeetcode, setActiveLeetcode] = useState([]);
   const [mockScores, setMockScores] = useState([]);
