@@ -77,6 +77,14 @@ const formatISTDateTime = (iso) => {
   }
 };
 
+const formatCountdown = (totalSeconds = 0) => {
+  const sec = Math.max(0, Number(totalSeconds) || 0);
+  if (sec < 60) return `${sec}s`;
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return s > 0 ? `${m}m ${s}s` : `${m}m`;
+};
+
 const MobileCollectionDashboard = () => {
   const { user, selectedBatchId, setSelectedBatchId, batchesList, fetchGlobalBatches, socket } = useAuth();
   const { activeTheme } = useOutletContext() || {};
@@ -92,7 +100,7 @@ const MobileCollectionDashboard = () => {
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [fullscreenQr, setFullscreenQr] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(0);
-  const [rotationInterval, setRotationInterval] = useState(30);
+  const [rotationInterval, setRotationInterval] = useState(120);
   const [copiedToken, setCopiedToken] = useState(false);
 
   const [activeTab, setActiveTab] = useState('live'); // 'live' | 'history'
@@ -841,7 +849,7 @@ const MobileCollectionDashboard = () => {
                         ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                         : 'bg-amber-50 text-amber-700 border-amber-200'
                     }`}>
-                      {session.isActive ? `Rotates in ${secondsLeft}s` : 'Paused'}
+                      {session.isActive ? `Rotates in ${formatCountdown(secondsLeft)}` : 'Paused'}
                     </span>
                   </div>
                 </div>
@@ -884,7 +892,7 @@ const MobileCollectionDashboard = () => {
                   <div className="flex items-center justify-between">
                     <span className="font-bold text-slate-700 dark:text-slate-200">QR Rotation Interval</span>
                     <select
-                      value={session.rotationIntervalSeconds || 30}
+                      value={session.rotationIntervalSeconds || 120}
                       onChange={(e) => {
                         const val = Number(e.target.value);
                         setRotationInterval(val);
@@ -892,10 +900,12 @@ const MobileCollectionDashboard = () => {
                       }}
                       className="px-2 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-bold text-xs"
                     >
-                      <option value={15}>Every 15s</option>
-                      <option value={30}>Every 30s</option>
-                      <option value={60}>Every 60s</option>
-                      <option value={120}>Every 120s</option>
+                      <option value={60}>Every 1 min</option>
+                      <option value={120}>Every 2 min</option>
+                      <option value={180}>Every 3 min</option>
+                      <option value={300}>Every 5 min</option>
+                      <option value={600}>Every 10 min</option>
+                      <option value={900}>Every 15 min</option>
                     </select>
                   </div>
 
@@ -1000,9 +1010,16 @@ const MobileCollectionDashboard = () => {
               </div>
             </div>
 
-            {/* Internal Scroller Roster Table */}
-            <div className="overflow-auto max-h-[440px] rounded-2xl border border-slate-200/80 dark:border-slate-800">
-              <table className="w-full text-left border-collapse">
+            {/* Internal Scroller Roster Table with Internal Loader */}
+            <div className="relative rounded-2xl border border-slate-200/80 dark:border-slate-800 overflow-hidden">
+              {(refreshing || (loading && !liveData)) && (
+                <div className="absolute inset-0 z-20 bg-white/75 dark:bg-slate-900/80 backdrop-blur-[2px] flex flex-col items-center justify-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300">
+                  <Loader2 size={24} className="animate-spin text-emerald-500" />
+                  <span>Loading student statuses...</span>
+                </div>
+              )}
+              <div className="overflow-auto max-h-[440px]">
+                <table className="w-full text-left border-collapse">
                 <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-900 shadow-[0_1px_0_0_rgba(148,163,184,0.2)]">
                   <tr className="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
                     <th className="py-3 px-3 w-9">
@@ -1200,6 +1217,7 @@ const MobileCollectionDashboard = () => {
                   })}
                 </tbody>
               </table>
+              </div>
             </div>
           </div>
         </div>
@@ -1363,7 +1381,7 @@ const MobileCollectionDashboard = () => {
             <div className="flex items-center justify-center gap-4 text-sm font-mono font-bold">
               <span className="px-3 py-1 rounded-xl bg-white/10">Code: {session?.sessionCode}</span>
               <span className="px-3 py-1 rounded-xl bg-emerald-500/20 text-emerald-300">
-                Auto-refreshes in {secondsLeft}s
+                {session?.isActive ? `Auto-refreshes in ${formatCountdown(secondsLeft)}` : 'Paused'}
               </span>
               <span className="px-3 py-1 rounded-xl bg-amber-500/20 text-amber-300">
                 Awaiting Deposit: {counts.awaitingDeposit}
