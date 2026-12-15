@@ -88,6 +88,45 @@ const buildJavaGuideSnippet = (sampleCase) => {
   };
 };
 
+/**
+ * Reconstructs the IDE test-case execution report from persisted submission details
+ * so students inspecting a graded challenge see Sample & Hidden pass/fail results.
+ */
+const buildSavedExecReport = (codingResult, sampleList = []) => {
+  const details = Array.isArray(codingResult?.testCaseDetails) ? codingResult.testCaseDetails : [];
+  if (details.length === 0) return null;
+
+  let sampleIdx = 0;
+  const results = details.map((d, i) => {
+    const isSample = d?.isSample !== false;
+    const sampleMeta = isSample ? sampleList[sampleIdx++] : null;
+    return {
+      index: d.index || i + 1,
+      isSample,
+      passed: Boolean(d.passed),
+      status: d.status || (d.passed ? 'Accepted' : 'Wrong Answer'),
+      runtimeMs: Number(d.runtimeMs) || 0,
+      input: sampleMeta?.input ?? '',
+      expectedOutput: sampleMeta?.expectedOutput ?? '',
+      actualOutput: isSample ? (d.actualOutput || '') : '',
+      stderr: d.error || ''
+    };
+  });
+
+  const passedCount = Number.isFinite(Number(codingResult?.passedTestCases))
+    ? Number(codingResult.passedTestCases)
+    : results.filter((r) => r.passed).length;
+
+  return {
+    compiled: true,
+    compileError: '',
+    passedCount,
+    totalCount: Number(codingResult?.totalTestCases) || results.length,
+    totalRuntimeMs: Number(codingResult?.runtimeMs) || 0,
+    results
+  };
+};
+
 const StudentCodingIDE = () => {
   const { taskId } = useParams();
   const navigate = useNavigate();
@@ -201,6 +240,11 @@ const StudentCodingIDE = () => {
               if (detailRes.data.codingResult.saruComplexity) {
                 setSaruAnalysis(detailRes.data.codingResult.saruComplexity);
               }
+              const restoredReport = buildSavedExecReport(
+                detailRes.data.codingResult,
+                Array.isArray(t?.codingSpec?.testCases) ? t.codingSpec.testCases.filter((tc) => tc && tc.isSample !== false) : []
+              );
+              if (restoredReport) setExecReport(restoredReport);
               return;
             }
           } catch {
@@ -442,7 +486,7 @@ const StudentCodingIDE = () => {
       title: 'Submit & Auto-Grade via SaRu AI?',
       html: `<div class="text-left text-xs space-y-1.5">
         <p>Your code will be compiled and tested against <b>all Sample &amp; Hidden Test Cases</b> on the server.</p>
-        <p><b>SaRu AI</b> will automatically calculate your Time &amp; Space Complexity and award marks proportionally to passed test cases (minus any late penalty).</p>
+        <p><b>SaRu AI</b> will calculate Time &amp; Space Complexity and award marks directly proportional to passed test cases.</p>
       </div>`,
       showCancelButton: true,
       confirmButtonText: 'Run All Tests & Submit',
@@ -465,13 +509,32 @@ const StudentCodingIDE = () => {
       setExistingGrade(data.grade);
       if (data.execRes) setExecReport(data.execRes);
       if (data.saruComplexity) setSaruAnalysis(data.saruComplexity);
-      setBottomTab('saru');
+      setSelectedCaseIdx(0);
+      setBottomTab('testcases');
+
+      const allResults = Array.isArray(data.execRes?.results) ? data.execRes.results : [];
+      const hiddenResults = allResults.filter((r) => r && r.isSample === false);
+      const hiddenPassed = hiddenResults.filter((r) => r.passed).length;
+      const hiddenFailed = hiddenResults.length - hiddenPassed;
+      const hiddenPillsHtml = hiddenResults.length > 0
+        ? `<div style="margin-top:6px;padding:8px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0;">
+            <p style="font-weight:700;margin-bottom:4px;color:#0f172a;">
+              Hidden Test Cases: <span style="color:#059669;">${hiddenPassed} Passed</span> • <span style="color:${hiddenFailed > 0 ? '#dc2626' : '#64748b'};">${hiddenFailed} Failed</span>
+            </p>
+            <div style="display:flex;flex-wrap:wrap;gap:4px;">
+              ${hiddenResults.map((hr, idx) => (
+                `<span style="display:inline-flex;align-items:center;padding:2px 6px;border-radius:4px;font-size:10px;font-family:monospace;font-weight:700;background:${hr.passed ? '#dcfce7' : '#fee2e2'};color:${hr.passed ? '#166534' : '#991b1b'};border:1px solid ${hr.passed ? '#86efac' : '#fca5a5'};">H${idx + 1} ${hr.passed ? '✓' : '✗'}</span>`
+              )).join('')}
+            </div>
+          </div>`
+        : '';
 
       await Swal.fire({
         icon: data.autoGrade?.passedCount === data.autoGrade?.totalCount ? 'success' : 'info',
         title: `SaRu AI Auto-Graded: ${data.autoGrade?.finalMarks} / ${data.autoGrade?.maxMarks} Marks`,
         html: `<div class="text-left text-xs space-y-1.5">
           <p><b>Test Cases Passed:</b> ${data.autoGrade?.passedCount} / ${data.autoGrade?.totalCount} (${data.autoGrade?.passPercent}%)</p>
+          ${hiddenPillsHtml}
           <p><b>Estimated Complexity:</b> TC ${data.saruComplexity?.timeComplexity} • SC ${data.saruComplexity?.spaceComplexity}</p>
           <p><b>Rewards Earned:</b> +${data.coinsAwarded || 0} Coins &amp; +${data.xpAwarded || 0} XP</p>
         </div>`
@@ -764,6 +827,21 @@ const StudentCodingIDE = () => {
             <span className={ui.muted}>
               Passed {existingSubmission.codingResult?.passedTestCases || 0} / {existingSubmission.codingResult?.totalTestCases || 0} Test Cases
             </span>
+            {Array.isArray(existingSubmission.codingResult?.testCaseDetails) &&
+              existingSubmission.codingResult.testCaseDetails.some((tc) => tc && tc.isSample === false) && (() => {
+                const hid = existingSubmission.codingResult.testCaseDetails.filter((tc) => tc && tc.isSample === false);
+                const hPass = hid.filter((tc) => tc.passed).length;
+                const hFail = hid.length - hPass;
+                return (
+                  <span className={`px-2 py-0.5 rounded border text-[11px] font-mono font-bold ${
+                    hFail === 0
+                      ? (isDarkIde ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300' : 'bg-emerald-100 border-emerald-300 text-emerald-800')
+                      : (isDarkIde ? 'bg-amber-500/15 border-amber-500/35 text-amber-300' : 'bg-amber-100 border-amber-300 text-amber-800')
+                  }`}>
+                    Hidden: {hPass} Passed • {hFail} Failed
+                  </span>
+                );
+              })()}
             {existingSubmission.coinsAwarded > 0 && (
               <span className="inline-flex items-center gap-1 text-amber-500 font-bold">
                 +{existingSubmission.coinsAwarded} <GoldCoinIcon size={12} /> • +{existingSubmission.xpAwarded || 0} XP
@@ -1186,79 +1264,147 @@ const StudentCodingIDE = () => {
                       )}
                     </div>
                   ) : (
-                    <>
-                      <div className="flex flex-wrap items-center gap-2">
-                        {(activeResults.length > 0 ? activeResults : sampleCases).map((tc, idx) => {
-                          const passed = activeResults[idx]?.passed;
-                          const hasRun = Boolean(activeResults[idx]);
-                          return (
-                            <button
-                              key={idx}
-                              type="button"
-                              onClick={() => setSelectedCaseIdx(idx)}
-                              className={`px-3 py-1 rounded-md font-mono text-[11px] font-semibold flex items-center gap-1.5 border cursor-pointer ${
-                                selectedCaseIdx === idx
-                                  ? ui.activeItem
-                                  : ui.card
-                              }`}
-                            >
-                              {hasRun && (passed ? <CheckCircle2 size={12} className="text-emerald-500" /> : <XCircle size={12} className="text-rose-500" />)}
-                              Case {idx + 1}
-                              {hasRun && activeResults[idx]?.runtimeMs !== undefined && (
-                                <span className={`text-[10px] ${ui.muted}`}>({activeResults[idx].runtimeMs}ms)</span>
-                              )}
-                            </button>
-                          );
-                        })}
-                        {hiddenCount > 0 && (
-                          <span className={`text-[11px] ml-auto ${ui.muted}`}>
-                            +{hiddenCount} hidden test cases evaluated upon submission
-                          </span>
-                        )}
-                      </div>
+                    (() => {
+                      const caseItems = activeResults.length > 0 ? activeResults : sampleCases;
+                      const hiddenResults = activeResults.filter((r) => r && r.isSample === false);
+                      const hiddenPassedCount = hiddenResults.filter((r) => r.passed).length;
+                      const hiddenFailedCount = hiddenResults.length - hiddenPassedCount;
+                      let sampleCounter = 0;
+                      let hiddenCounter = 0;
+                      const labeledCases = caseItems.map((tc, idx) => {
+                        const isSampleItem = tc?.isSample !== false;
+                        const label = isSampleItem ? `Sample ${++sampleCounter}` : `Hidden ${++hiddenCounter}`;
+                        return { tc, idx, isSampleItem, label };
+                      });
+                      const selectedLabeled = labeledCases[selectedCaseIdx] || null;
+                      const isSelectedHidden = Boolean(currentCaseResult && currentCaseResult.isSample === false);
 
-                      {(currentCaseResult || currentSample) && (
-                        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 font-mono text-[11px]">
-                          <div className={`p-2.5 rounded-lg border ${ui.card}`}>
-                            <p className={`text-[10px] font-sans font-bold uppercase mb-1 ${ui.muted}`}>Input</p>
-                            <pre className={`whitespace-pre-wrap ${ui.bodyText}`}>
-                              {(currentCaseResult?.input ?? currentSample?.input) || '(empty)'}
-                            </pre>
-                          </div>
-                          <div className={`p-2.5 rounded-lg border ${ui.card}`}>
-                            <p className={`text-[10px] font-sans font-bold uppercase mb-1 ${ui.muted}`}>Expected Output</p>
-                            <pre className={`whitespace-pre-wrap ${isDarkIde ? 'text-emerald-300' : 'text-emerald-700 font-semibold'}`}>
-                              {currentCaseResult?.expectedOutput ?? currentSample?.expectedOutput ?? ''}
-                            </pre>
-                          </div>
-                          <div className={`p-2.5 rounded-lg border ${ui.card}`}>
-                            <p className={`text-[10px] font-sans font-bold uppercase mb-1 ${ui.muted}`}>
-                              Your Output {currentCaseResult ? `(${currentCaseResult.status})` : ''}
-                            </p>
-                            {currentCaseResult?.stderr ? (
-                              <pre className="text-rose-500 whitespace-pre-wrap">{currentCaseResult.stderr}</pre>
-                            ) : (
-                              <div className="space-y-1.5">
-                                <pre className={`${
-                                  currentCaseResult?.passed
-                                    ? (isDarkIde ? 'text-emerald-300' : 'text-emerald-700 font-semibold')
-                                    : (isDarkIde ? 'text-amber-300' : 'text-amber-700')
-                                } whitespace-pre-wrap`}>
-                                  {currentCaseResult ? (currentCaseResult.actualOutput || '(no output)') : 'Click "Run Tests" to execute'}
-                                </pre>
-                                {currentCaseResult && !currentCaseResult.actualOutput && !/System\.out\.print/.test(activeFile?.content || '') && (
-                                  <p className={`font-sans text-[10.5px] leading-snug p-1.5 rounded border ${
-                                    isDarkIde ? 'bg-amber-950/40 border-amber-500/30 text-amber-200' : 'bg-amber-50 border-amber-200 text-amber-800'
-                                  }`}>
-                                    Nothing was printed. Call <code className="font-mono font-semibold">System.out.println(ans);</code> in <code className="font-mono">main()</code> — returning a value does not print output.
-                                  </p>
-                                )}
+                      return (
+                        <>
+                          {hiddenResults.length > 0 && (
+                            <div className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border ${
+                              hiddenFailedCount === 0
+                                ? (isDarkIde ? 'bg-emerald-950/30 border-emerald-500/35 text-emerald-300' : 'bg-emerald-50 border-emerald-200 text-emerald-800')
+                                : (isDarkIde ? 'bg-amber-950/30 border-amber-500/35 text-amber-200' : 'bg-amber-50 border-amber-200 text-amber-900')
+                            }`}>
+                              <span className="font-semibold text-[11px] flex items-center gap-1.5">
+                                {hiddenFailedCount === 0
+                                  ? <CheckCircle2 size={13} className="text-emerald-500" />
+                                  : <XCircle size={13} className="text-rose-500" />}
+                                Hidden Test Cases Results
+                              </span>
+                              <div className="flex items-center gap-2 font-mono text-[11px] font-bold">
+                                <span className="text-emerald-500">{hiddenPassedCount} Passed</span>
+                                <span className="opacity-40">•</span>
+                                <span className={hiddenFailedCount > 0 ? 'text-rose-500' : ui.muted}>
+                                  {hiddenFailedCount} Failed
+                                </span>
                               </div>
+                            </div>
+                          )}
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            {labeledCases.map(({ idx, label }) => {
+                              const passed = activeResults[idx]?.passed;
+                              const hasRun = Boolean(activeResults[idx]);
+                              return (
+                                <button
+                                  key={idx}
+                                  type="button"
+                                  onClick={() => setSelectedCaseIdx(idx)}
+                                  className={`px-3 py-1 rounded-md font-mono text-[11px] font-semibold flex items-center gap-1.5 border cursor-pointer ${
+                                    selectedCaseIdx === idx
+                                      ? ui.activeItem
+                                      : ui.card
+                                  }`}
+                                >
+                                  {hasRun && (passed ? <CheckCircle2 size={12} className="text-emerald-500" /> : <XCircle size={12} className="text-rose-500" />)}
+                                  {label}
+                                  {hasRun && activeResults[idx]?.runtimeMs !== undefined && (
+                                    <span className={`text-[10px] ${ui.muted}`}>({activeResults[idx].runtimeMs}ms)</span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                            {hiddenCount > 0 && hiddenResults.length === 0 && (
+                              <span className={`text-[11px] ml-auto ${ui.muted}`}>
+                                +{hiddenCount} hidden test cases evaluated upon submission
+                              </span>
                             )}
                           </div>
-                        </div>
-                      )}
-                    </>
+
+                          {isSelectedHidden ? (
+                            <div className={`p-3 rounded-lg border space-y-2 ${ui.card}`}>
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-2">
+                                  <span className={`text-xs font-bold font-mono ${ui.heading}`}>
+                                    {selectedLabeled?.label || `Hidden Case ${selectedCaseIdx + 1}`}
+                                  </span>
+                                  <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                    currentCaseResult.passed
+                                      ? 'bg-emerald-500/15 text-emerald-500 border border-emerald-500/30'
+                                      : 'bg-rose-500/15 text-rose-500 border border-rose-500/30'
+                                  }`}>
+                                    {currentCaseResult.passed ? 'Passed' : 'Failed'} ({currentCaseResult.status})
+                                  </span>
+                                </div>
+                                <span className={`text-[11px] font-mono ${ui.muted}`}>
+                                  Runtime: {currentCaseResult.runtimeMs ?? 0}ms
+                                </span>
+                              </div>
+                              <p className={`text-[11px] ${ui.muted}`}>
+                                Hidden test case inputs and expected outputs are private to prevent test peeking — pass/fail status, verdict, and execution time are shown above.
+                              </p>
+                              {currentCaseResult.stderr && (
+                                <pre className="p-2 rounded border border-rose-500/30 bg-rose-950/20 text-rose-400 font-mono text-[11px] whitespace-pre-wrap">
+                                  {currentCaseResult.stderr}
+                                </pre>
+                              )}
+                            </div>
+                          ) : (currentCaseResult || currentSample) && (
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 font-mono text-[11px]">
+                              <div className={`p-2.5 rounded-lg border ${ui.card}`}>
+                                <p className={`text-[10px] font-sans font-bold uppercase mb-1 ${ui.muted}`}>Input</p>
+                                <pre className={`whitespace-pre-wrap ${ui.bodyText}`}>
+                                  {(currentCaseResult?.input ?? currentSample?.input) || '(empty)'}
+                                </pre>
+                              </div>
+                              <div className={`p-2.5 rounded-lg border ${ui.card}`}>
+                                <p className={`text-[10px] font-sans font-bold uppercase mb-1 ${ui.muted}`}>Expected Output</p>
+                                <pre className={`whitespace-pre-wrap ${isDarkIde ? 'text-emerald-300' : 'text-emerald-700 font-semibold'}`}>
+                                  {currentCaseResult?.expectedOutput ?? currentSample?.expectedOutput ?? ''}
+                                </pre>
+                              </div>
+                              <div className={`p-2.5 rounded-lg border ${ui.card}`}>
+                                <p className={`text-[10px] font-sans font-bold uppercase mb-1 ${ui.muted}`}>
+                                  Your Output {currentCaseResult ? `(${currentCaseResult.status})` : ''}
+                                </p>
+                                {currentCaseResult?.stderr ? (
+                                  <pre className="text-rose-500 whitespace-pre-wrap">{currentCaseResult.stderr}</pre>
+                                ) : (
+                                  <div className="space-y-1.5">
+                                    <pre className={`${
+                                      currentCaseResult?.passed
+                                        ? (isDarkIde ? 'text-emerald-300' : 'text-emerald-700 font-semibold')
+                                        : (isDarkIde ? 'text-amber-300' : 'text-amber-700')
+                                    } whitespace-pre-wrap`}>
+                                      {currentCaseResult ? (currentCaseResult.actualOutput || '(no output)') : 'Click "Run Tests" to execute'}
+                                    </pre>
+                                    {currentCaseResult && !currentCaseResult.actualOutput && !/System\.out\.print/.test(activeFile?.content || '') && (
+                                      <p className={`font-sans text-[10.5px] leading-snug p-1.5 rounded border ${
+                                        isDarkIde ? 'bg-amber-950/40 border-amber-500/30 text-amber-200' : 'bg-amber-50 border-amber-200 text-amber-800'
+                                      }`}>
+                                        Nothing was printed. Call <code className="font-mono font-semibold">System.out.println(ans);</code> in <code className="font-mono">main()</code> — returning a value does not print output.
+                                      </p>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()
                   )}
                 </div>
               )}
