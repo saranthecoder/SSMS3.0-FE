@@ -22,38 +22,34 @@ import {
   BookOpen,
   Award,
   Loader2,
-  Edit3
+  Sun,
+  Moon,
+  TerminalSquare
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import SaruAiAvatar from '../../components/SaruAiAvatar';
 import GoldCoinIcon from '../../components/GoldCoinIcon';
 import { sanitizeTaskHtml } from '../../utils/taskFormatter';
+import { registerJavaIdeCompletions } from '../../utils/javaIdeCompletions';
 
-const LANG_OPTIONS = [
-  { id: 'python', label: 'Python 3', monacoLang: 'python', ext: 'py', defaultFile: 'main.py' },
-  { id: 'cpp', label: 'C++ 17 (STL)', monacoLang: 'cpp', ext: 'cpp', defaultFile: 'main.cpp' },
-  { id: 'java', label: 'Java 21', monacoLang: 'java', ext: 'java', defaultFile: 'Main.java' },
-  { id: 'c', label: 'C (GCC)', monacoLang: 'c', ext: 'c', defaultFile: 'main.c' },
-  { id: 'javascript', label: 'JavaScript (Node)', monacoLang: 'javascript', ext: 'js', defaultFile: 'main.js' }
-];
+const JAVA_LANG_META = { id: 'java', label: 'Java 21', monacoLang: 'java', ext: 'java', defaultFile: 'Main.java' };
 
-const DEFAULT_TEMPLATES = {
-  python: 'import sys\n\ndef solve():\n    data = sys.stdin.read().strip().split()\n    # Write your code here (type directly — copy/paste is disabled)\n    \nif __name__ == "__main__":\n    solve()\n',
-  cpp: '#include <bits/stdc++.h>\nusing namespace std;\n\nint main() {\n    ios::sync_with_stdio(false);\n    cin.tie(nullptr);\n    // Write your code here\n    return 0;\n}\n',
-  java: 'import java.util.*;\n\npublic class Main {\n    public static void main(String[] args) {\n        Scanner sc = new Scanner(System.in);\n        // Write your code here\n    }\n}\n',
-  c: '#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n\nint main() {\n    // Write your code here\n    return 0;\n}\n',
-  javascript: 'const fs = require("fs");\n\nfunction solve() {\n  const input = fs.readFileSync(0, "utf8").trim();\n  // Write your code here\n}\n\nsolve();\n'
+const DEFAULT_JAVA_TEMPLATE =
+  'import java.util.*;\n\npublic class Main {\n    public static void main(String[] args) {\n        Scanner sc = new Scanner(System.in);\n        // Type Emmet shortcuts (sout, psvm, fori, sc, list, map, stack, sb) + Tab/Enter\n    }\n}\n';
+
+const isJavaFile = (fname = '') => String(fname).toLowerCase().endsWith('.java');
+
+const filterJavaWorkspaceFiles = (list = []) => {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((f) => f && isJavaFile(f.filename))
+    .map((f) => ({ filename: f.filename, content: f.content || '' }));
 };
 
 const detectMonacoLanguage = (filename = '') => {
   const lower = filename.toLowerCase();
-  if (lower.endsWith('.py')) return 'python';
-  if (lower.endsWith('.cpp') || lower.endsWith('.cc') || lower.endsWith('.hpp') || lower.endsWith('.h')) return 'cpp';
-  if (lower.endsWith('.c')) return 'c';
-  if (lower.endsWith('.java')) return 'java';
-  if (lower.endsWith('.js')) return 'javascript';
   if (lower.endsWith('.json')) return 'json';
-  return 'plaintext';
+  return 'java';
 };
 
 const StudentCodingIDE = () => {
@@ -67,14 +63,32 @@ const StudentCodingIDE = () => {
   const [existingSubmission, setExistingSubmission] = useState(null);
   const [existingGrade, setExistingGrade] = useState(null);
 
-  // IDE Workspace State
-  const [language, setLanguage] = useState('python');
-  const [files, setFiles] = useState([{ filename: 'main.py', content: DEFAULT_TEMPLATES.python }]);
-  const [activeFilename, setActiveFilename] = useState('main.py');
+  // IDE Workspace State (Java 21 only)
+  const [language, setLanguage] = useState(JAVA_LANG_META.id);
+  const [files, setFiles] = useState([{ filename: JAVA_LANG_META.defaultFile, content: DEFAULT_JAVA_TEMPLATE }]);
+  const [activeFilename, setActiveFilename] = useState(JAVA_LANG_META.defaultFile);
   const [creatingFile, setCreatingFile] = useState(false);
   const [newFilename, setNewFilename] = useState('');
   const [leftTab, setLeftTab] = useState('problem'); // 'problem' | 'explorer'
   const [bottomTab, setBottomTab] = useState('testcases'); // 'testcases' | 'terminal' | 'saru'
+  const [vsIdeTheme, setVsIdeTheme] = useState(() => {
+    try {
+      return localStorage.getItem('srsms_vscode_theme') === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
+  const isDarkIde = vsIdeTheme !== 'light';
+
+  const toggleVsIdeTheme = () => {
+    setVsIdeTheme((prev) => {
+      const next = prev === 'dark' ? 'light' : 'dark';
+      try {
+        localStorage.setItem('srsms_vscode_theme', next);
+      } catch { /* ignore storage error */ }
+      return next;
+    });
+  };
 
   // Anti-Copy-Paste & Telemetry
   const [pasteAlert, setPasteAlert] = useState('');
@@ -82,6 +96,7 @@ const StudentCodingIDE = () => {
   const [pasteBlockedCount, setPasteBlockedCount] = useState(0);
   const [runCount, setRunCount] = useState(0);
   const editorRef = useRef(null);
+  const completionDisposableRef = useRef(null);
   const skipPasteDetectionRef = useRef(false);
 
   // Execution, Test Cases & SaRu AI State
@@ -97,14 +112,23 @@ const StudentCodingIDE = () => {
   const [showStdinBox, setShowStdinBox] = useState(false);
   const [terminalBusy, setTerminalBusy] = useState(false);
   const [terminalHistory, setTerminalHistory] = useState([
-    { type: 'info', text: 'SRSMS Sandboxed VS Code Terminal ready. Type "help", "ls", "run", or language commands (python3 / g++ / javac / node).' }
+    { type: 'info', text: 'SRSMS Sandboxed Java 21 Terminal ready. Type "help", "ls", "run", or "javac Main.java && java Main".' }
   ]);
   const [cmdHistory, setCmdHistory] = useState([]);
   const [cmdHistIdx, setCmdHistIdx] = useState(-1);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const termEndRef = useRef(null);
 
   const storageKey = `srsms_ide_${user?._id || 'user'}_${taskId}`;
   const isLockedSubmitted = existingSubmission && existingSubmission.status !== 'resubmit';
+
+  useEffect(() => {
+    if (!task?.dueDate || isLockedSubmitted) return;
+    const id = setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => clearInterval(id);
+  }, [task?.dueDate, isLockedSubmitted]);
 
   const triggerPasteWarning = useCallback((reason = 'Copy/Paste & Drop are disabled inside the Coding IDE — type everything yourself.') => {
     setPasteBlockedCount((c) => c + 1);
@@ -130,12 +154,13 @@ const StudentCodingIDE = () => {
             const detailRes = await axios.get(`/submissions/${mySub._id}`);
             setExistingSubmission(detailRes.data);
             setExistingGrade(detailRes.data?.grade || null);
-            const submittedFiles = detailRes.data?.codingResult?.files;
-            if (Array.isArray(submittedFiles) && submittedFiles.length > 0) {
+            const submittedFiles = filterJavaWorkspaceFiles(detailRes.data?.codingResult?.files);
+            if (submittedFiles.length > 0) {
               skipPasteDetectionRef.current = true;
               setFiles(submittedFiles);
-              setActiveFilename(detailRes.data.codingResult.entryFile || submittedFiles[0].filename);
-              setLanguage(detailRes.data.codingResult.language || 'python');
+              const entry = submittedFiles.find((f) => f.filename === detailRes.data.codingResult.entryFile)?.filename || submittedFiles[0].filename;
+              setActiveFilename(entry);
+              setLanguage('java');
               if (detailRes.data.codingResult.saruComplexity) {
                 setSaruAnalysis(detailRes.data.codingResult.saruComplexity);
               }
@@ -147,24 +172,23 @@ const StudentCodingIDE = () => {
         }
 
         const spec = t?.codingSpec || {};
-        const defLang = spec.defaultLanguage || (spec.allowedLanguages?.[0]) || 'python';
-        const starter = Array.isArray(spec.starterFiles) && spec.starterFiles.length > 0
-          ? spec.starterFiles.map((f) => ({ filename: f.filename, content: f.content || '' }))
-          : [{
-              filename: LANG_OPTIONS.find((l) => l.id === defLang)?.defaultFile || 'main.py',
-              content: DEFAULT_TEMPLATES[defLang] || DEFAULT_TEMPLATES.python
-            }];
+        const javaStarters = filterJavaWorkspaceFiles(spec.starterFiles);
+        const starter = javaStarters.length > 0
+          ? javaStarters
+          : [{ filename: JAVA_LANG_META.defaultFile, content: DEFAULT_JAVA_TEMPLATE }];
 
-        // Restore local draft if any
+        // Restore local Java draft if any (drop stale non-Java tabs like main.py)
         try {
           const savedRaw = localStorage.getItem(storageKey);
           if (savedRaw) {
             const saved = JSON.parse(savedRaw);
-            if (Array.isArray(saved.files) && saved.files.length > 0) {
+            const savedJavaFiles = filterJavaWorkspaceFiles(saved.files);
+            if (savedJavaFiles.length > 0) {
               skipPasteDetectionRef.current = true;
-              setFiles(saved.files);
-              setActiveFilename(saved.activeFilename || saved.files[0].filename);
-              setLanguage(saved.language || defLang);
+              setFiles(savedJavaFiles);
+              const activeJava = savedJavaFiles.find((f) => f.filename === saved.activeFilename)?.filename || savedJavaFiles[0].filename;
+              setActiveFilename(activeJava);
+              setLanguage('java');
               setKeystrokeCount(Number(saved.keystrokeCount) || 0);
               if (saved.customSampleStdin !== undefined) setTerminalStdin(saved.customSampleStdin);
               return;
@@ -173,7 +197,7 @@ const StudentCodingIDE = () => {
         } catch { /* ignore storage error */ }
 
         skipPasteDetectionRef.current = true;
-        setLanguage(defLang);
+        setLanguage('java');
         setFiles(starter);
         setActiveFilename(starter[0].filename);
         if (spec.testCases?.[0]?.input) {
@@ -205,46 +229,32 @@ const StudentCodingIDE = () => {
     termEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [terminalHistory]);
 
+  useEffect(() => {
+    return () => {
+      completionDisposableRef.current?.dispose();
+    };
+  }, []);
+
   const activeFile = useMemo(
-    () => files.find((f) => f.filename === activeFilename) || files[0] || { filename: 'main.py', content: '' },
+    () => files.find((f) => f.filename === activeFilename) || files[0] || { filename: JAVA_LANG_META.defaultFile, content: '' },
     [files, activeFilename]
   );
 
-  const allowedLanguageOpts = useMemo(() => {
-    const allowed = task?.codingSpec?.allowedLanguages;
-    if (!Array.isArray(allowed) || allowed.length === 0) return LANG_OPTIONS;
-    const filtered = LANG_OPTIONS.filter((l) => allowed.includes(l.id));
-    return filtered.length > 0 ? filtered : LANG_OPTIONS;
-  }, [task]);
-
-  const handleLanguageChange = (nextLang) => {
-    if (isLockedSubmitted) return;
-    setLanguage(nextLang);
-    const meta = LANG_OPTIONS.find((l) => l.id === nextLang);
-    if (!meta) return;
-    const hasLangFile = files.find((f) => f.filename.endsWith(`.${meta.ext}`));
-    if (hasLangFile) {
-      setActiveFilename(hasLangFile.filename);
-    } else {
-      skipPasteDetectionRef.current = true;
-      const newFile = { filename: meta.defaultFile, content: DEFAULT_TEMPLATES[nextLang] || '' };
-      setFiles((prev) => [...prev, newFile]);
-      setActiveFilename(newFile.filename);
-      setTimeout(() => { skipPasteDetectionRef.current = false; }, 100);
-    }
-  };
-
   const handleCreateFile = (e) => {
     e.preventDefault();
-    const raw = newFilename.trim().replace(/[^a-zA-Z0-9._-]/g, '');
+    let raw = newFilename.trim().replace(/[^a-zA-Z0-9._-]/g, '');
     if (!raw || raw.length > 60) {
       return Swal.fire('Invalid Filename', 'Use letters, numbers, ".", "_", or "-".', 'warning');
     }
+    if (!raw.toLowerCase().endsWith('.java')) {
+      raw = `${raw.replace(/\.[^.]+$/, '')}.java`;
+    }
+    const className = raw.replace(/\.java$/i, '');
     if (files.some((f) => f.filename.toLowerCase() === raw.toLowerCase())) {
       return Swal.fire('Duplicate File', `A file named "${raw}" already exists.`, 'warning');
     }
     skipPasteDetectionRef.current = true;
-    setFiles((prev) => [...prev, { filename: raw, content: '' }]);
+    setFiles((prev) => [...prev, { filename: raw, content: `class ${className} {\n    \n}\n` }]);
     setActiveFilename(raw);
     setNewFilename('');
     setCreatingFile(false);
@@ -264,20 +274,21 @@ const StudentCodingIDE = () => {
     if (isLockedSubmitted) return;
     const res = await Swal.fire({
       icon: 'warning',
-      title: 'Reset to Starter Template?',
-      text: 'This replaces your current active file content with the default template.',
+      title: 'Reset to Java Starter Template?',
+      text: 'This replaces your current active file content with the default Main.java template.',
       showCancelButton: true,
       confirmButtonText: 'Reset File'
     });
     if (!res.isConfirmed) return;
-    const content = DEFAULT_TEMPLATES[language] || '';
     skipPasteDetectionRef.current = true;
-    setFiles((prev) => prev.map((f) => (f.filename === activeFile.filename ? { ...f, content } : f)));
+    setFiles((prev) => prev.map((f) => (f.filename === activeFile.filename ? { ...f, content: DEFAULT_JAVA_TEMPLATE } : f)));
     setTimeout(() => { skipPasteDetectionRef.current = false; }, 100);
   };
 
   const handleEditorMount = (editor, monaco) => {
     editorRef.current = editor;
+    completionDisposableRef.current?.dispose();
+    completionDisposableRef.current = registerJavaIdeCompletions(monaco);
 
     // Block Ctrl/Cmd + V, Ctrl/Cmd + C, Ctrl/Cmd + X, Shift + Insert inside Monaco
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyV, () => {
@@ -434,9 +445,13 @@ const StudentCodingIDE = () => {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#0f111a] flex flex-col items-center justify-center text-slate-300 gap-3">
-        <Loader2 size={32} className="animate-spin text-indigo-400" />
-        <p className="text-sm font-bold">Booting SRSMS Integrated Coding IDE...</p>
+      <div
+        className={`vscode-ide-root min-h-screen flex flex-col items-center justify-center gap-3 ${
+          isDarkIde ? 'bg-[#1e1e1e] text-[#cccccc]' : 'bg-[#f3f3f3] text-[#1f2937]'
+        }`}
+      >
+        <Loader2 size={32} className="animate-spin text-[#007acc]" />
+        <p className="text-sm font-semibold">Booting VS Code Integrated Java IDE...</p>
       </div>
     );
   }
@@ -448,9 +463,97 @@ const StudentCodingIDE = () => {
   const currentCaseResult = activeResults[selectedCaseIdx] || null;
   const currentSample = sampleCases[selectedCaseIdx] || null;
 
+  const timerInfo = (() => {
+    if (!task?.dueDate || isLockedSubmitted) return null;
+    const dueMs = new Date(task.dueDate).getTime();
+    if (Number.isNaN(dueMs)) return null;
+    const diffMs = dueMs - nowMs;
+    const isOverdue = diffMs <= 0;
+    const absSecs = Math.floor(Math.abs(diffMs) / 1000);
+    const days = Math.floor(absSecs / 86400);
+    const hrs = Math.floor((absSecs % 86400) / 3600);
+    const mins = Math.floor((absSecs % 3600) / 60);
+    const secs = absSecs % 60;
+    const clockStr = `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    const fullStr = days > 0 ? `${days}d ${clockStr}` : clockStr;
+    const overdueHrs = isOverdue ? Math.max(1, Math.ceil(Math.abs(diffMs) / 3600000)) : 0;
+    const isUrgent = !isOverdue && diffMs <= 15 * 60 * 1000;
+    return {
+      isOverdue,
+      isUrgent,
+      label: isOverdue ? `Overdue ${fullStr} (-${overdueHrs}m)` : `${fullStr} left`,
+      title: isOverdue
+        ? `Deadline passed (${overdueHrs} mark late penalty). Submit now to save your score.`
+        : `Time remaining before deadline (${new Date(task.dueDate).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })})`
+    };
+  })();
+
+  // Dedicated VS Code Dark+ / Light+ surface palette (completely independent of SRSMS shop themes)
+  const ui = isDarkIde
+    ? {
+        root: 'bg-[#1e1e1e] text-[#cccccc]',
+        titleBar: 'bg-[#181818] border-[#2b2b2b] text-[#cccccc]',
+        titleSubBtn: 'bg-[#2a2d2e] hover:bg-[#37373d] text-[#cccccc] border-[#3c3c3c]',
+        titleText: 'text-white',
+        pillMuted: 'bg-[#252526] text-[#9cdcfe] border-[#3c3c3c]',
+        pillSc: 'bg-[#252526] text-[#c586c0] border-[#3c3c3c]',
+        pillMarks: 'bg-[#2d2518] text-[#dcdcaa] border-[#524322]',
+        lockBadge: 'bg-[#252526] border-[#3c3c3c] text-[#9d9d9d]',
+        sidebar: 'bg-[#252526] border-[#2b2b2b]',
+        tabHeader: 'bg-[#252526] border-[#2b2b2b]',
+        tabActive: 'border-[#007acc] text-white bg-[#1e1e1e]',
+        tabInactive: 'border-transparent text-[#858585] hover:text-[#cccccc]',
+        card: 'bg-[#1e1e1e] border-[#333333]',
+        preBox: 'bg-[#141414] border-[#2b2b2b]',
+        heading: 'text-white',
+        muted: 'text-[#858585]',
+        bodyText: 'text-[#cccccc]',
+        proseMode: 'prose-invert text-[#cccccc]',
+        hoverItem: 'hover:bg-[#2a2d2e] hover:text-white text-[#9d9d9d]',
+        activeItem: 'bg-[#37373d] text-white border-[#007acc]',
+        editorTabsBg: 'bg-[#252526] border-[#2b2b2b]',
+        editorTabActive: 'bg-[#1e1e1e] text-white border-[#007acc]',
+        editorTabInactive: 'bg-[#2d2d2d]/70 text-[#969696] hover:text-white border-transparent',
+        dock: 'bg-[#1e1e1e] border-[#2b2b2b]',
+        termCanvas: 'bg-[#141414] border-[#2b2b2b]',
+        termText: 'text-[#cccccc]',
+        inputBox: 'bg-[#252526] border-[#3c3c3c] text-white',
+        saruBox: 'bg-[#252526] border-[#3c3c3c]'
+      }
+    : {
+        root: 'bg-[#ffffff] text-[#1f2937]',
+        titleBar: 'bg-[#f3f3f3] border-[#e2e8f0] text-[#1f2937]',
+        titleSubBtn: 'bg-[#ffffff] hover:bg-[#e5e7eb] text-[#1f2937] border-[#d1d5db]',
+        titleText: 'text-[#111827]',
+        pillMuted: 'bg-[#ffffff] text-[#0369a1] border-[#cbd5e1]',
+        pillSc: 'bg-[#ffffff] text-[#6d28d9] border-[#cbd5e1]',
+        pillMarks: 'bg-[#fffbeb] text-[#b45309] border-[#fde68a]',
+        lockBadge: 'bg-[#ffffff] border-[#cbd5e1] text-[#475569]',
+        sidebar: 'bg-[#f3f3f3] border-[#e2e8f0]',
+        tabHeader: 'bg-[#ececec] border-[#e2e8f0]',
+        tabActive: 'border-[#007acc] text-[#111827] bg-[#ffffff]',
+        tabInactive: 'border-transparent text-[#64748b] hover:text-[#111827]',
+        card: 'bg-[#ffffff] border-[#e2e8f0] shadow-xs',
+        preBox: 'bg-[#f8fafc] border-[#e2e8f0]',
+        heading: 'text-[#111827]',
+        muted: 'text-[#64748b]',
+        bodyText: 'text-[#334155]',
+        proseMode: 'text-[#334155]',
+        hoverItem: 'hover:bg-[#e5e7eb] hover:text-[#111827] text-[#475569]',
+        activeItem: 'bg-[#e0eef9] text-[#0f172a] border-[#007acc]',
+        editorTabsBg: 'bg-[#ececec] border-[#e2e8f0]',
+        editorTabActive: 'bg-[#ffffff] text-[#111827] border-[#007acc]',
+        editorTabInactive: 'bg-[#e5e7eb]/70 text-[#64748b] hover:text-[#111827] border-transparent',
+        dock: 'bg-[#f8fafc] border-[#e2e8f0]',
+        termCanvas: 'bg-[#ffffff] border-[#cbd5e1]',
+        termText: 'text-[#1e293b]',
+        inputBox: 'bg-[#ffffff] border-[#cbd5e1] text-[#111827]',
+        saruBox: 'bg-[#ffffff] border-[#cbd5e1]'
+      };
+
   return (
     <div
-      className="h-screen w-screen overflow-hidden flex flex-col bg-[#0d1017] text-slate-200 select-none"
+      className={`vscode-ide-root h-screen w-screen overflow-hidden flex flex-col select-none ${ui.root}`}
       onCopyCapture={(e) => {
         if (!isLockedSubmitted) {
           e.preventDefault();
@@ -482,111 +585,141 @@ const StudentCodingIDE = () => {
     >
       {/* Anti-Paste Live Toast */}
       {pasteAlert && (
-        <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-rose-600/95 text-white text-xs font-extrabold shadow-2xl border border-rose-400 flex items-center gap-2 animate-bounce">
+        <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg bg-rose-600 text-white text-xs font-bold shadow-2xl border border-rose-400 flex items-center gap-2 animate-bounce">
           <ShieldAlert size={15} />
           <span>{pasteAlert}</span>
         </div>
       )}
 
       {/* VS Code Top Title Bar */}
-      <header className="h-12 bg-[#161b26] border-b border-slate-800 px-3 flex items-center justify-between gap-2 shrink-0">
+      <div role="banner" className={`h-11 border-b px-3 flex items-center justify-between gap-2 shrink-0 ${ui.titleBar}`}>
         <div className="flex items-center gap-2.5 min-w-0">
           <button
+            type="button"
             onClick={() => navigate(location.state?.from || '/student/tasks')}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 transition-colors cursor-pointer shrink-0"
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs font-semibold transition-colors cursor-pointer shrink-0 ${ui.titleSubBtn}`}
+            title="Back to My Tasks"
           >
-            <ArrowLeft size={14} /> Tasks
+            <ArrowLeft size={13} /> Tasks
           </button>
           <div className="flex items-center gap-2 min-w-0">
-            <FileCode2 size={17} className="text-indigo-400 shrink-0" />
-            <h1 className="text-sm font-extrabold text-white truncate">{task?.title}</h1>
-            <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
+            <FileCode2 size={16} className="text-[#007acc] shrink-0" />
+            <h1 className={`text-[13px] font-bold truncate ${ui.titleText}`}>{task?.title}</h1>
+            <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
               codingSpec.difficulty === 'Hard'
-                ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
+                ? 'bg-rose-500/15 text-rose-500 border border-rose-500/30'
                 : codingSpec.difficulty === 'Easy'
-                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                  : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                  ? 'bg-emerald-500/15 text-emerald-500 border border-emerald-500/30'
+                  : 'bg-amber-500/15 text-amber-500 border border-amber-500/30'
             }`}>
               {codingSpec.difficulty || 'Medium'}
             </span>
           </div>
-          <div className="hidden lg:flex items-center gap-1.5 text-[10px] font-mono">
-            <span className="px-2 py-0.5 rounded bg-slate-800 text-cyan-300 border border-slate-700">
-              Target TC: {codingSpec.expectedTimeComplexity || 'O(N)'}
+          <div className="hidden lg:flex items-center gap-1.5 text-[11px] font-mono">
+            <span className={`px-2 py-0.5 rounded border ${ui.pillMuted}`}>
+              TC: {codingSpec.expectedTimeComplexity || 'O(N)'}
             </span>
-            <span className="px-2 py-0.5 rounded bg-slate-800 text-violet-300 border border-slate-700">
-              Target SC: {codingSpec.expectedSpaceComplexity || 'O(1)'}
+            <span className={`px-2 py-0.5 rounded border ${ui.pillSc}`}>
+              SC: {codingSpec.expectedSpaceComplexity || 'O(1)'}
             </span>
-            <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
+            <span className={`px-2 py-0.5 rounded border ${ui.pillMarks}`}>
               Max {task?.maxMarks || 10} Marks
             </span>
           </div>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <div className="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-[10px] font-mono text-slate-400">
-            <Lock size={11} className="text-rose-400" />
+          {timerInfo && (
+            <div
+              title={timerInfo.title}
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-mono font-bold tabular-nums ${
+                timerInfo.isOverdue
+                  ? 'bg-rose-500/15 text-rose-500 border-rose-500/40 animate-pulse'
+                  : timerInfo.isUrgent
+                    ? 'bg-amber-500/15 text-amber-500 border-amber-500/40'
+                    : (isDarkIde
+                        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                        : 'bg-emerald-50 text-emerald-700 border-emerald-300')
+              }`}
+            >
+              <Clock size={12} className="shrink-0" />
+              <span>{timerInfo.label}</span>
+            </div>
+          )}
+
+          <div className={`hidden xl:flex items-center gap-1.5 px-2.5 py-1 rounded border text-[11px] font-mono ${ui.lockBadge}`}>
+            <Lock size={11} className="text-rose-500" />
             <span>No Copy/Paste</span>
-            <span className="text-slate-600">|</span>
-            <span className="text-emerald-400">{keystrokeCount} keys</span>
+            <span className="opacity-40">|</span>
+            <span className="text-emerald-500 font-semibold">{keystrokeCount} keys</span>
           </div>
 
-          <select
-            value={language}
-            disabled={isLockedSubmitted}
-            onChange={(e) => handleLanguageChange(e.target.value)}
-            className="px-2.5 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-xs font-bold text-white cursor-pointer disabled:opacity-60"
+          <button
+            type="button"
+            onClick={toggleVsIdeTheme}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-semibold transition-colors cursor-pointer ${ui.titleSubBtn}`}
+            title={isDarkIde ? 'Switch to VS Code Light+ Theme' : 'Switch to VS Code Dark+ Theme'}
           >
-            {allowedLanguageOpts.map((l) => (
-              <option key={l.id} value={l.id}>{l.label}</option>
-            ))}
-          </select>
+            {isDarkIde ? <Sun size={13} className="text-amber-400" /> : <Moon size={13} className="text-indigo-600" />}
+            <span>{isDarkIde ? 'Light' : 'Dark'}</span>
+          </button>
+
+          <span className={`px-2.5 py-1 rounded-md border text-[11px] font-semibold flex items-center gap-1.5 ${ui.titleSubBtn}`}>
+            <FileCode2 size={13} className="text-[#007acc]" />
+            Java 21
+          </span>
 
           <button
+            type="button"
             onClick={handleRunTests}
             disabled={runningTests || submitting}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-extrabold transition-colors disabled:opacity-50 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-[#007acc] hover:bg-[#0062a3] text-white text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
           >
-            {runningTests ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />}
+            {runningTests ? <Loader2 size={13} className="animate-spin" /> : <Play size={12} />}
             Run Tests
           </button>
 
           {!isLockedSubmitted ? (
             <button
+              type="button"
               onClick={handleSubmitSolution}
               disabled={submitting || runningTests}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black shadow-lg shadow-emerald-600/20 transition-colors disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm transition-colors disabled:opacity-50 cursor-pointer"
             >
-              {submitting ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
-              {submitting ? 'Auto-Grading...' : 'Submit & Auto-Grade'}
+              {submitting ? <Loader2 size={13} className="animate-spin" /> : <Send size={12} />}
+              {submitting ? 'Grading...' : 'Submit'}
             </button>
           ) : (
-            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-xs font-black">
-              <Award size={14} />
-              Graded: {existingGrade?.marksObtained ?? 0}/{task?.maxMarks || 10}
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-500/15 text-emerald-500 border border-emerald-500/30 text-xs font-bold">
+              <Award size={13} />
+              {existingGrade?.marksObtained ?? 0}/{task?.maxMarks || 10}
             </span>
           )}
         </div>
-      </header>
+      </div>
 
       {/* Graded Banner when Submitted */}
       {isLockedSubmitted && existingGrade && (
-        <div className="px-4 py-2 bg-gradient-to-r from-emerald-950/90 via-slate-900 to-indigo-950/90 border-b border-emerald-500/30 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+        <div className={`px-4 py-1.5 border-b flex flex-wrap items-center justify-between gap-2 text-xs shrink-0 ${
+          isDarkIde
+            ? 'bg-emerald-950/60 border-emerald-500/30 text-slate-200'
+            : 'bg-emerald-50 border-emerald-200 text-slate-800'
+        }`}>
           <div className="flex items-center gap-2.5 flex-wrap">
-            <SaruAiAvatar size={20} />
-            <span className="font-black text-emerald-300">
+            <SaruAiAvatar size={18} />
+            <span className={`font-bold ${isDarkIde ? 'text-emerald-300' : 'text-emerald-700'}`}>
               SaRu AI Auto-Grade: {existingGrade.marksObtained} / {task?.maxMarks || 10} Marks
             </span>
-            <span className="text-slate-300">
+            <span className={ui.muted}>
               Passed {existingSubmission.codingResult?.passedTestCases || 0} / {existingSubmission.codingResult?.totalTestCases || 0} Test Cases
             </span>
             {existingSubmission.coinsAwarded > 0 && (
-              <span className="inline-flex items-center gap-1 text-amber-300 font-bold">
+              <span className="inline-flex items-center gap-1 text-amber-500 font-bold">
                 +{existingSubmission.coinsAwarded} <GoldCoinIcon size={12} /> • +{existingSubmission.xpAwarded || 0} XP
               </span>
             )}
           </div>
-          <span className="text-[11px] text-slate-400 truncate max-w-xl" title={existingGrade.feedback}>
+          <span className={`text-[11px] truncate max-w-xl ${ui.muted}`} title={existingGrade.feedback}>
             {existingGrade.feedback?.split('\n')[0]}
           </span>
         </div>
@@ -595,24 +728,22 @@ const StudentCodingIDE = () => {
       {/* Main Split Workspace */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
         {/* Left Pane: Problem Description & VS Code File Explorer */}
-        <aside className="w-[340px] lg:w-[380px] shrink-0 bg-[#11151f] border-r border-slate-800 flex flex-col min-h-0">
-          <div className="flex border-b border-slate-800 bg-[#151a26] shrink-0">
+        <aside className={`w-[340px] lg:w-[390px] shrink-0 border-r flex flex-col min-h-0 ${ui.sidebar}`}>
+          <div className={`flex border-b shrink-0 ${ui.tabHeader}`}>
             <button
+              type="button"
               onClick={() => setLeftTab('problem')}
-              className={`flex-1 py-2 text-xs font-extrabold flex items-center justify-center gap-1.5 border-b-2 transition-colors cursor-pointer ${
-                leftTab === 'problem'
-                  ? 'border-indigo-400 text-white bg-[#11151f]'
-                  : 'border-transparent text-slate-400 hover:text-slate-200'
+              className={`flex-1 py-2 text-xs font-semibold flex items-center justify-center gap-1.5 border-t-2 transition-colors cursor-pointer ${
+                leftTab === 'problem' ? ui.tabActive : ui.tabInactive
               }`}
             >
               <BookOpen size={13} /> Problem
             </button>
             <button
+              type="button"
               onClick={() => setLeftTab('explorer')}
-              className={`flex-1 py-2 text-xs font-extrabold flex items-center justify-center gap-1.5 border-b-2 transition-colors cursor-pointer ${
-                leftTab === 'explorer'
-                  ? 'border-indigo-400 text-white bg-[#11151f]'
-                  : 'border-transparent text-slate-400 hover:text-slate-200'
+              className={`flex-1 py-2 text-xs font-semibold flex items-center justify-center gap-1.5 border-t-2 transition-colors cursor-pointer ${
+                leftTab === 'explorer' ? ui.tabActive : ui.tabInactive
               }`}
             >
               <FolderOpen size={13} /> Explorer ({files.length})
@@ -620,52 +751,58 @@ const StudentCodingIDE = () => {
           </div>
 
           {leftTab === 'problem' ? (
-            <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs select-text">
+            <div className="flex-1 overflow-y-auto p-4 space-y-4 text-[13px] select-text">
               <div>
-                <h2 className="text-base font-black text-white">{task?.title}</h2>
+                <h2 className={`text-base font-bold leading-snug ${ui.heading}`}>{task?.title}</h2>
                 {task?.dueDate && (
-                  <p className="text-[11px] text-slate-400 mt-1 flex items-center gap-1">
-                    <Clock size={12} className="text-indigo-400" />
+                  <p className={`text-[11px] mt-1 flex items-center gap-1 ${ui.muted}`}>
+                    <Clock size={12} className="text-[#007acc]" />
                     Due: {new Date(task.dueDate).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}
                   </p>
                 )}
               </div>
 
               <div
-                className="prose prose-invert prose-sm max-w-none text-slate-300 leading-relaxed"
+                className={`prose prose-sm max-w-none leading-relaxed ${ui.proseMode}`}
                 dangerouslySetInnerHTML={{ __html: sanitizeTaskHtml(task?.description || '<p>Solve the coding task below.</p>') }}
               />
 
               {codingSpec.constraints && (
-                <div className="p-3 rounded-xl bg-slate-900/90 border border-slate-800 space-y-1">
-                  <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">Constraints</p>
-                  <pre className="font-mono text-[11px] text-amber-200 whitespace-pre-wrap">{codingSpec.constraints}</pre>
+                <div className={`p-3 rounded-lg border space-y-1 ${ui.card}`}>
+                  <p className={`text-[11px] font-bold uppercase tracking-wider ${ui.muted}`}>Constraints</p>
+                  <pre className={`font-mono text-xs whitespace-pre-wrap ${isDarkIde ? 'text-amber-300' : 'text-amber-700'}`}>
+                    {codingSpec.constraints}
+                  </pre>
                 </div>
               )}
 
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <p className="text-[11px] font-black uppercase tracking-wider text-slate-400">
+                  <p className={`text-[11px] font-bold uppercase tracking-wider ${ui.muted}`}>
                     Sample Test Cases ({sampleCases.length})
                   </p>
                   {hiddenCount > 0 && (
-                    <span className="text-[10px] font-bold text-indigo-300 bg-indigo-500/15 px-2 py-0.5 rounded-full border border-indigo-500/30">
-                      +{hiddenCount} Hidden Evaluation Cases
+                    <span className="text-[10px] font-semibold text-[#007acc] bg-[#007acc]/10 px-2 py-0.5 rounded border border-[#007acc]/25">
+                      +{hiddenCount} Hidden Cases
                     </span>
                   )}
                 </div>
                 {sampleCases.map((tc, i) => (
-                  <div key={i} className="p-3 rounded-xl bg-slate-900/90 border border-slate-800 space-y-1.5 font-mono text-[11px]">
-                    <p className="font-sans font-extrabold text-slate-300">Example {i + 1}</p>
+                  <div key={i} className={`p-3 rounded-lg border space-y-2 font-mono text-xs ${ui.card}`}>
+                    <p className={`font-sans text-xs font-bold ${ui.heading}`}>Example {i + 1}</p>
                     <div>
-                      <span className="text-slate-500">Input:</span>
-                      <pre className="mt-0.5 p-1.5 rounded bg-black/40 text-slate-200 whitespace-pre-wrap">{tc.input || '(empty)'}</pre>
+                      <span className={`font-sans text-[11px] font-semibold ${ui.muted}`}>Input</span>
+                      <pre className={`mt-1 p-2 rounded border whitespace-pre-wrap ${ui.preBox} ${ui.bodyText}`}>
+                        {tc.input || '(empty)'}
+                      </pre>
                     </div>
                     <div>
-                      <span className="text-slate-500">Expected Output:</span>
-                      <pre className="mt-0.5 p-1.5 rounded bg-black/40 text-emerald-300 whitespace-pre-wrap">{tc.expectedOutput}</pre>
+                      <span className={`font-sans text-[11px] font-semibold ${ui.muted}`}>Expected Output</span>
+                      <pre className={`mt-1 p-2 rounded border whitespace-pre-wrap ${ui.preBox} ${isDarkIde ? 'text-emerald-300' : 'text-emerald-700 font-semibold'}`}>
+                        {tc.expectedOutput}
+                      </pre>
                     </div>
-                    {tc.explanation && <p className="font-sans text-slate-400 pt-1">{tc.explanation}</p>}
+                    {tc.explanation && <p className={`font-sans text-xs pt-0.5 ${ui.muted}`}>{tc.explanation}</p>}
                   </div>
                 ))}
               </div>
@@ -673,12 +810,12 @@ const StudentCodingIDE = () => {
           ) : (
             <div className="flex-1 overflow-y-auto p-3 space-y-2">
               <div className="flex items-center justify-between px-1">
-                <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">WORKSPACE FILES</span>
+                <span className={`text-[10px] font-bold uppercase tracking-wider ${ui.muted}`}>JAVA WORKSPACE</span>
                 {!isLockedSubmitted && (
                   <button
                     type="button"
                     onClick={() => setCreatingFile((v) => !v)}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-600/20 hover:bg-indigo-600/40 text-indigo-300 text-[10px] font-bold cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#007acc]/15 hover:bg-[#007acc]/25 text-[#007acc] text-[11px] font-semibold cursor-pointer"
                   >
                     <Plus size={11} /> New File
                   </button>
@@ -686,16 +823,16 @@ const StudentCodingIDE = () => {
               </div>
 
               {creatingFile && (
-                <form onSubmit={handleCreateFile} className="flex gap-1.5 p-1.5 rounded-lg bg-slate-900 border border-indigo-500/40">
+                <form onSubmit={handleCreateFile} className={`flex gap-1.5 p-1.5 rounded-md border border-[#007acc]/50 ${ui.card}`}>
                   <input
                     type="text"
                     autoFocus
                     value={newFilename}
                     onChange={(e) => setNewFilename(e.target.value)}
-                    placeholder="e.g. helper.py or utils.cpp"
-                    className="flex-1 bg-transparent text-xs font-mono text-white focus:outline-none px-1"
+                    placeholder="e.g. Solution.java or Node.java"
+                    className={`flex-1 bg-transparent text-xs font-mono focus:outline-none px-1 ${ui.heading}`}
                   />
-                  <button type="submit" className="px-2 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-bold cursor-pointer">
+                  <button type="submit" className="px-2 py-0.5 rounded bg-[#007acc] text-white text-[10px] font-semibold cursor-pointer">
                     Add
                   </button>
                 </form>
@@ -708,14 +845,12 @@ const StudentCodingIDE = () => {
                     <div
                       key={f.filename}
                       onClick={() => setActiveFilename(f.filename)}
-                      className={`group flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-mono cursor-pointer transition-colors ${
-                        isActive
-                          ? 'bg-indigo-600/25 text-white border border-indigo-500/40'
-                          : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-200'
+                      className={`group flex items-center justify-between px-2.5 py-1.5 rounded border text-xs font-mono cursor-pointer transition-colors ${
+                        isActive ? ui.activeItem : `border-transparent ${ui.hoverItem}`
                       }`}
                     >
                       <span className="truncate flex items-center gap-2">
-                        <FileCode2 size={13} className={isActive ? 'text-indigo-400' : 'text-slate-500'} />
+                        <FileCode2 size={13} className={isActive ? 'text-[#007acc]' : ui.muted} />
                         {f.filename}
                       </span>
                       {!isLockedSubmitted && files.length > 1 && (
@@ -725,7 +860,7 @@ const StudentCodingIDE = () => {
                             e.stopPropagation();
                             handleDeleteFile(f.filename);
                           }}
-                          className="opacity-0 group-hover:opacity-100 text-slate-500 hover:text-rose-400 p-0.5 cursor-pointer"
+                          className="opacity-0 group-hover:opacity-100 text-rose-500 p-0.5 cursor-pointer"
                           title="Delete file"
                         >
                           <Trash2 size={12} />
@@ -740,7 +875,7 @@ const StudentCodingIDE = () => {
                 <button
                   type="button"
                   onClick={handleResetStarter}
-                  className="w-full mt-4 py-2 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 text-[11px] font-bold text-slate-300 flex items-center justify-center gap-1.5 cursor-pointer"
+                  className={`w-full mt-4 py-2 rounded-md border text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${ui.titleSubBtn}`}
                 >
                   <RotateCcw size={12} /> Reset Current File Template
                 </button>
@@ -752,21 +887,20 @@ const StudentCodingIDE = () => {
         {/* Right Area: Monaco Editor + Resizable/Docked Terminal & SaRu AI Panel */}
         <section className="flex-1 flex flex-col min-w-0 min-h-0">
           {/* Open Editor File Tabs */}
-          <div className="h-9 bg-[#151924] border-b border-slate-800 flex items-center justify-between px-2 shrink-0 overflow-x-auto">
-            <div className="flex items-center gap-1">
+          <div className={`h-9 border-b flex items-center justify-between px-2 shrink-0 overflow-x-auto ${ui.editorTabsBg}`}>
+            <div className="flex items-center h-full">
               {files.map((f) => {
                 const isActive = f.filename === activeFile.filename;
                 return (
                   <button
                     key={f.filename}
+                    type="button"
                     onClick={() => setActiveFilename(f.filename)}
-                    className={`px-3 py-1.5 text-xs font-mono flex items-center gap-1.5 border-t-2 transition-colors cursor-pointer ${
-                      isActive
-                        ? 'bg-[#0d1017] text-white border-indigo-400 font-bold'
-                        : 'text-slate-400 hover:text-slate-200 border-transparent'
-                    }`}
+                    className={`h-full px-3.5 text-xs font-mono flex items-center gap-1.5 border-t-2 border-r transition-colors cursor-pointer ${
+                      isDarkIde ? 'border-r-[#2b2b2b]' : 'border-r-[#e2e8f0]'
+                    } ${isActive ? `${ui.editorTabActive} font-semibold` : ui.editorTabInactive}`}
                   >
-                    <FileCode2 size={12} className={isActive ? 'text-indigo-400' : 'text-slate-500'} />
+                    <FileCode2 size={13} className={isActive ? 'text-[#007acc]' : ui.muted} />
                     {f.filename}
                   </button>
                 );
@@ -778,23 +912,23 @@ const StudentCodingIDE = () => {
                     setLeftTab('explorer');
                     setCreatingFile(true);
                   }}
-                  className="ml-1 p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
-                  title="New workspace file"
+                  className={`ml-1.5 p-1 rounded cursor-pointer ${ui.hoverItem}`}
+                  title="New Java file"
                 >
-                  <Plus size={13} />
+                  <Plus size={14} />
                 </button>
               )}
             </div>
-            <span className="text-[10px] font-mono text-slate-500 px-2 hidden sm:inline">
-              UTF-8 • {detectMonacoLanguage(activeFile.filename).toUpperCase()} • Auto-Saved
+            <span className={`text-[11px] font-mono px-2 hidden md:inline ${ui.muted}`}>
+              Emmet: sout • psvm • fori • sc • list • map • stack • sb
             </span>
           </div>
 
-          {/* Monaco Code Editor */}
+          {/* Monaco Code Editor (isolated light/dark VS Code theme) */}
           <div className="flex-1 min-h-0 relative">
             <Editor
               height="100%"
-              theme="vs-dark"
+              theme={isDarkIde ? 'vs-dark' : 'vs'}
               path={activeFile.filename}
               language={detectMonacoLanguage(activeFile.filename)}
               value={activeFile.content}
@@ -803,6 +937,8 @@ const StudentCodingIDE = () => {
               options={{
                 readOnly: isLockedSubmitted,
                 fontSize: 14,
+                fontFamily: '"JetBrains Mono", "Fira Code", Menlo, Monaco, Consolas, monospace',
+                fontLigatures: true,
                 minimap: { enabled: false },
                 automaticLayout: true,
                 scrollBeyondLastLine: false,
@@ -810,31 +946,42 @@ const StudentCodingIDE = () => {
                 tabSize: 4,
                 contextmenu: false,
                 dropIntoEditor: { enabled: false },
-                quickSuggestions: true,
-                suggestOnTriggerCharacters: true
+                quickSuggestions: { other: true, comments: false, strings: false },
+                quickSuggestionsDelay: 40,
+                suggestOnTriggerCharacters: true,
+                tabCompletion: 'on',
+                acceptSuggestionOnEnter: 'on',
+                acceptSuggestionOnCommitCharacter: true,
+                snippetSuggestions: 'top',
+                suggestSelection: 'first',
+                autoClosingBrackets: 'always',
+                autoClosingQuotes: 'always',
+                autoIndent: 'full',
+                formatOnType: true
               }}
             />
           </div>
 
           {/* Bottom VS Code Integrated Dock: Test Cases / Terminal / SaRu AI Complexity */}
-          <div className="h-[250px] lg:h-[270px] bg-[#11151f] border-t border-slate-800 flex flex-col shrink-0">
-            <div className="h-9 bg-[#151924] border-b border-slate-800 px-3 flex items-center justify-between shrink-0">
-              <div className="flex items-center gap-4">
+          <div className={`h-[245px] lg:h-[265px] border-t flex flex-col shrink-0 ${ui.dock}`}>
+            <div className={`h-9 border-b px-3 flex items-center justify-between shrink-0 ${ui.tabHeader}`}>
+              <div className="flex items-center gap-5 h-full">
                 <button
+                  type="button"
                   onClick={() => setBottomTab('testcases')}
-                  className={`py-2 text-xs font-extrabold border-b-2 flex items-center gap-1.5 cursor-pointer ${
+                  className={`h-full text-xs font-semibold border-b-2 flex items-center gap-1.5 cursor-pointer ${
                     bottomTab === 'testcases'
-                      ? 'border-indigo-400 text-white'
-                      : 'border-transparent text-slate-400 hover:text-slate-200'
+                      ? `border-[#007acc] ${ui.heading}`
+                      : `border-transparent ${ui.muted}`
                   }`}
                 >
-                  <CheckCircle2 size={13} className="text-emerald-400" />
+                  <CheckCircle2 size={13} className="text-emerald-500" />
                   Test Cases
                   {execReport && execReport.compiled && (
-                    <span className={`px-1.5 py-0.2 rounded text-[10px] font-black ${
+                    <span className={`px-1.5 py-0.2 rounded text-[10px] font-bold ${
                       execReport.passedCount === execReport.totalCount
-                        ? 'bg-emerald-500/20 text-emerald-300'
-                        : 'bg-rose-500/20 text-rose-300'
+                        ? 'bg-emerald-500/15 text-emerald-500'
+                        : 'bg-rose-500/15 text-rose-500'
                     }`}>
                       {execReport.passedCount}/{execReport.totalCount}
                     </span>
@@ -842,23 +989,25 @@ const StudentCodingIDE = () => {
                 </button>
 
                 <button
+                  type="button"
                   onClick={() => setBottomTab('terminal')}
-                  className={`py-2 text-xs font-extrabold border-b-2 flex items-center gap-1.5 cursor-pointer ${
+                  className={`h-full text-xs font-semibold border-b-2 flex items-center gap-1.5 cursor-pointer ${
                     bottomTab === 'terminal'
-                      ? 'border-indigo-400 text-white'
-                      : 'border-transparent text-slate-400 hover:text-slate-200'
+                      ? `border-[#007acc] ${ui.heading}`
+                      : `border-transparent ${ui.muted}`
                   }`}
                 >
-                  <TerminalIcon size={13} className="text-cyan-400" />
+                  <TerminalIcon size={13} className="text-[#007acc]" />
                   Terminal
                 </button>
 
                 <button
+                  type="button"
                   onClick={() => setBottomTab('saru')}
-                  className={`py-2 text-xs font-extrabold border-b-2 flex items-center gap-1.5 cursor-pointer ${
+                  className={`h-full text-xs font-semibold border-b-2 flex items-center gap-1.5 cursor-pointer ${
                     bottomTab === 'saru'
-                      ? 'border-indigo-400 text-white'
-                      : 'border-transparent text-slate-400 hover:text-slate-200'
+                      ? `border-[#007acc] ${ui.heading}`
+                      : `border-transparent ${ui.muted}`
                   }`}
                 >
                   <SaruAiAvatar size={15} />
@@ -866,8 +1015,8 @@ const StudentCodingIDE = () => {
                   {saruAnalysis && (
                     <span className={`px-1.5 py-0.2 rounded text-[10px] font-mono font-bold ${
                       saruAnalysis.meetsExpectedTC && saruAnalysis.meetsExpectedSC
-                        ? 'bg-emerald-500/20 text-emerald-300'
-                        : 'bg-amber-500/20 text-amber-300'
+                        ? 'bg-emerald-500/15 text-emerald-500'
+                        : 'bg-amber-500/15 text-amber-500'
                     }`}>
                       {saruAnalysis.timeComplexity} • {saruAnalysis.spaceComplexity}
                     </span>
@@ -880,8 +1029,8 @@ const StudentCodingIDE = () => {
                   <button
                     type="button"
                     onClick={() => setShowStdinBox((v) => !v)}
-                    className={`px-2 py-0.5 rounded text-[10px] font-bold border cursor-pointer ${
-                      showStdinBox ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-slate-800 text-slate-300 border-slate-700'
+                    className={`px-2 py-0.5 rounded text-[10px] font-semibold border cursor-pointer ${
+                      showStdinBox ? 'bg-[#007acc] text-white border-[#007acc]' : ui.titleSubBtn
                     }`}
                   >
                     {showStdinBox ? 'Hide STDIN' : 'Custom STDIN'}
@@ -890,14 +1039,14 @@ const StudentCodingIDE = () => {
                     type="button"
                     onClick={() => handleExecuteTerminal('run')}
                     disabled={terminalBusy}
-                    className="px-2.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-extrabold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    className="px-2.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
                   >
                     <Play size={10} /> Run
                   </button>
                   <button
                     type="button"
                     onClick={() => setTerminalHistory([])}
-                    className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[10px] font-bold cursor-pointer"
+                    className={`px-2 py-0.5 rounded border text-[10px] font-semibold cursor-pointer ${ui.titleSubBtn}`}
                   >
                     Clear
                   </button>
@@ -910,11 +1059,15 @@ const StudentCodingIDE = () => {
               {bottomTab === 'testcases' && (
                 <div className="space-y-2.5">
                   {execReport && !execReport.compiled ? (
-                    <div className="p-3 rounded-xl bg-rose-950/60 border border-rose-500/40 space-y-1">
-                      <p className="font-extrabold text-rose-300 flex items-center gap-1.5">
+                    <div className={`p-3 rounded-lg border space-y-1 ${
+                      isDarkIde ? 'bg-rose-950/50 border-rose-500/40' : 'bg-rose-50 border-rose-200'
+                    }`}>
+                      <p className={`font-bold flex items-center gap-1.5 ${isDarkIde ? 'text-rose-300' : 'text-rose-700'}`}>
                         <XCircle size={14} /> Compilation Error
                       </p>
-                      <pre className="font-mono text-[11px] text-rose-200 whitespace-pre-wrap">{execReport.compileError}</pre>
+                      <pre className={`font-mono text-[11px] whitespace-pre-wrap ${isDarkIde ? 'text-rose-200' : 'text-rose-800'}`}>
+                        {execReport.compileError}
+                      </pre>
                     </div>
                   ) : (
                     <>
@@ -925,23 +1078,24 @@ const StudentCodingIDE = () => {
                           return (
                             <button
                               key={idx}
+                              type="button"
                               onClick={() => setSelectedCaseIdx(idx)}
-                              className={`px-3 py-1 rounded-lg font-mono text-[11px] font-bold flex items-center gap-1.5 border cursor-pointer ${
+                              className={`px-3 py-1 rounded-md font-mono text-[11px] font-semibold flex items-center gap-1.5 border cursor-pointer ${
                                 selectedCaseIdx === idx
-                                  ? 'bg-slate-800 text-white border-indigo-400'
-                                  : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'
+                                  ? ui.activeItem
+                                  : ui.card
                               }`}
                             >
-                              {hasRun && (passed ? <CheckCircle2 size={12} className="text-emerald-400" /> : <XCircle size={12} className="text-rose-400" />)}
+                              {hasRun && (passed ? <CheckCircle2 size={12} className="text-emerald-500" /> : <XCircle size={12} className="text-rose-500" />)}
                               Case {idx + 1}
                               {hasRun && activeResults[idx]?.runtimeMs !== undefined && (
-                                <span className="text-[9px] text-slate-400">({activeResults[idx].runtimeMs}ms)</span>
+                                <span className={`text-[10px] ${ui.muted}`}>({activeResults[idx].runtimeMs}ms)</span>
                               )}
                             </button>
                           );
                         })}
                         {hiddenCount > 0 && (
-                          <span className="text-[11px] text-slate-400 ml-auto">
+                          <span className={`text-[11px] ml-auto ${ui.muted}`}>
                             +{hiddenCount} hidden test cases evaluated upon submission
                           </span>
                         )}
@@ -949,23 +1103,31 @@ const StudentCodingIDE = () => {
 
                       {(currentCaseResult || currentSample) && (
                         <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 font-mono text-[11px]">
-                          <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800">
-                            <p className="text-[10px] font-sans font-bold text-slate-400 mb-1">INPUT</p>
-                            <pre className="text-slate-200 whitespace-pre-wrap">{(currentCaseResult?.input ?? currentSample?.input) || '(empty)'}</pre>
+                          <div className={`p-2.5 rounded-lg border ${ui.card}`}>
+                            <p className={`text-[10px] font-sans font-bold uppercase mb-1 ${ui.muted}`}>Input</p>
+                            <pre className={`whitespace-pre-wrap ${ui.bodyText}`}>
+                              {(currentCaseResult?.input ?? currentSample?.input) || '(empty)'}
+                            </pre>
                           </div>
-                          <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800">
-                            <p className="text-[10px] font-sans font-bold text-slate-400 mb-1">EXPECTED OUTPUT</p>
-                            <pre className="text-emerald-300 whitespace-pre-wrap">{currentCaseResult?.expectedOutput ?? currentSample?.expectedOutput ?? ''}</pre>
+                          <div className={`p-2.5 rounded-lg border ${ui.card}`}>
+                            <p className={`text-[10px] font-sans font-bold uppercase mb-1 ${ui.muted}`}>Expected Output</p>
+                            <pre className={`whitespace-pre-wrap ${isDarkIde ? 'text-emerald-300' : 'text-emerald-700 font-semibold'}`}>
+                              {currentCaseResult?.expectedOutput ?? currentSample?.expectedOutput ?? ''}
+                            </pre>
                           </div>
-                          <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800">
-                            <p className="text-[10px] font-sans font-bold text-slate-400 mb-1">
-                              YOUR OUTPUT {currentCaseResult ? `(${currentCaseResult.status})` : ''}
+                          <div className={`p-2.5 rounded-lg border ${ui.card}`}>
+                            <p className={`text-[10px] font-sans font-bold uppercase mb-1 ${ui.muted}`}>
+                              Your Output {currentCaseResult ? `(${currentCaseResult.status})` : ''}
                             </p>
                             {currentCaseResult?.stderr ? (
-                              <pre className="text-rose-300 whitespace-pre-wrap">{currentCaseResult.stderr}</pre>
+                              <pre className="text-rose-500 whitespace-pre-wrap">{currentCaseResult.stderr}</pre>
                             ) : (
-                              <pre className={`${currentCaseResult?.passed ? 'text-emerald-300' : 'text-amber-200'} whitespace-pre-wrap`}>
-                                {currentCaseResult ? (currentCaseResult.actualOutput || '(no output)') : 'Click "Run Tests" to see output'}
+                              <pre className={`${
+                                currentCaseResult?.passed
+                                  ? (isDarkIde ? 'text-emerald-300' : 'text-emerald-700 font-semibold')
+                                  : (isDarkIde ? 'text-amber-300' : 'text-amber-700')
+                              } whitespace-pre-wrap`}>
+                                {currentCaseResult ? (currentCaseResult.actualOutput || '(no output)') : 'Click "Run Tests" to execute'}
                               </pre>
                             )}
                           </div>
@@ -979,30 +1141,30 @@ const StudentCodingIDE = () => {
               {bottomTab === 'terminal' && (
                 <div className="h-full flex flex-col gap-2 font-mono text-[11px]">
                   {showStdinBox && (
-                    <div className="flex items-start gap-2 bg-slate-900 border border-slate-700 rounded-lg p-2 shrink-0">
-                      <span className="text-[10px] font-bold text-indigo-300 uppercase pt-1">STDIN:</span>
+                    <div className={`flex items-start gap-2 border rounded-md p-2 shrink-0 ${ui.card}`}>
+                      <span className="text-[10px] font-bold text-[#007acc] uppercase pt-1">STDIN:</span>
                       <textarea
                         rows={2}
                         value={terminalStdin}
                         onChange={(e) => setTerminalStdin(e.target.value)}
                         placeholder="Enter program STDIN lines here before running..."
-                        className="flex-1 bg-black/40 text-slate-100 rounded p-1.5 text-[11px] focus:outline-none resize-none"
+                        className={`flex-1 rounded p-1.5 text-[11px] focus:outline-none resize-none ${ui.preBox} ${ui.heading}`}
                       />
                     </div>
                   )}
 
-                  <div className="flex-1 overflow-y-auto bg-black/50 rounded-xl border border-slate-800 p-2.5 space-y-1">
+                  <div className={`flex-1 overflow-y-auto rounded-lg border p-2.5 space-y-1 ${ui.termCanvas}`}>
                     {terminalHistory.map((item, i) => (
                       <pre
                         key={i}
                         className={`whitespace-pre-wrap break-words ${
                           item.type === 'cmd'
-                            ? 'text-cyan-300 font-bold'
+                            ? 'text-[#007acc] font-bold'
                             : item.type === 'stderr'
-                              ? 'text-rose-400'
+                              ? 'text-rose-500'
                               : item.type === 'info'
-                                ? 'text-slate-500 italic'
-                                : 'text-emerald-200'
+                                ? ui.muted
+                                : (isDarkIde ? 'text-emerald-300' : 'text-emerald-700')
                         }`}
                       >
                         {item.text}
@@ -1016,9 +1178,9 @@ const StudentCodingIDE = () => {
                       e.preventDefault();
                       handleExecuteTerminal();
                     }}
-                    className="flex items-center gap-2 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 shrink-0"
+                    className={`flex items-center gap-2 border rounded-md px-2.5 py-1.5 shrink-0 ${ui.inputBox}`}
                   >
-                    <span className="text-emerald-400 font-bold select-none">student@srsms:~/workspace$</span>
+                    <span className="text-emerald-500 font-bold select-none">student@srsms:~/workspace$</span>
                     <input
                       type="text"
                       value={terminalCmd}
@@ -1036,10 +1198,10 @@ const StudentCodingIDE = () => {
                           setTerminalCmd(nextIdx === -1 ? '' : cmdHistory[nextIdx]);
                         }
                       }}
-                      placeholder={`Type command (e.g. run, ls, python3 ${activeFile.filename}) and press Enter...`}
-                      className="flex-1 bg-transparent text-white focus:outline-none"
+                      placeholder={`Type command (e.g. run, ls, javac ${activeFile.filename}, java Main) and press Enter...`}
+                      className={`flex-1 bg-transparent focus:outline-none ${ui.heading}`}
                     />
-                    {terminalBusy && <Loader2 size={13} className="animate-spin text-indigo-400" />}
+                    {terminalBusy && <Loader2 size={13} className="animate-spin text-[#007acc]" />}
                   </form>
                 </div>
               )}
@@ -1047,46 +1209,48 @@ const StudentCodingIDE = () => {
               {bottomTab === 'saru' && (
                 <div>
                   {!saruAnalysis ? (
-                    <div className="p-4 rounded-xl bg-slate-900 border border-slate-800 flex items-center gap-3 text-slate-400">
+                    <div className={`p-4 rounded-lg border flex items-center gap-3 ${ui.saruBox} ${ui.muted}`}>
                       <SaruAiAvatar size={28} />
                       <div>
-                        <p className="font-bold text-slate-200">SaRu AI Complexity &amp; Approach Coach</p>
+                        <p className={`font-bold ${ui.heading}`}>SaRu AI Complexity &amp; Approach Coach</p>
                         <p className="text-[11px]">Run your code or execute a terminal run to compute live Time Complexity, Space Complexity, and Mentor optimal approach hints.</p>
                       </div>
                     </div>
                   ) : (
                     <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
-                      <div className="p-3 rounded-xl bg-slate-900 border border-slate-800 space-y-1">
+                      <div className={`p-3 rounded-lg border space-y-1 ${ui.card}`}>
                         <div className="flex items-center justify-between">
-                          <span className="text-[10px] font-black uppercase text-slate-400">Time Complexity</span>
-                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-                            saruAnalysis.meetsExpectedTC ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'
+                          <span className={`text-[10px] font-bold uppercase ${ui.muted}`}>Time Complexity</span>
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                            saruAnalysis.meetsExpectedTC ? 'bg-emerald-500/15 text-emerald-500' : 'bg-amber-500/15 text-amber-500'
                           }`}>
                             {saruAnalysis.meetsExpectedTC ? 'Matches Target' : `Target: ${saruAnalysis.expectedTimeComplexity}`}
                           </span>
                         </div>
-                        <p className="text-xl font-black font-mono text-cyan-300">{saruAnalysis.timeComplexity}</p>
-                        <p className="text-[11px] text-slate-400">{saruAnalysis.timeExplanation}</p>
+                        <p className="text-xl font-bold font-mono text-[#007acc]">{saruAnalysis.timeComplexity}</p>
+                        <p className={`text-[11px] ${ui.muted}`}>{saruAnalysis.timeExplanation}</p>
                       </div>
 
-                      <div className="p-3 rounded-xl bg-slate-900 border border-slate-800 space-y-1">
+                      <div className={`p-3 rounded-lg border space-y-1 ${ui.card}`}>
                         <div className="flex items-center justify-between">
-                          <span className="text-[10px] font-black uppercase text-slate-400">Space Complexity</span>
-                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-                            saruAnalysis.meetsExpectedSC ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'
+                          <span className={`text-[10px] font-bold uppercase ${ui.muted}`}>Space Complexity</span>
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                            saruAnalysis.meetsExpectedSC ? 'bg-emerald-500/15 text-emerald-500' : 'bg-amber-500/15 text-amber-500'
                           }`}>
                             {saruAnalysis.meetsExpectedSC ? 'Matches Target' : `Target: ${saruAnalysis.expectedSpaceComplexity}`}
                           </span>
                         </div>
-                        <p className="text-xl font-black font-mono text-violet-300">{saruAnalysis.spaceComplexity}</p>
-                        <p className="text-[11px] text-slate-400">{saruAnalysis.spaceExplanation}</p>
+                        <p className="text-xl font-bold font-mono text-violet-500">{saruAnalysis.spaceComplexity}</p>
+                        <p className={`text-[11px] ${ui.muted}`}>{saruAnalysis.spaceExplanation}</p>
                       </div>
 
-                      <div className="p-3 rounded-xl bg-gradient-to-br from-indigo-950/70 to-slate-900 border border-indigo-500/35 space-y-1.5">
-                        <p className="text-[10px] font-black uppercase text-indigo-300 flex items-center gap-1.5">
+                      <div className={`p-3 rounded-lg border space-y-1.5 ${
+                        isDarkIde ? 'bg-[#1a2234] border-[#2f4570]' : 'bg-sky-50 border-sky-200'
+                      }`}>
+                        <p className="text-[10px] font-bold uppercase text-[#007acc] flex items-center gap-1.5">
                           <Sparkles size={12} /> SaRu AI • Mentor Optimal Coaching
                         </p>
-                        <p className="text-xs text-slate-200 leading-relaxed">{saruAnalysis.recommendation}</p>
+                        <p className={`text-xs leading-relaxed ${ui.bodyText}`}>{saruAnalysis.recommendation}</p>
                       </div>
                     </div>
                   )}
@@ -1094,6 +1258,22 @@ const StudentCodingIDE = () => {
               )}
             </div>
           </div>
+
+          {/* Authentic VS Code Status Bar */}
+          <footer className="h-6 bg-[#007acc] text-white px-3 flex items-center justify-between text-[11px] font-medium shrink-0">
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="inline-flex items-center gap-1 font-semibold">
+                <TerminalSquare size={12} /> SRSMS VS Code
+              </span>
+              <span className="opacity-85 hidden sm:inline">Java 21 (JDK 21)</span>
+              <span className="opacity-85 truncate hidden md:inline">{activeFile.filename}</span>
+            </div>
+            <div className="flex items-center gap-3 shrink-0">
+              <span className="opacity-90 hidden sm:inline">UTF-8 • Spaces: 4</span>
+              <span className="opacity-90">{isDarkIde ? 'Dark+ Theme' : 'Light+ Theme'}</span>
+              <span className="font-semibold">Emmet: Tab</span>
+            </div>
+          </footer>
         </section>
       </div>
     </div>

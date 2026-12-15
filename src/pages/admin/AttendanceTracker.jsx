@@ -157,7 +157,13 @@ const AttendanceTracker = () => {
     attendanceData.forEach(log => {
       if (log.date && log.date <= todayStr) {
         if (!batchStartStr || log.date >= batchStartStr) {
-          datesSet.add(log.date);
+          const isScheduledOrWorked =
+            log.status !== 'Leave' ||
+            Boolean(log.onsiteAllocated || log.wfhAllocated) ||
+            (log.totalSeconds || 0) > 0;
+          if (isScheduledOrWorked) {
+            datesSet.add(log.date);
+          }
         }
       }
     });

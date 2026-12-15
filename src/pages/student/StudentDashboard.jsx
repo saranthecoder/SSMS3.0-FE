@@ -1042,19 +1042,28 @@ const StudentDashboard = () => {
 
             {/* Check-In Access Not Granted Banner */}
 
-            {/* Daily Mobile Collection Gate Status */}
-            {checkInAccess?.mobileCollection?.enforced && (() => {
+            {/* Daily Mobile Collection Gate Status (On-Site Only — never shown for WFH) */}
+            {checkInAccess?.mobileCollection?.enforced &&
+              (sessionActive ? currentAccessType : checkInAccess?.accessType) !== 'wfh' &&
+              (() => {
               const mc = checkInAccess.mobileCollection;
-              const isCleared = mc.status === 'deposited' || mc.status === 'not_brought_approved';
+              const isCleared = mc.status === 'deposited' || mc.status === 'not_brought_approved' || Boolean(mc.initialCheckInGranted) || (mc.depositCount || 0) >= 1;
+              const needsRedepositAction = mc.status === 'released_for_break';
               return (
                 <div className={`relative z-10 rounded-2xl p-3 mb-3 border backdrop-blur-md flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-white ${
-                  isCleared
+                  mc.status === 'deposited' || mc.status === 'not_brought_approved'
                     ? 'bg-emerald-500/20 border-emerald-300/40'
+                    : needsRedepositAction
+                    ? 'bg-indigo-500/25 border-indigo-300/40'
                     : 'bg-amber-500/20 border-amber-300/40'
                 }`}>
                   <div className="flex items-center gap-2.5 min-w-0">
                     <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
-                      isCleared ? 'bg-emerald-400/30 text-emerald-100' : 'bg-amber-400/30 text-amber-100'
+                      mc.status === 'deposited' || mc.status === 'not_brought_approved'
+                        ? 'bg-emerald-400/30 text-emerald-100'
+                        : needsRedepositAction
+                        ? 'bg-indigo-400/30 text-indigo-100'
+                        : 'bg-amber-400/30 text-amber-100'
                     }`}>
                       <Smartphone size={16} />
                     </div>
@@ -1062,11 +1071,13 @@ const StudentDashboard = () => {
                       <p className="text-xs font-extrabold leading-tight">
                         Daily Mobile Collection:{' '}
                         {mc.status === 'deposited'
-                          ? 'Deposited (Confirmed)'
+                          ? (mc.depositCount > 1 ? `Re-Deposited (Round #${mc.depositCount})` : 'Deposited (Confirmed)')
                           : mc.status === 'not_brought_approved'
                           ? 'Mobile Not Brought (Admin Approved)'
+                          : mc.status === 'released_for_break'
+                          ? 'Released for Lunch (Scan & Re-Deposit After Break)'
                           : mc.status === 'awaiting_deposit'
-                          ? 'Awaiting Front-Bench Confirmation'
+                          ? (isCleared ? 'Re-Deposit Scanned — Drop at Bench (Workload Continues)' : 'Awaiting Front-Bench Confirmation')
                           : mc.status === 'not_brought_pending'
                           ? 'Mobile Not Brought (Admin Pending)'
                           : mc.status === 'not_brought_rejected'
@@ -1078,12 +1089,12 @@ const StudentDashboard = () => {
                       </p>
                     </div>
                   </div>
-                  {!isCleared && (
+                  {(!isCleared || needsRedepositAction) && (
                     <Link
                       to="/student/mobile-collection"
                       className="px-3 py-1.5 rounded-xl bg-white text-slate-900 hover:bg-amber-50 text-[11px] font-black flex items-center gap-1.5 shrink-0 shadow-sm"
                     >
-                      <QrCode size={13} /> Scan QR / Status
+                      <QrCode size={13} /> {needsRedepositAction ? 'Scan QR to Re-Deposit' : 'Scan QR / Status'}
                     </Link>
                   )}
                 </div>
@@ -1246,11 +1257,14 @@ const StudentDashboard = () => {
         {(() => {
           const validMockScores = mockScores.filter(s => s.mockDriveId);
           const latestMock = validMockScores[0];
+          const rawMockPct = Number(latestMock?.percentage || 0);
+          const maxMockM = Number(latestMock?.mockDriveId?.maxMarks || 0);
+          const computedMockPct = maxMockM > 0 ? ((Number(latestMock?.totalMarks || 0) / maxMockM) * 100) : 0;
           const latestMockPct = latestMock
             ? Math.round(
-                (latestMock.percentage && Number(latestMock.percentage) > 0)
-                  ? Number(latestMock.percentage)
-                  : (latestMock.mockDriveId?.maxMarks ? ((Number(latestMock.totalMarks || 0) / Number(latestMock.mockDriveId.maxMarks)) * 100) : 0)
+                (rawMockPct > 1 || (rawMockPct > 0 && computedMockPct <= 2))
+                  ? rawMockPct
+                  : (computedMockPct > 0 ? computedMockPct : rawMockPct)
               )
             : 0;
           return (

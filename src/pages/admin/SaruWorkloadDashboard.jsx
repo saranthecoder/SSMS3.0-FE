@@ -253,9 +253,22 @@ const SaruWorkloadDashboard = () => {
     if (!Number.isFinite(sh) || !Number.isFinite(eh)) return '';
     const diffMins = (eh * 60 + em) - (sh * 60 + sm);
     if (diffMins <= 0) return 'End Time must be after Start Time';
-    const fmt = (p) => `${Number(((diffMins * p) / 6000).toFixed(1))}h`;
-    return `100%: ${fmt(100)} • 75%: ${fmt(75)} • 50%: ${fmt(50)} • 25%: ${fmt(25)}`;
-  }, [customStartTime, customEndTime]);
+    const taskCount = selectedSourceTaskIds.length;
+    if (taskCount > 0) {
+      const maxDayMins = Math.max(5, 23 * 60 + 59 - (sh * 60 + sm));
+      const basePerTaskMins = diffMins / taskCount;
+      const fmtTask = (p) => {
+        const allocatedCount = Math.min(taskCount, Math.ceil((taskCount * p) / 100));
+        const rawSlotMins = Math.round(basePerTaskMins * (100 / p));
+        const cappedSlotMins = Math.min(rawSlotMins, Math.floor(maxDayMins / Math.max(1, allocatedCount)));
+        return cappedSlotMins >= 60
+          ? `${Number((cappedSlotMins / 60).toFixed(1))}h`
+          : `${cappedSlotMins}m`;
+      };
+      return `Per-Task Deadline (Inverse %): 100%: ${fmtTask(100)} • 75%: ${fmtTask(75)} • 50%: ${fmtTask(50)} • 25%: ${fmtTask(25)}`;
+    }
+    return 'Per-Task Deadline Scaling (Inverse %): 100%: 1.0× • 75%: 1.33× • 50%: 2.0× • 25%: 4.0×';
+  }, [customStartTime, customEndTime, selectedSourceTaskIds.length]);
 
   const handlePreviewSplitLoad = async () => {
     if (!plannerBatchId) {
@@ -754,7 +767,7 @@ const SaruWorkloadDashboard = () => {
                         <Clock size={13} /> Start &amp; End Time
                       </div>
                       <div className={`text-[10px] mt-0.5 ${scheduleMode === 'custom_window' ? 'text-indigo-100' : 'text-slate-400'}`}>
-                        Scale chosen window by student %
+                        Lower workload % gets longer deadline/task
                       </div>
                     </button>
 
@@ -774,7 +787,7 @@ const SaruWorkloadDashboard = () => {
                         <TrendingUp size={13} /> Workload Hours %
                       </div>
                       <div className={`text-[10px] mt-0.5 ${scheduleMode === 'workload_hours' ? 'text-indigo-100' : 'text-slate-400'}`}>
-                        Use daily/batch hours by student %
+                        Scale batch hours inversely per task by %
                       </div>
                     </button>
                   </div>
@@ -810,8 +823,8 @@ const SaruWorkloadDashboard = () => {
 
                   <div className="px-2.5 py-1.5 rounded-lg bg-indigo-500/10 border border-indigo-500/20 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
                     {scheduleMode === 'custom_window'
-                      ? `Tier Windows: ${customWindowSpanLabel}`
-                      : `Starts at ${customStartTime} IST — allocates 100% / 75% / 50% / 25% of configured Daily/Batch Workload Hours.`}
+                      ? customWindowSpanLabel
+                      : `Starts at ${customStartTime} IST — higher % gives tighter per-task deadlines; lower % gives fewer tasks & longer per-task deadlines.`}
                   </div>
                 </div>
 

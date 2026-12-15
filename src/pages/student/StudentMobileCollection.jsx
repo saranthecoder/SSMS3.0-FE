@@ -6,7 +6,7 @@ import Swal from 'sweetalert2';
 import {
   Smartphone, QrCode, Camera, CameraOff, Upload, CheckCircle2, Clock,
   AlertTriangle, ShieldCheck, XCircle, Loader2, History, ArrowRight, Lock,
-  Sparkles, RefreshCw, KeyRound
+  Sparkles, RefreshCw, KeyRound, Utensils
 } from 'lucide-react';
 import Loader from '../../components/Loader';
 import { useAuth } from '../../context/AuthContext';
@@ -15,8 +15,14 @@ const STATUS_DISPLAY = {
   deposited: {
     label: 'Deposited (Verified at Front Bench)',
     color: 'emerald',
-    desc: 'Physical mobile submission confirmed by Mentor/Admin. Daily On-Site check-in is enabled.',
+    desc: 'Physical mobile submission confirmed by Mentor/Admin. Daily On-Site attendance continues uninterrupted.',
     icon: CheckCircle2
+  },
+  released_for_break: {
+    label: 'Mobile Released for Lunch / Break (Re-Deposit Required)',
+    color: 'sky',
+    desc: 'Your mobile was released for lunch/break. Scan today\'s QR code again when returning and drop your phone at the front bench (your morning On-Site workload continues — no duplicate check-in needed).',
+    icon: Utensils
   },
   awaiting_deposit: {
     label: 'Awaiting Deposit',
@@ -590,8 +596,17 @@ const StudentMobileCollection = ({ standaloneScan = false }) => {
   const effectiveStatus = record?.status || 'not_submitted';
   const meta = STATUS_DISPLAY[effectiveStatus] || STATUS_DISPLAY.not_submitted;
   const StatusIcon = meta.icon;
-  const isCleared = effectiveStatus === 'deposited' || effectiveStatus === 'not_brought_approved';
-  const canScanOrRequest = !record || effectiveStatus === 'not_brought_rejected';
+  const isWfhOnlyToday = statusData?.accessType === 'wfh';
+  const isInitialCleared = Boolean(
+    record?.initialCheckInGranted ||
+    (record?.depositCount || 0) >= 1 ||
+    effectiveStatus === 'deposited' ||
+    effectiveStatus === 'not_brought_approved'
+  );
+  const isCleared = isInitialCleared;
+  const isRedepositRound = effectiveStatus === 'released_for_break' || (effectiveStatus === 'awaiting_deposit' && (record?.depositCount || 0) >= 1);
+  const canScanOrRequest = !isWfhOnlyToday && (!record || effectiveStatus === 'not_brought_rejected' || effectiveStatus === 'released_for_break');
+  const showNotBroughtCard = !isWfhOnlyToday && effectiveStatus !== 'released_for_break' && (record?.depositCount || 0) === 0;
 
   const colorClasses = {
     emerald: 'bg-emerald-500/15 border-emerald-500/35 text-emerald-700 dark:text-emerald-300',
@@ -646,6 +661,22 @@ const StudentMobileCollection = ({ standaloneScan = false }) => {
         </div>
 
         {/* Today's Live Status Banner */}
+        {isWfhOnlyToday ? (
+          <div className="rounded-3xl p-5 sm:p-6 border bg-sky-500/15 border-sky-500/35 text-sky-700 dark:text-sky-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 rounded-2xl bg-white/60 dark:bg-black/25 shrink-0">
+                <ShieldCheck size={22} />
+              </div>
+              <div>
+                <p className="text-[11px] font-black uppercase tracking-wider opacity-80">WFH Schedule Today</p>
+                <h2 className="text-lg font-black">No Mobile Deposit Required for WFH</h2>
+                <p className="text-xs opacity-90 mt-0.5 leading-relaxed">
+                  Daily front-bench mobile submission is required only for initial On-Site check-in access. You can check in directly for WFH on your dashboard.
+                </p>
+              </div>
+            </div>
+          </div>
+        ) : (
         <div className={`rounded-3xl p-5 sm:p-6 border ${colorClasses} space-y-3`}>
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-start gap-3">
@@ -653,7 +684,16 @@ const StudentMobileCollection = ({ standaloneScan = false }) => {
                 <StatusIcon size={22} />
               </div>
               <div>
-                <p className="text-[11px] font-black uppercase tracking-wider opacity-80">Today&apos;s Mobile Status</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-[11px] font-black uppercase tracking-wider opacity-80">Today&apos;s Mobile Status</p>
+                  {record?.depositCount > 0 && (
+                    <span className="px-2 py-0.5 rounded-full bg-white/60 dark:bg-black/30 text-[10px] font-black">
+                      {isRedepositRound && effectiveStatus === 'awaiting_deposit'
+                        ? `Re-Deposit Round #${record.depositCount + 1}`
+                        : `Completed Rounds: ${record.depositCount}`}
+                    </span>
+                  )}
+                </div>
                 <h2 className="text-lg font-black">{meta.label}</h2>
                 <p className="text-xs opacity-90 mt-0.5 leading-relaxed">{meta.desc}</p>
               </div>
@@ -662,7 +702,7 @@ const StudentMobileCollection = ({ standaloneScan = false }) => {
             <div className="shrink-0 flex items-center gap-2">
               {isCleared ? (
                 <span className="px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-black flex items-center gap-1.5 shadow-sm">
-                  <Sparkles size={14} /> Check-In Enabled
+                  <Sparkles size={14} /> {effectiveStatus === 'released_for_break' || (effectiveStatus === 'awaiting_deposit' && isInitialCleared) ? 'Morning Check-In Active' : 'Check-In Enabled'}
                 </span>
               ) : restriction?.enforced ? (
                 <span className="px-3.5 py-2 rounded-xl bg-rose-600 text-white text-xs font-black flex items-center gap-1.5 shadow-sm">
@@ -709,16 +749,19 @@ const StudentMobileCollection = ({ standaloneScan = false }) => {
             </div>
           )}
         </div>
+        )}
 
-        {/* Scanner + Mobile Not Brought Section (Shown until physically deposited / approved) */}
+        {/* Scanner + Mobile Not Brought Section (Shown for initial deposit or post-lunch re-deposit) */}
         {canScanOrRequest && (
-          <div className={`grid grid-cols-1 ${standaloneScan ? '' : 'lg:grid-cols-12'} gap-6`}>
+          <div className={`grid grid-cols-1 ${standaloneScan || !showNotBroughtCard ? '' : 'lg:grid-cols-12'} gap-6`}>
             {/* QR Scanner Card */}
-            <div className={`${standaloneScan ? '' : 'lg:col-span-7 glass-panel border border-slate-200/70 dark:border-white/10'} rounded-3xl p-5 sm:p-6 space-y-4`}>
+            <div className={`${standaloneScan || !showNotBroughtCard ? '' : 'lg:col-span-7 glass-panel border border-slate-200/70 dark:border-white/10'} ${!showNotBroughtCard && !standaloneScan ? 'glass-panel border border-slate-200/70 dark:border-white/10' : ''} rounded-3xl p-5 sm:p-6 space-y-4`}>
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <QrCode size={18} className="text-emerald-500" />
-                  <h3 className="font-black text-base">Scan Daily Classroom QR Code</h3>
+                  <h3 className="font-black text-base">
+                    {isRedepositRound ? `Scan Classroom QR for Round #${(record?.depositCount || 1) + 1} Re-Deposit` : 'Scan Daily Classroom QR Code'}
+                  </h3>
                 </div>
                 {session?.isActive ? (
                   <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500 text-[11px] font-black">
@@ -814,7 +857,8 @@ const StudentMobileCollection = ({ standaloneScan = false }) => {
               </div>
             </div>
 
-            {/* Mobile Not Brought Card */}
+            {/* Mobile Not Brought Card (Only shown before morning Cycle 1 clearance) */}
+            {showNotBroughtCard && (
             <div className={`${standaloneScan ? '' : 'lg:col-span-5 glass-panel border border-slate-200/70 dark:border-white/10'} rounded-3xl p-5 sm:p-6 flex flex-col justify-between space-y-4`}>
               <div className="space-y-3">
                 <div className="flex items-center gap-2">
@@ -839,6 +883,7 @@ const StudentMobileCollection = ({ standaloneScan = false }) => {
                 <AlertTriangle size={16} /> Request &ldquo;Mobile Not Brought&rdquo; Approval
               </button>
             </div>
+            )}
           </div>
         )}
 

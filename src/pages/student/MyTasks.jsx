@@ -1569,12 +1569,14 @@ const MyTasks = () => {
                   <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
                     {task.codingSpec?.totalTestCases || (task.codingSpec?.testCases?.length || 0)} Test Case(s) • No Copy/Paste • Live SaRu AI Complexity &amp; Auto-Grading
                   </p>
-                  <button
-                    onClick={() => navigate(`/student/coding-ide/${task._id}`, { state: { from: '/student/tasks' } })}
+                  <a
+                    href={`/student/coding-ide/${task._id}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
                     className="flex items-center gap-2 text-white bg-gradient-to-r from-slate-900 to-indigo-700 hover:from-indigo-700 hover:to-slate-900 px-3.5 py-2 text-xs rounded-xl w-max transition-all font-extrabold shadow-md cursor-pointer"
                   >
                     <ExternalLink size={14} /> {isSubmitted ? 'View IDE Submission & Grade' : 'Open Integrated Coding IDE'}
-                  </button>
+                  </a>
                 </div>
               ) : (
                 <div className="mb-6 flex flex-col gap-2 flex-1">
@@ -1605,9 +1607,14 @@ const MyTasks = () => {
                     </span>
                   </div>
                 ) : task.taskType === 'coding' ? (
-                  <button onClick={() => navigate(`/student/coding-ide/${task._id}`, { state: { from: '/student/tasks' } })} className="bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 text-white font-bold py-2 px-5 text-sm rounded-xl flex items-center gap-2 shadow-lg shadow-indigo-500/25 transition-all hover:-translate-y-0.5 whitespace-nowrap cursor-pointer">
+                  <a
+                    href={`/student/coding-ide/${task._id}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 text-white font-bold py-2 px-5 text-sm rounded-xl flex items-center gap-2 shadow-lg shadow-indigo-500/25 transition-all hover:-translate-y-0.5 whitespace-nowrap cursor-pointer"
+                  >
                     <ExternalLink size={16} /> {submission?.status === 'resubmit' ? 'Open IDE & Resubmit' : 'Solve in Coding IDE'}
-                  </button>
+                  </a>
                 ) : (
                   <button onClick={() => handleOpenSubmitModal(task)} className="bg-gradient-to-r from-primary-500 to-theme-accent hover:from-primary-600 hover:to-theme-accent text-white font-bold py-2 px-5 text-sm rounded-xl flex items-center gap-2 shadow-lg shadow-theme-primary/30 transition-all hover:-translate-y-0.5 whitespace-nowrap cursor-pointer">
                     <Upload size={18} /> {submission?.status === 'resubmit' ? 'Resubmit Task' : 'View & Submit'}

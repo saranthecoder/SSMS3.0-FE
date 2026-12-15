@@ -7,7 +7,7 @@ import {
   Smartphone, QrCode, RefreshCw, CheckCircle2, Clock, AlertTriangle, Users,
   ShieldCheck, ShieldAlert, Search, Maximize2, Minimize2, Pause, Play,
   History, Download, Eye, Undo2, CheckSquare, Square, Lock, Unlock, XCircle,
-  Loader2, Sparkles, Copy, Check
+  Loader2, Sparkles, Copy, Check, Utensils
 } from 'lucide-react';
 import Loader from '../../components/Loader';
 import ClusterBadge from '../../components/ClusterBadge';
@@ -18,6 +18,11 @@ const STATUS_META = {
     label: 'Deposited',
     badgeClass: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
     icon: CheckCircle2
+  },
+  released_for_break: {
+    label: 'Released (Lunch / Break)',
+    badgeClass: 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/30',
+    icon: Utensils
   },
   awaiting_deposit: {
     label: 'Awaiting Deposit',
@@ -108,6 +113,7 @@ const MobileCollectionDashboard = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedStudentIds, setSelectedStudentIds] = useState([]);
   const [confirmingBulk, setConfirmingBulk] = useState(false);
+  const [releasingLunch, setReleasingLunch] = useState(false);
   const [confirmingRowId, setConfirmingRowId] = useState('');
   const [reviewingId, setReviewingId] = useState('');
   const [auditModalRecord, setAuditModalRecord] = useState(null);
@@ -377,16 +383,18 @@ const MobileCollectionDashboard = () => {
 
   const handleConfirmSingle = async (student) => {
     try {
+      const isRedeposit = Boolean(student.record?.initialCheckInGranted || (student.record?.depositCount || 0) >= 1);
+      const nextRound = (student.record?.depositCount || 0) + 1;
       const result = await Swal.fire({
-        title: 'Confirm Physical Mobile Submission',
-        html: `<p class="text-sm text-slate-600 mb-2">Confirm that <strong>${student.name}</strong> (${student.rollNumber || 'No Roll'}) handed over their mobile phone at the front bench.</p>`,
+        title: isRedeposit ? `Confirm Round #${nextRound} Re-Deposit` : 'Confirm Physical Mobile Submission',
+        html: `<p class="text-sm text-slate-600 mb-2">Confirm that <strong>${student.name}</strong> (${student.rollNumber || 'No Roll'}) handed over their mobile phone at the front bench.${isRedeposit ? '<br/><span class="text-xs font-semibold text-indigo-600">Post-lunch re-deposit: morning On-Site workload continues without issuing a second check-in.</span>' : '<br/><span class="text-xs font-semibold text-emerald-600">Morning On-Site deposit: initial Check-In access will be enabled automatically.</span>'}</p>`,
         input: 'text',
         inputLabel: 'Bench Slot / Device Tag (Optional)',
         inputPlaceholder: 'e.g., Tray A - Slot 14',
         inputValue: student.record?.deviceTag || '',
         icon: 'question',
         showCancelButton: true,
-        confirmButtonText: 'Confirm Deposit & Enable Check-In',
+        confirmButtonText: isRedeposit ? `Confirm Re-Deposit #${nextRound}` : 'Confirm Deposit & Enable Check-In',
         confirmButtonColor: '#10b981'
       });
       if (!result.isConfirmed) return;
@@ -396,14 +404,14 @@ const MobileCollectionDashboard = () => {
         ? { recordId: student.record._id, deviceTag: result.value }
         : { batchId, studentId: student.studentId, deviceTag: result.value };
 
-      await axios.post('/mobile-collection/confirm-deposit', payload);
+      const { data } = await axios.post('/mobile-collection/confirm-deposit', payload);
       await fetchLiveDashboard(true);
       Swal.fire({
         toast: true,
         position: 'top-end',
         icon: 'success',
         title: `${student.name} marked Deposited`,
-        text: 'Daily On-Site check-in enabled.',
+        text: data?.redepositCount > 0 ? 'Post-lunch re-deposit confirmed (workload continues).' : 'Daily On-Site check-in enabled.',
         showConfirmButton: false,
         timer: 2500
       });
@@ -419,11 +427,12 @@ const MobileCollectionDashboard = () => {
   };
 
   const handleBulkConfirm = async () => {
-    if (selectedStudentIds.length === 0) return;
+    const confirmTargetIds = selectedNonDepositedIds;
+    if (confirmTargetIds.length === 0) return;
     try {
       const confirm = await Swal.fire({
-        title: `Confirm ${selectedStudentIds.length} Mobile Submission(s)?`,
-        text: 'Only confirm after physically receiving their mobile phones at the front bench. Their daily check-in will be enabled.',
+        title: `Confirm ${confirmTargetIds.length} Mobile Submission(s)?`,
+        text: 'Morning Round #1 deposits enable initial On-Site check-in automatically. Post-lunch Round #2+ re-deposits continue the existing workload without setting check-in again.',
         icon: 'warning',
         showCancelButton: true,
         confirmButtonText: 'Confirm All Selected',
@@ -432,17 +441,17 @@ const MobileCollectionDashboard = () => {
       if (!confirm.isConfirmed) return;
 
       setConfirmingBulk(true);
-      await axios.post('/mobile-collection/confirm-deposit', {
+      const { data } = await axios.post('/mobile-collection/confirm-deposit', {
         batchId,
-        studentIds: selectedStudentIds
+        studentIds: confirmTargetIds
       });
       setSelectedStudentIds([]);
       await fetchLiveDashboard(true);
       Swal.fire({
         icon: 'success',
         title: 'Deposits Confirmed',
-        text: 'Physical mobile submissions confirmed and daily check-in unlocked.',
-        timer: 2500,
+        text: data?.message || 'Physical mobile submissions confirmed.',
+        timer: 2600,
         showConfirmButton: false
       });
     } catch (err) {
@@ -453,6 +462,56 @@ const MobileCollectionDashboard = () => {
       });
     } finally {
       setConfirmingBulk(false);
+    }
+  };
+
+  const handleReleaseForLunch = async (explicitRecordIds = null) => {
+    const targetRecordIds = Array.isArray(explicitRecordIds) && explicitRecordIds.length > 0
+      ? explicitRecordIds
+      : selectedDepositedRecordIds;
+    const isAllHeld = targetRecordIds.length === 0;
+    const countLabel = isAllHeld ? counts.deposited : targetRecordIds.length;
+    if (!countLabel) return;
+
+    try {
+      const prompt = await Swal.fire({
+        title: isAllHeld ? `Release All ${countLabel} Mobile(s) for Lunch?` : `Release ${countLabel} Selected Mobile(s) for Lunch?`,
+        html: `<p class="text-sm text-slate-600 mb-2">Students will take their mobiles for lunch/break and re-scan the QR to deposit again upon return.<br/><strong class="text-indigo-600">Their ongoing On-Site attendance &amp; workload will continue undisturbed.</strong></p>`,
+        input: 'text',
+        inputLabel: 'Break / Release Note (Optional)',
+        inputValue: 'Lunch Break',
+        icon: 'question',
+        showCancelButton: true,
+        confirmButtonText: 'Release Mobiles for Lunch',
+        confirmButtonColor: '#4f46e5'
+      });
+      if (!prompt.isConfirmed) return;
+
+      setReleasingLunch(true);
+      const { data } = await axios.post('/mobile-collection/release', {
+        batchId,
+        mode: 'lunch_break',
+        releaseAllDeposited: isAllHeld,
+        ...(isAllHeld ? {} : { recordIds: targetRecordIds }),
+        note: prompt.value || 'Lunch Break'
+      });
+      setSelectedStudentIds([]);
+      await fetchLiveDashboard(true);
+      Swal.fire({
+        icon: 'success',
+        title: 'Mobiles Released for Lunch',
+        text: data?.message || 'Students can re-scan the QR code when returning from lunch.',
+        timer: 2600,
+        showConfirmButton: false
+      });
+    } catch (err) {
+      Swal.fire({
+        icon: 'error',
+        title: 'Lunch Release Failed',
+        text: err.response?.data?.message || 'Unable to release deposited mobiles.'
+      });
+    } finally {
+      setReleasingLunch(false);
     }
   };
 
@@ -509,7 +568,8 @@ const MobileCollectionDashboard = () => {
     try {
       await axios.post('/mobile-collection/mark-returned', {
         batchId,
-        recordIds
+        recordIds,
+        mode: 'final_return'
       });
       await fetchLiveDashboard(true);
       Swal.fire({
@@ -571,23 +631,55 @@ const MobileCollectionDashboard = () => {
   };
 
   const studentsList = useMemo(() => liveData?.students || [], [liveData]);
-  const counts = liveData?.counts || {
-    totalStudents: 0,
-    deposited: 0,
-    awaitingDeposit: 0,
-    notBrought: 0,
-    notBroughtPending: 0,
-    notBroughtApproved: 0,
-    notBroughtRejected: 0,
-    notScanned: 0,
-    returned: 0
-  };
+  const counts = (() => {
+    const base = liveData?.counts || {
+      totalStudents: 0,
+      deposited: 0,
+      releasedForBreak: 0,
+      awaitingDeposit: 0,
+      notBrought: 0,
+      notBroughtPending: 0,
+      notBroughtApproved: 0,
+      notBroughtRejected: 0,
+      notScanned: 0,
+      returned: 0
+    };
+    const list = studentsList;
+    if (list.length === 0) {
+      return { ...base, pendingBench: (base.notScanned || 0) + (base.releasedForBreak || 0) };
+    }
+    let deposited = 0;
+    let releasedForBreak = 0;
+    let awaitingDeposit = 0;
+    let notBrought = 0;
+    let notScanned = 0;
+    for (let i = 0; i < list.length; i += 1) {
+      const st = String(list[i]?.status || 'not_scanned');
+      if (st === 'deposited') deposited += 1;
+      else if (st === 'released_for_break') releasedForBreak += 1;
+      else if (st === 'awaiting_deposit') awaitingDeposit += 1;
+      else if (st.startsWith('not_brought')) notBrought += 1;
+      else notScanned += 1;
+    }
+    return {
+      ...base,
+      totalStudents: list.length,
+      deposited,
+      releasedForBreak,
+      awaitingDeposit,
+      notBrought,
+      notScanned,
+      pendingBench: notScanned + releasedForBreak
+    };
+  })();
 
   const filteredStudents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return studentsList.filter(s => {
       if (statusFilter === 'awaiting_deposit' && s.status !== 'awaiting_deposit') return false;
       if (statusFilter === 'deposited' && s.status !== 'deposited') return false;
+      if (statusFilter === 'released_for_break' && s.status !== 'released_for_break') return false;
+      if (statusFilter === 'pending_bench' && s.status !== 'not_scanned' && s.status !== 'released_for_break') return false;
       if (statusFilter === 'not_brought' && !s.status.startsWith('not_brought')) return false;
       if (statusFilter === 'not_scanned' && s.status !== 'not_scanned') return false;
       if (!q) return true;
@@ -600,16 +692,34 @@ const MobileCollectionDashboard = () => {
     });
   }, [studentsList, statusFilter, searchQuery]);
 
-  const selectableAwaiting = useMemo(
-    () => filteredStudents.filter(s => s.status !== 'deposited' && !s.status.startsWith('not_brought_approved')),
+  const selectableRows = useMemo(
+    () => filteredStudents.filter(s => s.status !== 'not_brought_approved'),
     [filteredStudents]
   );
 
+  const { selectedNonDepositedIds, selectedDepositedRecordIds } = useMemo(() => {
+    const set = new Set(selectedStudentIds.map(String));
+    const nonDeposited = [];
+    const depositedRecIds = [];
+    for (const s of studentsList) {
+      if (!set.has(String(s.studentId))) continue;
+      if (s.status === 'deposited' && s.record?._id) {
+        depositedRecIds.push(s.record._id);
+      } else if (s.status !== 'deposited' && s.status !== 'not_brought_approved') {
+        nonDeposited.push(s.studentId);
+      }
+    }
+    return {
+      selectedNonDepositedIds: nonDeposited,
+      selectedDepositedRecordIds: depositedRecIds
+    };
+  }, [studentsList, selectedStudentIds]);
+
   const toggleSelectAll = () => {
-    if (selectedStudentIds.length === selectableAwaiting.length && selectableAwaiting.length > 0) {
+    if (selectedStudentIds.length === selectableRows.length && selectableRows.length > 0) {
       setSelectedStudentIds([]);
     } else {
-      setSelectedStudentIds(selectableAwaiting.map(s => s.studentId));
+      setSelectedStudentIds(selectableRows.map(s => s.studentId));
     }
   };
 
@@ -741,7 +851,11 @@ const MobileCollectionDashboard = () => {
           <div className="flex items-baseline justify-between gap-2 mt-1">
             <p className="text-xl sm:text-2xl font-black text-emerald-600 dark:text-emerald-300 leading-none">{counts.deposited}</p>
             <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-              {counts.returned > 0 ? `${counts.returned} returned` : 'Confirmed'}
+              {counts.releasedForBreak > 0
+                ? `${counts.releasedForBreak} on lunch`
+                : counts.returned > 0
+                  ? `${counts.returned} returned`
+                  : 'Held at bench'}
             </p>
           </div>
         </div>
@@ -781,18 +895,22 @@ const MobileCollectionDashboard = () => {
         </div>
 
         <div
-          onClick={() => { setActiveTab('live'); setStatusFilter('not_scanned'); }}
+          onClick={() => { setActiveTab('live'); setStatusFilter('pending_bench'); }}
           className={`glass-panel rounded-xl px-3.5 py-2.5 border cursor-pointer transition-all hover:-translate-y-0.5 col-span-2 sm:col-span-1 ${
-            statusFilter === 'not_scanned' && activeTab === 'live' ? 'ring-2 ring-slate-500 border-slate-400/40' : 'border-slate-200/70 dark:border-white/10'
+            (statusFilter === 'pending_bench' || statusFilter === 'not_scanned') && activeTab === 'live' ? 'ring-2 ring-slate-500 border-slate-400/40' : 'border-slate-200/70 dark:border-white/10'
           }`}
         >
           <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            <span>Not Scanned</span>
+            <span>Not at Bench</span>
             <Smartphone size={14} />
           </div>
           <div className="flex items-baseline justify-between gap-2 mt-1">
-            <p className="text-xl sm:text-2xl font-black text-slate-700 dark:text-slate-200 leading-none">{counts.notScanned}</p>
-            <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">Pending</p>
+            <p className="text-xl sm:text-2xl font-black text-slate-700 dark:text-slate-200 leading-none">{counts.pendingBench ?? counts.notScanned}</p>
+            <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+              {counts.releasedForBreak > 0
+                ? `${counts.notScanned} scan • ${counts.releasedForBreak} lunch`
+                : 'Not Scanned'}
+            </p>
           </div>
         </div>
       </div>
@@ -971,27 +1089,56 @@ const MobileCollectionDashboard = () => {
                 </p>
               </div>
 
-              {selectedStudentIds.length > 0 && (
-                <button
-                  type="button"
-                  onClick={handleBulkConfirm}
-                  disabled={confirmingBulk}
-                  className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black flex items-center gap-1.5 shadow-md cursor-pointer disabled:opacity-60 shrink-0"
-                >
-                  {confirmingBulk ? <Loader2 size={13} className="animate-spin" /> : <CheckCircle2 size={13} />}
-                  Confirm Deposit ({selectedStudentIds.length})
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {selectedNonDepositedIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleBulkConfirm}
+                    disabled={confirmingBulk}
+                    className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black flex items-center gap-1.5 shadow-md cursor-pointer disabled:opacity-60 shrink-0"
+                  >
+                    {confirmingBulk ? <Loader2 size={13} className="animate-spin" /> : <CheckCircle2 size={13} />}
+                    Confirm Deposit ({selectedNonDepositedIds.length})
+                  </button>
+                )}
+
+                {selectedDepositedRecordIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handleReleaseForLunch(selectedDepositedRecordIds)}
+                    disabled={releasingLunch}
+                    className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black flex items-center gap-1.5 shadow-md cursor-pointer disabled:opacity-60 shrink-0"
+                  >
+                    {releasingLunch ? <Loader2 size={13} className="animate-spin" /> : <Utensils size={13} />}
+                    Release Selected ({selectedDepositedRecordIds.length})
+                  </button>
+                )}
+
+                {counts.deposited > 0 && selectedDepositedRecordIds.length === 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handleReleaseForLunch(null)}
+                    disabled={releasingLunch}
+                    className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black flex items-center gap-1.5 shadow-md cursor-pointer disabled:opacity-60 shrink-0"
+                    title="Release all currently deposited mobiles for lunch/break (students re-scan QR on return; workload continues)"
+                  >
+                    {releasingLunch ? <Loader2 size={13} className="animate-spin" /> : <Utensils size={13} />}
+                    Release for Lunch ({counts.deposited})
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* Filter & Search Bar */}
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1">
                 {[
-                  { id: 'all', label: `All (${studentsList.length})` },
+                  { id: 'all', label: `All (${counts.totalStudents})` },
+                  { id: 'pending_bench', label: `Not at Bench (${counts.pendingBench ?? counts.notScanned})` },
                   { id: 'awaiting_deposit', label: `Awaiting (${counts.awaitingDeposit})` },
-                  { id: 'not_brought', label: `Not Brought (${counts.notBrought})` },
                   { id: 'deposited', label: `Deposited (${counts.deposited})` },
+                  { id: 'released_for_break', label: `Lunch Released (${counts.releasedForBreak || 0})`, highlight: (counts.releasedForBreak || 0) > 0 },
+                  { id: 'not_brought', label: `Not Brought (${counts.notBrought})` },
                   { id: 'not_scanned', label: `Not Scanned (${counts.notScanned})` }
                 ].map(tab => (
                   <button
@@ -1004,7 +1151,9 @@ const MobileCollectionDashboard = () => {
                     className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-all ${
                       statusFilter === tab.id
                         ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-sm'
-                        : 'bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 hover:bg-slate-200/70'
+                        : tab.highlight
+                          ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-400/40 hover:bg-amber-500/25'
+                          : 'bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 hover:bg-slate-200/70'
                     }`}
                   >
                     {tab.label}
@@ -1041,9 +1190,9 @@ const MobileCollectionDashboard = () => {
                         type="button"
                         onClick={toggleSelectAll}
                         className="text-slate-500 hover:text-emerald-600 cursor-pointer"
-                        title="Select all awaiting/pending"
+                        title="Select visible students"
                       >
-                        {selectedStudentIds.length > 0 && selectedStudentIds.length === selectableAwaiting.length
+                        {selectedStudentIds.length > 0 && selectedStudentIds.length === selectableRows.length
                           ? <CheckSquare size={16} className="text-emerald-600" />
                           : <Square size={16} />}
                       </button>
@@ -1065,8 +1214,11 @@ const MobileCollectionDashboard = () => {
                     const meta = STATUS_META[s.status] || STATUS_META.not_scanned;
                     const StatusIcon = meta.icon;
                     const rec = s.record;
-                    const canSelect = s.status !== 'deposited' && s.status !== 'not_brought_approved';
+                    const canSelect = s.status !== 'not_brought_approved';
                     const isSelected = selectedStudentIds.includes(s.studentId);
+                    const depositRounds = Number(rec?.depositCount || 0);
+                    const nextRoundNum = depositRounds + 1;
+                    const isRedepositAwaiting = s.status === 'awaiting_deposit' && depositRounds >= 1;
 
                     return (
                       <tr key={s.studentId} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors">
@@ -1110,6 +1262,15 @@ const MobileCollectionDashboard = () => {
                             <StatusIcon size={12} />
                             {meta.label}
                           </span>
+                          {(depositRounds > 0 || isRedepositAwaiting) && (
+                            <span className="inline-block ml-1 px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 text-[10px] font-bold">
+                              {isRedepositAwaiting
+                                ? `Re-Deposit #${nextRoundNum}`
+                                : depositRounds > 1
+                                  ? `Round #${depositRounds} (Re-Deposited)`
+                                  : 'Round #1 (Morning)'}
+                            </span>
+                          )}
                           {rec?.deviceTag && (
                             <p className="text-[11px] font-mono text-indigo-600 dark:text-indigo-300">
                               Slot/Tag: {rec.deviceTag}
@@ -1117,16 +1278,18 @@ const MobileCollectionDashboard = () => {
                           )}
                           {rec?.returnedAt && (
                             <p className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
-                              Returned @ {formatISTTime(rec.returnedAt)}
+                              {s.status === 'released_for_break' ? 'Lunch Release @' : 'Returned @'} {formatISTTime(rec.returnedAt)}
                             </p>
                           )}
                           {s.isCheckedInActive ? (
                             <span className="inline-block px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
                               Checked-In Live
                             </span>
-                          ) : (s.status === 'deposited' || s.status === 'not_brought_approved') ? (
+                          ) : (s.status === 'deposited' || s.status === 'not_brought_approved' || rec?.initialCheckInGranted) ? (
                             <span className="inline-block px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
-                              Check-In Enabled
+                              {s.status === 'released_for_break' || isRedepositAwaiting
+                                ? 'Morning Check-In Active'
+                                : 'Check-In Enabled'}
                             </span>
                           ) : session?.isEnforced !== false ? (
                             <span className="inline-block px-2 py-0.5 rounded bg-slate-500/10 text-slate-500 dark:text-slate-400 text-[10px] font-bold">
@@ -1167,7 +1330,20 @@ const MobileCollectionDashboard = () => {
                                 className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-black text-[11px] flex items-center gap-1 cursor-pointer disabled:opacity-60"
                               >
                                 {confirmingRowId === s.studentId ? <Loader2 size={12} className="animate-spin" /> : <CheckCircle2 size={12} />}
-                                Confirm Deposit
+                                {isRedepositAwaiting ? `Confirm #${nextRoundNum}` : 'Confirm Deposit'}
+                              </button>
+                            )}
+
+                            {/* Desk Confirm re-deposit when student comes back from lunch */}
+                            {s.status === 'released_for_break' && (
+                              <button
+                                type="button"
+                                onClick={() => handleConfirmSingle(s)}
+                                disabled={confirmingRowId === s.studentId}
+                                className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-emerald-600 text-white font-black text-[11px] flex items-center gap-1 cursor-pointer disabled:opacity-60 transition-colors"
+                              >
+                                {confirmingRowId === s.studentId ? <Loader2 size={12} className="animate-spin" /> : <CheckCircle2 size={12} />}
+                                Confirm Re-Deposit #{nextRoundNum}
                               </button>
                             )}
 
@@ -1211,15 +1387,28 @@ const MobileCollectionDashboard = () => {
                               )
                             )}
 
-                            {/* Mark Returned when class ends */}
-                            {s.status === 'deposited' && rec && !rec.returnedAt && (
-                              <button
-                                type="button"
-                                onClick={() => handleMarkReturned([rec._id])}
-                                className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-indigo-600 hover:text-white text-slate-700 dark:text-slate-200 font-bold text-[11px] flex items-center gap-1 cursor-pointer border border-slate-200 dark:border-slate-700 transition-colors"
-                              >
-                                <Undo2 size={12} /> Return Mobile
-                              </button>
+                            {/* Release for Lunch OR Final Return */}
+                            {s.status === 'deposited' && rec && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleReleaseForLunch([rec._id])}
+                                  className="px-2.5 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-600 hover:text-white text-indigo-700 dark:text-indigo-300 font-bold text-[11px] flex items-center gap-1 cursor-pointer border border-indigo-200 dark:border-indigo-700/60 transition-colors"
+                                  title="Release mobile for lunch break (re-deposit on return)"
+                                >
+                                  <Utensils size={12} /> Lunch Release
+                                </button>
+                                {!rec.returnedAt && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleMarkReturned([rec._id])}
+                                    className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-700 hover:text-white text-slate-700 dark:text-slate-200 font-bold text-[11px] flex items-center gap-1 cursor-pointer border border-slate-200 dark:border-slate-700 transition-colors"
+                                    title="Final end-of-day return"
+                                  >
+                                    <Undo2 size={12} /> Return Mobile
+                                  </button>
+                                )}
+                              </>
                             )}
 
                             {rec && (

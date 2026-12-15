@@ -4,8 +4,9 @@ import axios from 'axios';
 import Swal from 'sweetalert2';
 import ReactQuill from 'react-quill-new';
 import 'react-quill-new/dist/quill.snow.css';
-import { BookOpen, Loader2, UploadCloud, FileText as FileTextIcon, Link as LinkIcon, Save, X, ArrowLeft, RefreshCw, CalendarRange, Copy, FileEdit, Code2, Plus, Trash2 } from 'lucide-react';
+import { BookOpen, Loader2, UploadCloud, FileText as FileTextIcon, Link as LinkIcon, Save, X, ArrowLeft, RefreshCw, CalendarRange, Copy, FileEdit, Code2, Plus, Trash2, FileSpreadsheet } from 'lucide-react';
 import Loader from '../../components/Loader';
+import CodingSheetImportModal from '../../components/CodingSheetImportModal';
 import { useAuth } from '../../context/AuthContext';
 import { useGlobalBatch } from '../../context/GlobalBatchContext';
 import { buildSequentialTaskTitle } from '../../utils/taskSequence';
@@ -66,8 +67,8 @@ const TaskCreateEdit = () => {
   const [titleManuallyEdited, setTitleManuallyEdited] = useState(false);
   const [codingSpec, setCodingSpec] = useState({
     difficulty: 'Medium',
-    allowedLanguages: ['python', 'cpp', 'java', 'c', 'javascript'],
-    defaultLanguage: 'python',
+    allowedLanguages: ['java'],
+    defaultLanguage: 'java',
     expectedTimeComplexity: 'O(N)',
     expectedSpaceComplexity: 'O(1)',
     optimalApproach: '',
@@ -78,6 +79,7 @@ const TaskCreateEdit = () => {
       { input: '', expectedOutput: '', isSample: true, explanation: '', weight: 1 }
     ]
   });
+  const [codingImporterOpen, setCodingImporterOpen] = useState(false);
 
   const addRequiredLink = () => {
     setRequiredLinks([...requiredLinks, { label: '', isMandatory: true }]);
@@ -147,8 +149,8 @@ const TaskCreateEdit = () => {
           if (task.codingSpec) {
             setCodingSpec({
               difficulty: task.codingSpec.difficulty || 'Medium',
-              allowedLanguages: task.codingSpec.allowedLanguages?.length ? task.codingSpec.allowedLanguages : ['python', 'cpp', 'java', 'c', 'javascript'],
-              defaultLanguage: task.codingSpec.defaultLanguage || 'python',
+              allowedLanguages: ['java'],
+              defaultLanguage: 'java',
               expectedTimeComplexity: task.codingSpec.expectedTimeComplexity || 'O(N)',
               expectedSpaceComplexity: task.codingSpec.expectedSpaceComplexity || 'O(1)',
               optimalApproach: task.codingSpec.optimalApproach || '',
@@ -575,6 +577,28 @@ const TaskCreateEdit = () => {
             </div>
           </div>
 
+          {/* Coding IDE Bulk Google Sheet / Template Quick Banner */}
+          {formData.taskType === 'coding' && !isEditMode && (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl bg-gradient-to-r from-indigo-50 via-violet-50/70 to-sky-50 dark:from-indigo-950/40 dark:via-violet-950/30 dark:to-slate-900 border border-indigo-200 dark:border-indigo-800/60">
+              <div className="space-y-0.5">
+                <div className="text-xs sm:text-sm font-black text-indigo-950 dark:text-indigo-200 flex items-center gap-2">
+                  <FileSpreadsheet size={16} className="text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  Bulk Import Coding Questions, Test Cases, TC &amp; SC from Google Sheet
+                </div>
+                <p className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                  View &amp; copy the Google Sheet parsing template, paste table rows, or upload CSV/XLSX to load into this form or bulk-assign all questions at once.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCodingImporterOpen(true)}
+                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs shadow-sm flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+              >
+                <FileSpreadsheet size={14} /> Import Sheet &amp; Template Format
+              </button>
+            </div>
+          )}
+
           {/* Text Editor or Coding Problem Statement */}
           {(formData.taskType === 'text' || formData.taskType === 'coding') && (
             <div>
@@ -600,9 +624,20 @@ const TaskCreateEdit = () => {
                 <h3 className="text-sm font-black text-indigo-900 dark:text-indigo-200 flex items-center gap-2">
                   <Code2 size={16} /> Coding IDE Spec, Test Cases &amp; SaRu AI Complexity Targets
                 </h3>
-                <span className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400">
-                  Anti-Copy-Paste IDE • Proportional Test Case Auto-Grading
-                </span>
+                <div className="flex items-center gap-2 flex-wrap">
+                  {!isEditMode && (
+                    <button
+                      type="button"
+                      onClick={() => setCodingImporterOpen(true)}
+                      className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300 font-bold text-[11px] hover:bg-indigo-50 dark:hover:bg-indigo-950/50 flex items-center gap-1 cursor-pointer"
+                    >
+                      <FileSpreadsheet size={12} /> Bulk Import Sheet / Template
+                    </button>
+                  )}
+                  <span className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400">
+                    Anti-Copy-Paste IDE • Proportional Test Case Auto-Grading
+                  </span>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
@@ -619,17 +654,13 @@ const TaskCreateEdit = () => {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">Default Language</label>
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">IDE Language</label>
                   <select
-                    value={codingSpec.defaultLanguage}
-                    onChange={(e) => setCodingSpec(prev => ({ ...prev, defaultLanguage: e.target.value }))}
+                    value={codingSpec.defaultLanguage || 'java'}
+                    onChange={(e) => setCodingSpec(prev => ({ ...prev, defaultLanguage: e.target.value, allowedLanguages: [e.target.value] }))}
                     className="input-field py-2 px-3 rounded-xl text-xs font-bold"
                   >
-                    <option value="python">Python 3</option>
-                    <option value="cpp">C++ 17 (STL)</option>
-                    <option value="java">Java 21</option>
-                    <option value="c">C (GCC)</option>
-                    <option value="javascript">JavaScript (Node)</option>
+                    <option value="java">Java 21 (Emmet + Inbuilt Libs)</option>
                   </select>
                 </div>
                 <div>
@@ -1044,6 +1075,84 @@ const TaskCreateEdit = () => {
           </div>
         </form>
       </div>
+
+      {!isEditMode && (() => {
+        const chosenBatch = batches.find(b => String(b._id) === String(formData.batchId));
+        const clusterA = clusters.find(c => c.workloadType === 'A' || /cluster\s*a/i.test(c.name || ''));
+        const activeCluster = clusterA || clusters.find(c => String(c._id) === String(formData.clusterId));
+        const activeClusterId = activeCluster?._id || formData.clusterId || '';
+        const streamKey = activeClusterId || 'common';
+        const nextNum = seqInfo?.nextNumbers?.[streamKey] || 1;
+        return (
+          <CodingSheetImportModal
+            isOpen={codingImporterOpen}
+            onClose={() => setCodingImporterOpen(false)}
+            mode="create"
+            batchId={formData.batchId}
+            batchName={chosenBatch?.batchName || ''}
+            clusterId={activeClusterId}
+            clusterName={activeCluster?.name || ''}
+            seqWeek={seqOverride.week || seqInfo?.week || 1}
+            seqDay={seqOverride.day || seqInfo?.day || 1}
+            nextSeqNumber={nextNum}
+            defaultCategory={formData.category === 'General' ? 'CW' : formData.category}
+            defaultMaxMarks={formData.maxMarks || 20}
+            defaultIsOptional={formData.isOptional}
+            defaultWorkloadCategory={formData.workloadCategory || 'auto'}
+            defaultScheduledAt={formData.scheduledAt}
+            defaultDueDate={formData.dueDate}
+            onLoadSingleTask={(single) => {
+              setTitleManuallyEdited(Boolean(single.title));
+              setFormData(prev => ({
+                ...prev,
+                title: single.title || prev.title,
+                description: single.description || prev.description,
+                category: single.category || prev.category,
+                maxMarks: single.maxMarks || prev.maxMarks,
+                taskType: 'coding',
+                scheduledAt: single.scheduledAt || prev.scheduledAt,
+                dueDate: single.dueDate || prev.dueDate
+              }));
+              if (single.codingSpec) {
+                setCodingSpec({
+                  difficulty: single.codingSpec.difficulty || 'Medium',
+                  allowedLanguages: ['java'],
+                  defaultLanguage: 'java',
+                  expectedTimeComplexity: single.codingSpec.expectedTimeComplexity || 'O(N)',
+                  expectedSpaceComplexity: single.codingSpec.expectedSpaceComplexity || 'O(1)',
+                  optimalApproach: single.codingSpec.optimalApproach || '',
+                  constraints: single.codingSpec.constraints || '',
+                  timeLimitMs: single.codingSpec.timeLimitMs || 5000,
+                  starterFiles: Array.isArray(single.codingSpec.starterFiles) ? single.codingSpec.starterFiles : [],
+                  testCases: Array.isArray(single.codingSpec.testCases) && single.codingSpec.testCases.length > 0
+                    ? single.codingSpec.testCases
+                    : [{ input: '', expectedOutput: '', isSample: true, explanation: '', weight: 1 }]
+                });
+              }
+              Swal.fire({
+                icon: 'success',
+                title: 'Loaded Into Form',
+                text: `"${single.title}" (${single.codingSpec?.testCases?.length || 0} test cases, TC ${single.codingSpec?.expectedTimeComplexity}, SC ${single.codingSpec?.expectedSpaceComplexity}) is ready to review & assign.`,
+                timer: 2000,
+                showConfirmButton: false
+              });
+            }}
+            onBulkAssigned={({ status, createdCount, saruAutoAllocation }) => {
+              const isDraft = status === 'draft';
+              const autoText = !isDraft && saruAutoAllocation?.triggered
+                ? ` SaRu AI auto-split & scheduled ${saruAutoAllocation.totalTasksAllocated || 0} task(s) across ${saruAutoAllocation.totalClusterBStudents || 0} Cluster B student(s).`
+                : '';
+              Swal.fire({
+                icon: 'success',
+                title: isDraft ? 'Saved Coding Drafts!' : 'Coding IDE Tasks Assigned!',
+                text: `${createdCount} coding question(s) ${isDraft ? 'saved to Drafts' : 'published & assigned'}.${autoText}`,
+                confirmButtonColor: '#4f46e5'
+              });
+              navigate(isDraft ? '/tasks?tab=drafts' : '/tasks');
+            }}
+          />
+        );
+      })()}
     </div>
   );
 };

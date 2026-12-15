@@ -7,8 +7,10 @@ import 'react-quill-new/dist/quill.snow.css';
 import {
   FileSpreadsheet, CalendarClock, Play,
   Trash2, CheckCircle2, AlertTriangle, ArrowLeft, Plus, Sparkles,
-  Edit3, UploadCloud, X, FileText, RefreshCw, CalendarRange, Copy, FileEdit, Search, Code2, Download
+  Edit3, UploadCloud, X, FileText, RefreshCw, CalendarRange, Copy, FileEdit, Search, Code2
 } from 'lucide-react';
+import CodingSheetImportModal from '../../components/CodingSheetImportModal';
+import { formatDatetimeLocalIST } from '../../utils/codingSheetTemplate';
 import { useGlobalBatch } from '../../context/GlobalBatchContext';
 import {
   assignSequentialTitlesToRows,
@@ -17,20 +19,6 @@ import {
   parseSequentialTaskTitle,
   resolveRowClusterMeta
 } from '../../utils/taskSequence';
-
-const formatDatetimeLocalIST = (input) => {
-  if (!input) return '';
-  if (input instanceof Date && !isNaN(input.getTime())) {
-    const ist = new Date(input.getTime() + 5.5 * 60 * 60 * 1000);
-    return ist.toISOString().slice(0, 16);
-  }
-  const parsed = new Date(String(input).trim());
-  if (!isNaN(parsed.getTime())) {
-    const ist = new Date(parsed.getTime() + 5.5 * 60 * 60 * 1000);
-    return ist.toISOString().slice(0, 16);
-  }
-  return '';
-};
 
 const quillModules = {
   toolbar: [
@@ -120,8 +108,6 @@ const BulkTaskAllocator = () => {
   const [cloneOpenedAtMs, setCloneOpenedAtMs] = useState(0);
   const [cloneTargetClusterId, setCloneTargetClusterId] = useState('__default__');
   const [codingSheetModalOpen, setCodingSheetModalOpen] = useState(false);
-  const [codingSheetUrl, setCodingSheetUrl] = useState('');
-  const [parsingCodingSheet, setParsingCodingSheet] = useState(false);
   const [editingCodingRow, setEditingCodingRow] = useState(null);
 
   useEffect(() => {
@@ -506,74 +492,49 @@ const BulkTaskAllocator = () => {
     });
   };
 
-  const handleParseCodingSheet = async (e) => {
-    e.preventDefault();
-    if (!codingSheetUrl.trim()) {
-      return Swal.fire('Missing Sheet URL', 'Paste a shared Google Sheet link first.', 'warning');
-    }
-    try {
-      setParsingCodingSheet(true);
-      const { data } = await axios.post('/tasks/parse-coding-gsheet', { sheetUrl: codingSheetUrl.trim() });
-      const parsedTasks = Array.isArray(data?.tasks) ? data.tasks : [];
-      if (parsedTasks.length === 0) {
-        return Swal.fire('No Coding Rows', 'Could not extract coding questions from this sheet.', 'warning');
-      }
-      setTasks((prev) => [
-        ...prev,
-        ...parsedTasks.map((pt, idx) => ({
-          _localId: `gs_coding_${Date.now()}_${idx}`,
-          title: pt.title || `Coding Problem ${idx + 1}`,
-          description: pt.description || '',
-          category: pt.category || defaultCategory,
-          taskType: 'coding',
-          linkUrl: '',
-          fileUrl: '',
-          maxMarks: Number(pt.maxMarks) > 0 ? Number(pt.maxMarks) : (Number(defaultMarks) || 10),
-          scheduledAt: pt.scheduledAt ? formatDatetimeLocalIST(pt.scheduledAt) : staggerStart,
-          dueDate: pt.dueDate ? formatDatetimeLocalIST(pt.dueDate) : '',
-          requiredLinks: '',
-          clusterId: '',
-          workloadCategory: 'auto',
-          isOptional: defaultIsOptional,
-          codingSpec: pt.codingSpec || {
-            difficulty: 'Medium',
-            allowedLanguages: ['python', 'cpp', 'java', 'c', 'javascript'],
-            defaultLanguage: 'python',
-            expectedTimeComplexity: 'O(N)',
-            expectedSpaceComplexity: 'O(1)',
-            optimalApproach: '',
-            constraints: '',
-            testCases: []
-          }
-        }))
-      ]);
-      setCodingSheetModalOpen(false);
-      setCodingSheetUrl('');
-      Swal.fire({
-        icon: data.warnings?.length ? 'info' : 'success',
-        title: `Imported ${parsedTasks.length} Coding Problem(s)`,
-        text: data.warnings?.length ? data.warnings[0] : 'Set schedule/deadlines (or Apply Schedule) and schedule tasks.',
-        confirmButtonColor: '#4f46e5'
-      });
-    } catch (err) {
-      Swal.fire('Parse Failed', err.response?.data?.message || 'Unable to parse coding Google Sheet.', 'error');
-    } finally {
-      setParsingCodingSheet(false);
-    }
-  };
-
-  const handleDownloadCodingTemplate = () => {
-    const csv = [
-      'Title,Description,Constraints,Difficulty,Category,MaxMarks,Languages,ExpectedTimeComplexity,ExpectedSpaceComplexity,OptimalApproach,SampleTestCases,HiddenTestCases',
-      '"Two Sum","Given n, n integers, and target k, print 0-based indices i j such that nums[i]+nums[j]=k.","2 <= n <= 10^5",Easy,CW,10,"python,cpp,java,c,javascript",O(N),O(N),"Use a HashMap storing seen value -> index in one linear pass.","4\\n2 7 11 15\\n9 => 0 1","3\\n3 2 4\\n6 => 1 2 ;; 2\\n3 3\\n6 => 0 1"'
-    ].join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'SRSMS_Coding_Questions_Template.csv';
-    a.click();
-    URL.revokeObjectURL(url);
+  const handleImportCodingRows = (parsedTasks) => {
+    if (!Array.isArray(parsedTasks) || parsedTasks.length === 0) return;
+    setTasks((prev) => {
+      const cleaned = prev.filter((r) => !(
+        !r.existingTaskId &&
+        !stripHtml(r.description) &&
+        !r.dueDate &&
+        r.taskType === 'text'
+      ));
+      const newRows = parsedTasks.map((pt, idx) => ({
+        _localId: `gs_coding_${Date.now()}_${idx}`,
+        title: pt.title || `Coding Problem ${idx + 1}`,
+        description: pt.description || '',
+        category: pt.category || defaultCategory,
+        taskType: 'coding',
+        linkUrl: '',
+        fileUrl: '',
+        maxMarks: Number(pt.maxMarks) > 0 ? Number(pt.maxMarks) : (Number(defaultMarks) || 10),
+        scheduledAt: pt.scheduledAt || staggerStart,
+        dueDate: pt.dueDate || '',
+        requiredLinks: '',
+        clusterId: '',
+        workloadCategory: pt.workloadCategory || 'auto',
+        isOptional: Boolean(pt.isOptional ?? defaultIsOptional),
+        codingSpec: pt.codingSpec || {
+          difficulty: 'Medium',
+          allowedLanguages: ['java'],
+          defaultLanguage: 'java',
+          expectedTimeComplexity: 'O(N)',
+          expectedSpaceComplexity: 'O(1)',
+          optimalApproach: '',
+          constraints: '',
+          testCases: []
+        }
+      }));
+      return [...cleaned, ...newRows];
+    });
+    Swal.fire({
+      icon: 'success',
+      title: `Added ${parsedTasks.length} Coding Problem(s)`,
+      text: 'Test cases, TC/SC targets, and staggered schedules are ready. Review and click Schedule All Tasks.',
+      confirmButtonColor: '#4f46e5'
+    });
   };
 
   const validationStats = useMemo(() => {
@@ -1061,8 +1022,8 @@ const BulkTaskAllocator = () => {
                               title: t.title,
                               codingSpec: t.codingSpec || {
                                 difficulty: 'Medium',
-                                allowedLanguages: ['python', 'cpp', 'java', 'c', 'javascript'],
-                                defaultLanguage: 'python',
+                                allowedLanguages: ['java'],
+                                defaultLanguage: 'java',
                                 expectedTimeComplexity: 'O(N)',
                                 expectedSpaceComplexity: 'O(1)',
                                 optimalApproach: '',
@@ -1433,58 +1394,39 @@ const BulkTaskAllocator = () => {
         </div>
       )}
 
-      {/* Import Coding Questions Google Sheet Modal */}
-      {codingSheetModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl w-full max-w-xl overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Code2 size={18} className="text-violet-500" />
-                <h3 className="text-sm font-black text-slate-900 dark:text-white">Import Coding Questions from Google Sheet</h3>
-              </div>
-              <button onClick={() => setCodingSheetModalOpen(false)} className="text-slate-400 hover:text-slate-600 cursor-pointer"><X size={18} /></button>
-            </div>
-            <form onSubmit={handleParseCodingSheet} className="p-5 space-y-4 text-xs">
-              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-1.5">
-                <p className="font-extrabold text-slate-700 dark:text-slate-200">Supported Google Sheet Columns:</p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                  <code>Title</code>, <code>Description</code>, <code>Constraints</code>, <code>Difficulty</code>, <code>Category</code>, <code>MaxMarks</code>, <code>Languages</code>, <code>ExpectedTimeComplexity</code>, <code>ExpectedSpaceComplexity</code>, <code>OptimalApproach</code>, <code>SampleTestCases</code>, <code>HiddenTestCases</code> (use <code>input =&gt; expected ;; input2 =&gt; expected2</code> or JSON array).
-                </p>
-                <button
-                  type="button"
-                  onClick={handleDownloadCodingTemplate}
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-600/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 font-bold cursor-pointer"
-                >
-                  <Download size={12} /> Download Sample Coding Sheet Template (.csv)
-                </button>
-              </div>
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">Google Sheet Link (Anyone with link can view)</label>
-                <input
-                  type="url"
-                  required
-                  value={codingSheetUrl}
-                  onChange={(e) => setCodingSheetUrl(e.target.value)}
-                  placeholder="https://docs.google.com/spreadsheets/d/..."
-                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
-                />
-              </div>
-              <div className="flex justify-end gap-2">
-                <button type="button" onClick={() => setCodingSheetModalOpen(false)} className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 font-bold cursor-pointer">
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={parsingCodingSheet}
-                  className="px-5 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white font-black cursor-pointer disabled:opacity-50"
-                >
-                  {parsingCodingSheet ? 'Parsing Sheet...' : 'Parse & Add Questions'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      {/* Import Coding Questions Google Sheet / Template Modal */}
+      {(() => {
+        const activeCluster = clusters.find(c => String(c._id) === String(defaultClusterId));
+        const streamKey = defaultClusterId || 'common';
+        const baseSeqNum = getNextNumberForRowStream({
+          rows: tasks.filter(r => r.existingTaskId || stripHtml(r.description) || r.dueDate || r.taskType !== 'text'),
+          streamKey,
+          week: activeWeekNum,
+          day: activeDayNum,
+          dbNextNumbers,
+          clusters,
+          defaultClusterId
+        });
+        return (
+          <CodingSheetImportModal
+            isOpen={codingSheetModalOpen}
+            onClose={() => setCodingSheetModalOpen(false)}
+            mode="bulk"
+            batchId={effectiveBatchId}
+            batchName={effectiveBatchName}
+            clusterId={defaultClusterId}
+            clusterName={activeCluster?.name || ''}
+            seqWeek={activeWeekNum}
+            seqDay={activeDayNum}
+            nextSeqNumber={baseSeqNum}
+            defaultCategory={defaultCategory === 'General' ? 'CW' : defaultCategory}
+            defaultMaxMarks={defaultMarks || 20}
+            defaultIsOptional={defaultIsOptional}
+            defaultScheduledAt={staggerStart}
+            onImportToBulkRows={handleImportCodingRows}
+          />
+        );
+      })()}
 
       {/* Edit Row Coding Spec & Test Cases Modal */}
       {editingCodingRow && (

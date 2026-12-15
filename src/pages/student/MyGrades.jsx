@@ -179,11 +179,13 @@ const MyGrades = () => {
                     <div className="border-t border-slate-200 dark:border-slate-700 pt-2 flex justify-between items-center text-sm">
                       <span className="text-slate-500 dark:text-slate-400 font-bold">Percentage:</span>
                       <span className="font-black text-theme-primary">
-                        {formatScore(
-                          (score.percentage && Number(score.percentage) > 0)
-                            ? score.percentage
-                            : (drive.maxMarks && Number(drive.maxMarks) > 0 ? (Number(score.totalMarks || 0) / Number(drive.maxMarks)) * 100 : 0)
-                        )}%
+                        {formatScore((() => {
+                          const rawPct = Number(score.percentage || 0);
+                          const maxM = Number(drive.maxMarks || 0);
+                          const compPct = maxM > 0 ? (Number(score.totalMarks || 0) / maxM) * 100 : 0;
+                          if (rawPct > 1 || (rawPct > 0 && compPct <= 2)) return rawPct;
+                          return compPct > 0 ? compPct : rawPct;
+                        })())}%
                       </span>
                     </div>
                   </div>
