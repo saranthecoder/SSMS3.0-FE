@@ -100,7 +100,7 @@ const MobileCollectionDashboard = () => {
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [fullscreenQr, setFullscreenQr] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(0);
-  const [rotationInterval, setRotationInterval] = useState(120);
+  const [rotationInterval, setRotationInterval] = useState(300);
   const [copiedToken, setCopiedToken] = useState(false);
 
   const [activeTab, setActiveTab] = useState('live'); // 'live' | 'history'
@@ -354,7 +354,17 @@ const MobileCollectionDashboard = () => {
   const handleToggleSessionField = async (patch) => {
     if (!liveData?.session?._id) return;
     try {
-      await axios.patch(`/mobile-collection/session/${liveData.session._id}/toggle`, patch);
+      const { data } = await axios.patch(`/mobile-collection/session/${liveData.session._id}/toggle`, patch);
+      if (data?.session) {
+        setLiveData(prev => prev ? {
+          ...prev,
+          session: data.session,
+          qr: data.qr || prev.qr
+        } : prev);
+        if (data.session.rotationIntervalSeconds) {
+          setRotationInterval(data.session.rotationIntervalSeconds);
+        }
+      }
       await fetchLiveDashboard(true);
     } catch (err) {
       Swal.fire({
@@ -892,7 +902,7 @@ const MobileCollectionDashboard = () => {
                   <div className="flex items-center justify-between">
                     <span className="font-bold text-slate-700 dark:text-slate-200">QR Rotation Interval</span>
                     <select
-                      value={session.rotationIntervalSeconds || 120}
+                      value={session.rotationIntervalSeconds || 300}
                       onChange={(e) => {
                         const val = Number(e.target.value);
                         setRotationInterval(val);
@@ -900,12 +910,16 @@ const MobileCollectionDashboard = () => {
                       }}
                       className="px-2 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-bold text-xs"
                     >
+                      {![60, 120, 180, 300, 600, 900, 1800].includes(Number(session.rotationIntervalSeconds)) && session.rotationIntervalSeconds && (
+                        <option value={session.rotationIntervalSeconds}>Every {session.rotationIntervalSeconds}s (Legacy)</option>
+                      )}
                       <option value={60}>Every 1 min</option>
                       <option value={120}>Every 2 min</option>
                       <option value={180}>Every 3 min</option>
                       <option value={300}>Every 5 min</option>
                       <option value={600}>Every 10 min</option>
                       <option value={900}>Every 15 min</option>
+                      <option value={1800}>Every 30 min</option>
                     </select>
                   </div>
 
