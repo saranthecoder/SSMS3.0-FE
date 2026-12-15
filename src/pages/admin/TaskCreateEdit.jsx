@@ -887,13 +887,13 @@ const TaskCreateEdit = () => {
                       {!clusterA && <option value="">Entire Batch (All Clusters)</option>}
                       {targetOptions.map(c => (
                         <option key={c._id} value={c._id}>
-                          {c.name} ({c.studentCount || 0} students){clusterA ? ' — Auto-splits to Cluster B' : ''}
+                          {c.name} ({c.studentCount || 0} students)
                         </option>
                       ))}
                     </select>
                     <p className="text-[11px] text-slate-400 mt-1">
                       {clusterA
-                        ? 'Tasks allocate strictly to Cluster A; SaRu AI automatically calculates & schedules Cluster B splits by student % and working hours.'
+                        ? 'Tasks allocate strictly to Cluster A. Assign Cluster B splits manually from SaRu AI Workload.'
                         : 'Assign to all students in the batch or strictly to one cluster sector.'}
                     </p>
                   </>
