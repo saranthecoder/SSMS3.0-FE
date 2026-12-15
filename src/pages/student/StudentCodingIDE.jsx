@@ -90,25 +90,31 @@ const buildJavaGuideSnippet = (sampleCase) => {
 
 /**
  * Reconstructs the IDE test-case execution report from persisted submission details
- * so students inspecting a graded challenge see Sample & Hidden pass/fail results.
+ * so students inspecting a graded challenge see Sample & Hidden pass/fail results + revealed I/O.
  */
-const buildSavedExecReport = (codingResult, sampleList = []) => {
+const buildSavedExecReport = (codingResult, allSpecCases = []) => {
   const details = Array.isArray(codingResult?.testCaseDetails) ? codingResult.testCaseDetails : [];
   if (details.length === 0) return null;
 
+  const sampleList = allSpecCases.filter((tc) => tc && tc.isSample !== false);
+  const hiddenList = allSpecCases.filter((tc) => tc && tc.isSample === false);
   let sampleIdx = 0;
+  let hiddenIdx = 0;
+
   const results = details.map((d, i) => {
     const isSample = d?.isSample !== false;
-    const sampleMeta = isSample ? sampleList[sampleIdx++] : null;
+    const caseMeta = allSpecCases.length === details.length
+      ? allSpecCases[i]
+      : (isSample ? sampleList[sampleIdx++] : hiddenList[hiddenIdx++]);
     return {
       index: d.index || i + 1,
       isSample,
       passed: Boolean(d.passed),
       status: d.status || (d.passed ? 'Accepted' : 'Wrong Answer'),
       runtimeMs: Number(d.runtimeMs) || 0,
-      input: sampleMeta?.input ?? '',
-      expectedOutput: sampleMeta?.expectedOutput ?? '',
-      actualOutput: isSample ? (d.actualOutput || '') : '',
+      input: caseMeta?.input ?? '',
+      expectedOutput: caseMeta?.expectedOutput ?? '',
+      actualOutput: d.actualOutput || '',
       stderr: d.error || ''
     };
   });
@@ -242,7 +248,7 @@ const StudentCodingIDE = () => {
               }
               const restoredReport = buildSavedExecReport(
                 detailRes.data.codingResult,
-                Array.isArray(t?.codingSpec?.testCases) ? t.codingSpec.testCases.filter((tc) => tc && tc.isSample !== false) : []
+                Array.isArray(t?.codingSpec?.testCases) ? t.codingSpec.testCases : []
               );
               if (restoredReport) setExecReport(restoredReport);
               return;
@@ -571,7 +577,8 @@ const StudentCodingIDE = () => {
   }
 
   const codingSpec = task?.codingSpec || {};
-  const sampleCases = Array.isArray(codingSpec.testCases) ? codingSpec.testCases : [];
+  const allSpecCases = Array.isArray(codingSpec.testCases) ? codingSpec.testCases : [];
+  const sampleCases = allSpecCases.filter((tc) => tc && tc.isSample !== false);
   const hiddenCount = codingSpec.hiddenCount || 0;
   const activeResults = execReport?.results || [];
   const currentCaseResult = activeResults[selectedCaseIdx] || null;
@@ -1333,7 +1340,7 @@ const StudentCodingIDE = () => {
                             )}
                           </div>
 
-                          {isSelectedHidden ? (
+                          {isSelectedHidden && !isLockedSubmitted ? (
                             <div className={`p-3 rounded-lg border space-y-2 ${ui.card}`}>
                               <div className="flex flex-wrap items-center justify-between gap-2">
                                 <div className="flex items-center gap-2">
@@ -1353,7 +1360,7 @@ const StudentCodingIDE = () => {
                                 </span>
                               </div>
                               <p className={`text-[11px] ${ui.muted}`}>
-                                Hidden test case inputs and expected outputs are private to prevent test peeking — pass/fail status, verdict, and execution time are shown above.
+                                Hidden test case inputs and expected outputs stay locked while running — submit your solution to inspect what is inside each hidden test case.
                               </p>
                               {currentCaseResult.stderr && (
                                 <pre className="p-2 rounded border border-rose-500/30 bg-rose-950/20 text-rose-400 font-mono text-[11px] whitespace-pre-wrap">
@@ -1362,43 +1369,61 @@ const StudentCodingIDE = () => {
                               )}
                             </div>
                           ) : (currentCaseResult || currentSample) && (
-                            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 font-mono text-[11px]">
-                              <div className={`p-2.5 rounded-lg border ${ui.card}`}>
-                                <p className={`text-[10px] font-sans font-bold uppercase mb-1 ${ui.muted}`}>Input</p>
-                                <pre className={`whitespace-pre-wrap ${ui.bodyText}`}>
-                                  {(currentCaseResult?.input ?? currentSample?.input) || '(empty)'}
-                                </pre>
-                              </div>
-                              <div className={`p-2.5 rounded-lg border ${ui.card}`}>
-                                <p className={`text-[10px] font-sans font-bold uppercase mb-1 ${ui.muted}`}>Expected Output</p>
-                                <pre className={`whitespace-pre-wrap ${isDarkIde ? 'text-emerald-300' : 'text-emerald-700 font-semibold'}`}>
-                                  {currentCaseResult?.expectedOutput ?? currentSample?.expectedOutput ?? ''}
-                                </pre>
-                              </div>
-                              <div className={`p-2.5 rounded-lg border ${ui.card}`}>
-                                <p className={`text-[10px] font-sans font-bold uppercase mb-1 ${ui.muted}`}>
-                                  Your Output {currentCaseResult ? `(${currentCaseResult.status})` : ''}
-                                </p>
-                                {currentCaseResult?.stderr ? (
-                                  <pre className="text-rose-500 whitespace-pre-wrap">{currentCaseResult.stderr}</pre>
-                                ) : (
-                                  <div className="space-y-1.5">
-                                    <pre className={`${
-                                      currentCaseResult?.passed
-                                        ? (isDarkIde ? 'text-emerald-300' : 'text-emerald-700 font-semibold')
-                                        : (isDarkIde ? 'text-amber-300' : 'text-amber-700')
-                                    } whitespace-pre-wrap`}>
-                                      {currentCaseResult ? (currentCaseResult.actualOutput || '(no output)') : 'Click "Run Tests" to execute'}
-                                    </pre>
-                                    {currentCaseResult && !currentCaseResult.actualOutput && !/System\.out\.print/.test(activeFile?.content || '') && (
-                                      <p className={`font-sans text-[10.5px] leading-snug p-1.5 rounded border ${
-                                        isDarkIde ? 'bg-amber-950/40 border-amber-500/30 text-amber-200' : 'bg-amber-50 border-amber-200 text-amber-800'
-                                      }`}>
-                                        Nothing was printed. Call <code className="font-mono font-semibold">System.out.println(ans);</code> in <code className="font-mono">main()</code> — returning a value does not print output.
-                                      </p>
-                                    )}
-                                  </div>
-                                )}
+                            <div className="space-y-2">
+                              {isSelectedHidden && isLockedSubmitted && (
+                                <div className="flex items-center justify-between text-[11px]">
+                                  <span className={`font-mono font-bold ${ui.heading}`}>
+                                    {selectedLabeled?.label || `Hidden Case ${selectedCaseIdx + 1}`} — Unlocked After Submission
+                                  </span>
+                                  <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                    currentCaseResult.passed
+                                      ? 'bg-emerald-500/15 text-emerald-500 border border-emerald-500/30'
+                                      : 'bg-rose-500/15 text-rose-500 border border-rose-500/30'
+                                  }`}>
+                                    {currentCaseResult.passed ? 'Passed' : 'Failed'} • {currentCaseResult.runtimeMs ?? 0}ms
+                                  </span>
+                                </div>
+                              )}
+                              <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 font-mono text-[11px]">
+                                <div className={`p-2.5 rounded-lg border ${ui.card}`}>
+                                  <p className={`text-[10px] font-sans font-bold uppercase mb-1 ${ui.muted}`}>Input</p>
+                                  <pre className={`whitespace-pre-wrap ${ui.bodyText}`}>
+                                    {(currentCaseResult?.input ?? currentSample?.input) || '(empty)'}
+                                  </pre>
+                                </div>
+                                <div className={`p-2.5 rounded-lg border ${ui.card}`}>
+                                  <p className={`text-[10px] font-sans font-bold uppercase mb-1 ${ui.muted}`}>Expected Output</p>
+                                  <pre className={`whitespace-pre-wrap ${isDarkIde ? 'text-emerald-300' : 'text-emerald-700 font-semibold'}`}>
+                                    {currentCaseResult?.expectedOutput ?? currentSample?.expectedOutput ?? ''}
+                                  </pre>
+                                </div>
+                                <div className={`p-2.5 rounded-lg border ${ui.card}`}>
+                                  <p className={`text-[10px] font-sans font-bold uppercase mb-1 ${ui.muted}`}>
+                                    Your Output {currentCaseResult ? `(${currentCaseResult.status})` : ''}
+                                  </p>
+                                  {currentCaseResult?.stderr ? (
+                                    <pre className="text-rose-500 whitespace-pre-wrap">{currentCaseResult.stderr}</pre>
+                                  ) : (
+                                    <div className="space-y-1.5">
+                                      <pre className={`${
+                                        currentCaseResult?.passed
+                                          ? (isDarkIde ? 'text-emerald-300' : 'text-emerald-700 font-semibold')
+                                          : (isDarkIde ? 'text-amber-300' : 'text-amber-700')
+                                      } whitespace-pre-wrap`}>
+                                        {currentCaseResult
+                                          ? (currentCaseResult.actualOutput || (isSelectedHidden && isLockedSubmitted && currentCaseResult.passed ? currentCaseResult.expectedOutput || '(matched)' : '(no output)'))
+                                          : 'Click "Run Tests" to execute'}
+                                      </pre>
+                                      {currentCaseResult && !currentCaseResult.actualOutput && !(isSelectedHidden && isLockedSubmitted && currentCaseResult.passed) && !/System\.out\.print/.test(activeFile?.content || '') && (
+                                        <p className={`font-sans text-[10.5px] leading-snug p-1.5 rounded border ${
+                                          isDarkIde ? 'bg-amber-950/40 border-amber-500/30 text-amber-200' : 'bg-amber-50 border-amber-200 text-amber-800'
+                                        }`}>
+                                          Nothing was printed. Call <code className="font-mono font-semibold">System.out.println(ans);</code> in <code className="font-mono">main()</code> — returning a value does not print output.
+                                        </p>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
                               </div>
                             </div>
                           )}
