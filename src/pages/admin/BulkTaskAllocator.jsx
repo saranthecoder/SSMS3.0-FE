@@ -7,7 +7,7 @@ import 'react-quill-new/dist/quill.snow.css';
 import {
   FileSpreadsheet, CalendarClock, Play,
   Trash2, CheckCircle2, AlertTriangle, ArrowLeft, Plus, Sparkles,
-  Edit3, UploadCloud, X, FileText, RefreshCw, CalendarRange, Copy, FileEdit, Search, Code2
+  Edit3, UploadCloud, X, FileText, RefreshCw, CalendarRange, Copy, FileEdit, Search, Code2, Loader2
 } from 'lucide-react';
 import CodingSheetImportModal from '../../components/CodingSheetImportModal';
 import { formatDatetimeLocalIST } from '../../utils/codingSheetTemplate';
@@ -64,6 +64,7 @@ const BulkTaskAllocator = () => {
     : (batchesList.find(b => b._id === effectiveBatchId)?.batchName || 'No Batch Selected');
 
   const [submitting, setSubmitting] = useState(false);
+  const [submitMode, setSubmitMode] = useState(null); // 'published' | 'draft' | null
   const [tasks, setTasks] = useState(() => {
     const preloaded = location.state?.preloadTasks;
     if (!Array.isArray(preloaded) || preloaded.length === 0) return [];
@@ -577,6 +578,7 @@ const BulkTaskAllocator = () => {
     if (!confirmRes.isConfirmed) return;
 
     setSubmitting(true);
+    setSubmitMode(targetStatus);
     try {
       const { data } = await axios.post('/tasks/bulk', {
         batchId: effectiveBatchId,
@@ -603,6 +605,7 @@ const BulkTaskAllocator = () => {
       Swal.fire(isDraftSave ? 'Draft Save Failed' : 'Scheduling Failed', err.response?.data?.message || 'Could not save tasks.', 'error');
     } finally {
       setSubmitting(false);
+      setSubmitMode(null);
     }
   };
 
@@ -850,20 +853,38 @@ const BulkTaskAllocator = () => {
               type="button"
               onClick={() => handleBulkSubmit('draft')}
               disabled={submitting || tasks.length === 0 || validationStats.missingTitle > 0}
-              className="px-3.5 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-40 shadow-sm"
+              className="px-3.5 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed shadow-sm"
               title="Save all tasks as drafts to allocate later (no deadline required yet)"
             >
-              <FileEdit size={13} /> {submitting ? 'Saving...' : `Save Drafts (${tasks.length})`}
+              {submitting && submitMode === 'draft' ? <Loader2 size={13} className="animate-spin" /> : <FileEdit size={13} />}
+              {submitting && submitMode === 'draft' ? 'Saving Drafts...' : `Save Drafts (${tasks.length})`}
             </button>
             <button
               onClick={() => handleBulkSubmit('published')}
               disabled={submitting || tasks.length === 0 || validationStats.invalid > 0}
-              className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer disabled:opacity-40 shadow-md"
+              className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed shadow-md"
             >
-              <Play size={14} /> {submitting ? 'Scheduling...' : `Schedule All ${tasks.length} Tasks`}
+              {submitting && submitMode === 'published' ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
+              {submitting && submitMode === 'published' ? 'Scheduling Tasks...' : `Schedule All ${tasks.length} Tasks`}
             </button>
           </div>
         </div>
+
+        {submitting && (
+          <div className="px-4 py-2.5 bg-indigo-50/90 dark:bg-indigo-950/50 border-b border-indigo-200/80 dark:border-indigo-800/70 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 text-xs font-bold text-indigo-700 dark:text-indigo-300">
+              <Loader2 size={15} className="animate-spin text-indigo-600 dark:text-indigo-400 shrink-0" />
+              <span>
+                {submitMode === 'draft'
+                  ? `Saving ${tasks.length} draft task(s) for "${effectiveBatchName}"...`
+                  : `Scheduling ${tasks.length} task(s) & auto-allocating Cluster B workloads for "${effectiveBatchName}"...`}
+              </span>
+            </div>
+            <span className="text-[11px] font-semibold text-indigo-500 dark:text-indigo-400 animate-pulse shrink-0">
+              Please wait...
+            </span>
+          </div>
+        )}
 
         {tasks.length === 0 ? (
           <div className="p-12 text-center text-xs text-slate-500">
@@ -1571,6 +1592,31 @@ const BulkTaskAllocator = () => {
               >
                 Save Coding Spec
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {submitting && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 backdrop-blur-xs p-4">
+          <div className="w-full max-w-md rounded-2xl border border-indigo-200/80 dark:border-indigo-700/70 bg-white dark:bg-slate-900 shadow-2xl p-6 text-center space-y-4">
+            <div className="mx-auto w-14 h-14 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 flex items-center justify-center">
+              <Loader2 size={28} className="animate-spin text-indigo-600 dark:text-indigo-400" />
+            </div>
+            <div className="space-y-1">
+              <h3 className="text-base font-black text-slate-900 dark:text-white">
+                {submitMode === 'draft'
+                  ? `Saving ${tasks.length} Draft Task${tasks.length === 1 ? '' : 's'}...`
+                  : `Scheduling ${tasks.length} Task${tasks.length === 1 ? '' : 's'}...`}
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                {submitMode === 'draft'
+                  ? `Saving tasks privately into Drafts for "${effectiveBatchName}".`
+                  : `Creating schedules, setting deadlines, and running SaRu AI Cluster B workload split for "${effectiveBatchName}".`}
+              </p>
+            </div>
+            <div className="w-full h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+              <div className="h-full w-2/3 rounded-full bg-indigo-600 dark:bg-indigo-500 animate-pulse" />
             </div>
           </div>
         </div>

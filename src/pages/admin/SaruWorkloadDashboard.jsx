@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import Swal from 'sweetalert2';
@@ -97,9 +97,8 @@ const SaruWorkloadDashboard = () => {
 
   // SaRu AI Interactive Daily Split & Assign Planner State
   const [plannerExpanded, setPlannerExpanded] = useState(true);
-  const [plannerTasks, setPlannerTasks] = useState([]);
-  const [plannerTasksLoading, setPlannerTasksLoading] = useState(false);
   const [plannerDateScope, setPlannerDateScope] = useState('date'); // 'date' | 'all'
+  const [plannerUsageTab, setPlannerUsageTab] = useState('unused'); // 'unused' | 'used'
   const [plannerTaskSearch, setPlannerTaskSearch] = useState('');
   const [selectedSourceTaskIds, setSelectedSourceTaskIds] = useState([]);
   const [scheduleMode, setScheduleMode] = useState('custom_window'); // 'custom_window' | 'workload_hours'
@@ -170,63 +169,76 @@ const SaruWorkloadDashboard = () => {
     return found?.batchName || activePub?.batchName || 'Selected Batch';
   }, [dashboard, plannerBatchId, activePub]);
 
-  const fetchPlannerTasks = useCallback(async () => {
-    if (!plannerBatchId) {
-      setPlannerTasks([]);
+  const plannerTasks = useMemo(
+    () => (Array.isArray(dashboard?.plannerSourceTasks) ? dashboard.plannerSourceTasks : []),
+    [dashboard]
+  );
+  const plannerTasksLoading = loading && plannerTasks.length === 0;
+
+  const allocatedSourceTaskIdSet = useMemo(
+    () => new Set((dashboard?.allocatedSourceTaskIds || []).map(String)),
+    [dashboard]
+  );
+
+  // Strip already-assigned tasks from selection whenever allocated set updates
+  useEffect(() => {
+    if (allocatedSourceTaskIdSet.size === 0) return;
+    setSelectedSourceTaskIds(prev => prev.filter(id => !allocatedSourceTaskIdSet.has(String(id))));
+  }, [allocatedSourceTaskIdSet]);
+
+  // Sync default Unused date selection cleanly when batch or date changes (avoid wiping preview on background refresh)
+  const lastInitScopeRef = useRef('');
+  useEffect(() => {
+    if (!plannerBatchId || !dashboard) return;
+    const scopeKey = `${plannerBatchId}:${dateStr}`;
+    if (lastInitScopeRef.current === scopeKey) return;
+    lastInitScopeRef.current = scopeKey;
+
+    if (plannerTasks.length === 0) {
       setSelectedSourceTaskIds([]);
+      setSplitPreviewData(null);
       return;
     }
-    setPlannerTasksLoading(true);
-    try {
-      const { data } = await axios.get('/tasks', {
-        params: { batchId: plannerBatchId, status: 'published' }
-      });
-      const list = Array.isArray(data) ? data : [];
-      const clusterASource = list.filter(t => {
-        const cName = t.clusterId?.name || t.clusterNameSnapshot || '';
-        const isClusterB = t.clusterId?.workloadType === 'flexible' || /\bcluster[\s_-]*b\b/i.test(cName);
-        return !isClusterB;
-      });
-      setPlannerTasks(clusterASource);
-      const matchingDateIds = clusterASource
-        .filter(t => {
-          const dt = t.scheduledAt || t.dueDate || t.createdAt;
-          return dt && getISTDateStr(new Date(dt)) === dateStr;
-        })
-        .map(t => String(t._id));
-      if (matchingDateIds.length > 0) {
-        setPlannerDateScope('date');
-        setSelectedSourceTaskIds(matchingDateIds);
-      } else {
-        setPlannerDateScope('all');
-        setSelectedSourceTaskIds([]);
-      }
-      setSplitPreviewData(null);
-    } catch {
-      setPlannerTasks([]);
-    } finally {
-      setPlannerTasksLoading(false);
+    const matchingDateIds = plannerTasks
+      .filter(t => {
+        const dt = t.scheduledAt || t.dueDate || t.createdAt;
+        return dt && getISTDateStr(new Date(dt)) === dateStr;
+      })
+      .map(t => String(t._id));
+    const matchingUnusedIds = matchingDateIds.filter(id => !allocatedSourceTaskIdSet.has(id));
+    if (matchingDateIds.length > 0) {
+      setPlannerDateScope('date');
+      setSelectedSourceTaskIds(matchingUnusedIds);
+    } else {
+      setPlannerDateScope('all');
+      setSelectedSourceTaskIds([]);
     }
-  }, [plannerBatchId, dateStr]);
+    setSplitPreviewData(null);
+  }, [plannerBatchId, dateStr, dashboard, plannerTasks, allocatedSourceTaskIdSet]);
 
-  useEffect(() => {
-    fetchPlannerTasks();
-  }, [fetchPlannerTasks]);
-
-  const plannerVisibleTasks = useMemo(() => {
+  const { unusedPlannerTasks, usedPlannerTasks } = useMemo(() => {
     const q = plannerTaskSearch.trim().toLowerCase();
-    return plannerTasks.filter(t => {
+    const unused = [];
+    const used = [];
+    for (const t of plannerTasks) {
       if (plannerDateScope === 'date') {
         const dt = t.scheduledAt || t.dueDate || t.createdAt;
-        if (!dt || getISTDateStr(new Date(dt)) !== dateStr) return false;
+        if (!dt || getISTDateStr(new Date(dt)) !== dateStr) continue;
       }
       if (q) {
         const hay = `${t.title || ''} ${t.category || ''}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+        if (!hay.includes(q)) continue;
       }
-      return true;
-    });
-  }, [plannerTasks, plannerDateScope, plannerTaskSearch, dateStr]);
+      if (allocatedSourceTaskIdSet.has(String(t._id))) {
+        used.push(t);
+      } else {
+        unused.push(t);
+      }
+    }
+    return { unusedPlannerTasks: unused, usedPlannerTasks: used };
+  }, [plannerTasks, plannerDateScope, plannerTaskSearch, dateStr, allocatedSourceTaskIdSet]);
+
+  const plannerVisibleTasks = plannerUsageTab === 'used' ? usedPlannerTasks : unusedPlannerTasks;
 
   const toggleSourceTaskId = (tid) => {
     const idStr = String(tid);
@@ -254,20 +266,17 @@ const SaruWorkloadDashboard = () => {
     const diffMins = (eh * 60 + em) - (sh * 60 + sm);
     if (diffMins <= 0) return 'End Time must be after Start Time';
     const taskCount = selectedSourceTaskIds.length;
-    if (taskCount > 0) {
-      const maxDayMins = Math.max(5, 23 * 60 + 59 - (sh * 60 + sm));
-      const basePerTaskMins = diffMins / taskCount;
-      const fmtTask = (p) => {
-        const allocatedCount = Math.min(taskCount, Math.ceil((taskCount * p) / 100));
-        const rawSlotMins = Math.round(basePerTaskMins * (100 / p));
-        const cappedSlotMins = Math.min(rawSlotMins, Math.floor(maxDayMins / Math.max(1, allocatedCount)));
-        return cappedSlotMins >= 60
-          ? `${Number((cappedSlotMins / 60).toFixed(1))}h`
-          : `${cappedSlotMins}m`;
-      };
-      return `Per-Task Deadline (Inverse %): 100%: ${fmtTask(100)} • 75%: ${fmtTask(75)} • 50%: ${fmtTask(50)} • 25%: ${fmtTask(25)}`;
-    }
-    return 'Per-Task Deadline Scaling (Inverse %): 100%: 1.0× • 75%: 1.33× • 50%: 2.0× • 25%: 4.0×';
+    const fmtTier = (p) => {
+      const tierHours = Number((((diffMins * p) / 100) / 60).toFixed(2));
+      const hLabel = tierHours >= 1 ? `${Number(tierHours.toFixed(1))}h` : `${Math.round(tierHours * 60)}m`;
+      if (taskCount > 0) {
+        let count = p === 100 ? taskCount : Math.min(taskCount, Math.round((taskCount * p) / 100));
+        if (p < 100 && taskCount >= 2 && count >= taskCount) count = Math.max(1, taskCount - 1);
+        return `${hLabel} (${count} tasks)`;
+      }
+      return hLabel;
+    };
+    return `Split Window & Tasks: 100%: ${fmtTier(100)} • 75%: ${fmtTier(75)} • 50%: ${fmtTier(50)} • 25%: ${fmtTier(25)} (original deadlines kept)`;
   }, [customStartTime, customEndTime, selectedSourceTaskIds.length]);
 
   const handlePreviewSplitLoad = async () => {
@@ -286,7 +295,7 @@ const SaruWorkloadDashboard = () => {
         scheduleMode,
         startTime: customStartTime,
         endTime: scheduleMode === 'custom_window' ? customEndTime : '',
-        roundingRule: 'ceil'
+        roundingRule: 'round'
       });
       setSplitPreviewData(data);
     } catch (err) {
@@ -305,7 +314,8 @@ const SaruWorkloadDashboard = () => {
         Batch: <b>${plannerBatchName}</b><br/>
         Date (IST): <b>${dateStr}</b> &bull; Selected Cluster A Tasks: <b>${selectedSourceTaskIds.length}</b><br/>
         Mode: <b>${scheduleMode === 'custom_window' ? `${customStartTime} → ${customEndTime} (Scaled by %)` : `Workload Hours by % (Start ${customStartTime})`}</b><br/>
-        Target Students: <b>${totalStudentsTargeted}</b> across 100% / 75% / 50% / 25% tiers
+        Target Students: <b>${totalStudentsTargeted}</b> across 100% / 75% / 50% / 25% tiers<br/>
+        <span style="color:#059669;font-weight:600;">Existing tasks already assigned to Cluster B students will be preserved.</span>
       </p>`,
       icon: 'question',
       showCancelButton: true,
@@ -323,9 +333,16 @@ const SaruWorkloadDashboard = () => {
         scheduleMode,
         startTime: customStartTime,
         endTime: scheduleMode === 'custom_window' ? customEndTime : '',
-        roundingRule: 'ceil'
+        roundingRule: 'round'
       });
-      setSplitPreviewData(prev => prev ? { ...prev, tierSummaries: data.tierSummaries || prev.tierSummaries, assignedAt: new Date().toISOString() } : data);
+      const assignedIds = [...selectedSourceTaskIds];
+      setSelectedSourceTaskIds([]);
+      setSplitPreviewData(null);
+      setDashboard(prev => {
+        if (!prev) return prev;
+        const mergedAllocated = Array.from(new Set([...(prev.allocatedSourceTaskIds || []), ...assignedIds]));
+        return { ...prev, allocatedSourceTaskIds: mergedAllocated };
+      });
       await fetchDashboard(true);
       const res = await Swal.fire({
         icon: data?.partialFailure ? 'warning' : 'success',
@@ -675,13 +692,53 @@ const SaruWorkloadDashboard = () => {
                   </div>
                 </div>
 
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setPlannerUsageTab('unused')}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-black border flex items-center gap-1.5 cursor-pointer transition-colors ${
+                      plannerUsageTab === 'unused'
+                        ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                        : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    <span>Unused Tasks</span>
+                    <span className={`px-1.5 py-0.2 rounded text-[10px] font-bold ${
+                      plannerUsageTab === 'unused' ? 'bg-white/20 text-white' : 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-300'
+                    }`}>
+                      {unusedPlannerTasks.length}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPlannerUsageTab('used')}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-black border flex items-center gap-1.5 cursor-pointer transition-colors ${
+                      plannerUsageTab === 'used'
+                        ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                        : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    <span>Used / Assigned</span>
+                    <span className={`px-1.5 py-0.2 rounded text-[10px] font-bold ${
+                      plannerUsageTab === 'used' ? 'bg-white/20 text-white' : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                    }`}>
+                      {usedPlannerTasks.length}
+                    </span>
+                  </button>
+                  <span className="text-[10px] text-slate-400 ml-auto hidden sm:inline">
+                    {plannerUsageTab === 'unused'
+                      ? 'Ready to split & assign to Cluster B'
+                      : 'Already assigned to Cluster B'}
+                  </span>
+                </div>
+
                 <div className="relative">
                   <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
                   <input
                     type="text"
                     value={plannerTaskSearch}
                     onChange={(e) => setPlannerTaskSearch(e.target.value)}
-                    placeholder="Filter Cluster A tasks by name or category..."
+                    placeholder={`Filter ${plannerUsageTab === 'unused' ? 'unused' : 'used'} Cluster A tasks by name or category...`}
                     className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                   />
                 </div>
@@ -692,21 +749,39 @@ const SaruWorkloadDashboard = () => {
                       <Loader2 size={14} className="animate-spin" /> Loading Cluster A tasks...
                     </div>
                   ) : plannerVisibleTasks.length === 0 ? (
-                    <div className="py-6 text-center text-xs text-slate-400">
-                      No published Cluster A tasks found for {plannerDateScope === 'date' ? dateStr : 'this batch'}.
-                      {plannerDateScope === 'date' && plannerTasks.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setPlannerDateScope('all')}
-                          className="ml-1.5 text-indigo-600 dark:text-indigo-400 font-bold underline cursor-pointer"
-                        >
-                          Show all {plannerTasks.length} Cluster A tasks
-                        </button>
-                      )}
+                    <div className="py-6 text-center text-xs text-slate-400 space-y-1.5">
+                      <p>
+                        {plannerUsageTab === 'unused'
+                          ? (usedPlannerTasks.length > 0
+                              ? `All Cluster A tasks (${usedPlannerTasks.length}) for ${plannerDateScope === 'date' ? dateStr : 'this batch'} have already been assigned to Cluster B.`
+                              : `No unused Cluster A tasks found for ${plannerDateScope === 'date' ? dateStr : 'this batch'}.`)
+                          : `No used/assigned Cluster A tasks for ${plannerDateScope === 'date' ? dateStr : 'this batch'} yet.`}
+                      </p>
+                      <div className="flex flex-wrap items-center justify-center gap-2">
+                        {plannerUsageTab === 'unused' && usedPlannerTasks.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setPlannerUsageTab('used')}
+                            className="text-emerald-600 dark:text-emerald-400 font-bold underline cursor-pointer"
+                          >
+                            View Used Tasks ({usedPlannerTasks.length})
+                          </button>
+                        )}
+                        {plannerDateScope === 'date' && plannerTasks.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setPlannerDateScope('all')}
+                            className="text-indigo-600 dark:text-indigo-400 font-bold underline cursor-pointer"
+                          >
+                            Show all {plannerTasks.length} Cluster A tasks
+                          </button>
+                        )}
+                      </div>
                     </div>
                   ) : (
                     plannerVisibleTasks.map(task => {
                       const checked = selectedSourceTaskIds.includes(String(task._id));
+                      const isUsedTask = allocatedSourceTaskIdSet.has(String(task._id));
                       return (
                         <button
                           key={task._id}
@@ -715,7 +790,9 @@ const SaruWorkloadDashboard = () => {
                           className={`w-full text-left px-3 py-2 rounded-lg border transition-all flex items-center justify-between gap-2 cursor-pointer ${
                             checked
                               ? 'bg-indigo-50/90 dark:bg-indigo-950/40 border-indigo-300 dark:border-indigo-700'
-                              : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700/70 hover:border-indigo-200'
+                              : isUsedTask
+                                ? 'bg-emerald-50/50 dark:bg-emerald-950/20 border-emerald-200/80 dark:border-emerald-800/60 hover:border-emerald-300'
+                                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700/70 hover:border-indigo-200'
                           }`}
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
@@ -731,11 +808,18 @@ const SaruWorkloadDashboard = () => {
                               </div>
                             </div>
                           </div>
-                          {task.workloadCategory && task.workloadCategory !== 'regular_classroom' && (
-                            <span className="px-1.5 py-0.5 rounded bg-sky-500/10 text-sky-700 dark:text-sky-300 text-[9px] font-black uppercase shrink-0">
-                              {task.workloadCategory.replace('_', ' ')}
-                            </span>
-                          )}
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {isUsedTask && (
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 text-[9px] font-black uppercase">
+                                Assigned
+                              </span>
+                            )}
+                            {task.workloadCategory && task.workloadCategory !== 'regular_classroom' && (
+                              <span className="px-1.5 py-0.5 rounded bg-sky-500/10 text-sky-700 dark:text-sky-300 text-[9px] font-black uppercase">
+                                {task.workloadCategory.replace('_', ' ')}
+                              </span>
+                            )}
+                          </div>
                         </button>
                       );
                     })
@@ -767,7 +851,7 @@ const SaruWorkloadDashboard = () => {
                         <Clock size={13} /> Start &amp; End Time
                       </div>
                       <div className={`text-[10px] mt-0.5 ${scheduleMode === 'custom_window' ? 'text-indigo-100' : 'text-slate-400'}`}>
-                        Lower workload % gets longer deadline/task
+                        Scale tasks &amp; end time by %; keep full deadlines
                       </div>
                     </button>
 
@@ -787,7 +871,7 @@ const SaruWorkloadDashboard = () => {
                         <TrendingUp size={13} /> Workload Hours %
                       </div>
                       <div className={`text-[10px] mt-0.5 ${scheduleMode === 'workload_hours' ? 'text-indigo-100' : 'text-slate-400'}`}>
-                        Scale batch hours inversely per task by %
+                        Scale batch hours &amp; tasks by student %
                       </div>
                     </button>
                   </div>
@@ -824,7 +908,7 @@ const SaruWorkloadDashboard = () => {
                   <div className="px-2.5 py-1.5 rounded-lg bg-indigo-500/10 border border-indigo-500/20 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
                     {scheduleMode === 'custom_window'
                       ? customWindowSpanLabel
-                      : `Starts at ${customStartTime} IST — higher % gives tighter per-task deadlines; lower % gives fewer tasks & longer per-task deadlines.`}
+                      : `Starts at ${customStartTime} IST — scales task count & working window by % while preserving each task's full deadline.`}
                   </div>
                 </div>
 
@@ -896,8 +980,9 @@ const SaruWorkloadDashboard = () => {
                           </span>
                         </div>
 
-                        <div className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300 bg-indigo-500/10 border border-indigo-500/20 rounded-lg px-2 py-1 mb-2">
-                          {tier.windowLabel ? `${tier.windowLabel} (${tier.allocatedWorkingHours || 0}h)` : 'No scheduled slots'}
+                        <div className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300 bg-indigo-500/10 border border-indigo-500/20 rounded-lg px-2 py-1 mb-2 flex items-center justify-between gap-2">
+                          <span>{tier.windowLabel ? `${tier.windowLabel} (${tier.allocatedWorkingHours || 0}h)` : 'No scheduled slots'}</span>
+                          <span className="shrink-0 font-black">{tier.tasksPerStudent ?? tier.tasks.length} task{(tier.tasksPerStudent ?? tier.tasks.length) === 1 ? '' : 's'}</span>
                         </div>
 
                         {tier.tasks.length === 0 ? (

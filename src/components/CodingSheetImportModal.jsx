@@ -20,7 +20,9 @@ import {
   Send,
   FileEdit,
   Clock,
-  Cpu
+  Cpu,
+  Plus,
+  Trash2
 } from 'lucide-react';
 import { buildSequentialTaskTitle } from '../utils/taskSequence';
 import {
@@ -217,6 +219,39 @@ const CodingSheetImportModal = ({
     );
   };
 
+  const updateItemTestCase = (id, tcIdx, field, value) => {
+    setParsedItems((prev) =>
+      prev.map((it) => {
+        if (it._id !== id) return it;
+        const cases = Array.isArray(it.codingSpec?.testCases) ? [...it.codingSpec.testCases] : [];
+        if (!cases[tcIdx]) return it;
+        cases[tcIdx] = { ...cases[tcIdx], [field]: value };
+        return { ...it, codingSpec: { ...it.codingSpec, testCases: cases } };
+      })
+    );
+  };
+
+  const addItemTestCase = (id, isSample = true) => {
+    setParsedItems((prev) =>
+      prev.map((it) => {
+        if (it._id !== id) return it;
+        const cases = Array.isArray(it.codingSpec?.testCases) ? [...it.codingSpec.testCases] : [];
+        cases.push({ input: '', expectedOutput: '', isSample, explanation: '' });
+        return { ...it, codingSpec: { ...it.codingSpec, testCases: cases } };
+      })
+    );
+  };
+
+  const deleteItemTestCase = (id, tcIdx) => {
+    setParsedItems((prev) =>
+      prev.map((it) => {
+        if (it._id !== id) return it;
+        const cases = (it.codingSpec?.testCases || []).filter((_, idx) => idx !== tcIdx);
+        return { ...it, codingSpec: { ...it.codingSpec, testCases: cases } };
+      })
+    );
+  };
+
   const selectedItems = [];
   for (let i = 0; i < parsedItems.length; i += 1) {
     if (parsedItems[i].selected) selectedItems.push(parsedItems[i]);
@@ -230,7 +265,7 @@ const CodingSheetImportModal = ({
       taskNumber: Math.max(1, Number(nextSeqNumber) || 1) + selectedIndex,
       clusterName
     });
-    const suffix = (item.originalTitle || '').trim();
+    const suffix = (item.title || item.originalTitle || '').trim();
     if (!suffix || /^W\d+D\d+T\d+/i.test(suffix)) return seqCode;
     return `${seqCode} — ${suffix}`;
   };
@@ -776,8 +811,21 @@ const CodingSheetImportModal = ({
                       </div>
 
                       {isExpanded && (
-                        <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
-                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
+                          {/* Row 1: Meta & Targets */}
+                          <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
+                            <div>
+                              <label className="block text-[10px] font-bold text-slate-400 mb-0.5">Difficulty</label>
+                              <select
+                                value={item.codingSpec?.difficulty || 'Medium'}
+                                onChange={(e) => updateItemSpecField(item._id, 'difficulty', e.target.value)}
+                                className="w-full px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-bold text-[11px]"
+                              >
+                                <option value="Easy">Easy</option>
+                                <option value="Medium">Medium</option>
+                                <option value="Hard">Hard</option>
+                              </select>
+                            </div>
                             <div>
                               <label className="block text-[10px] font-bold text-slate-400 mb-0.5">Expected TC</label>
                               <input
@@ -819,45 +867,153 @@ const CodingSheetImportModal = ({
                                 <option value="Project">Project</option>
                               </select>
                             </div>
+                            <label className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-bold text-[11px] cursor-pointer self-end h-[28px]">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(item.isOptional)}
+                                onChange={(e) => updateItemField(item._id, 'isOptional', e.target.checked)}
+                                className="rounded text-amber-600"
+                              />
+                              <span className="truncate">Optional</span>
+                            </label>
                           </div>
 
-                          <div className="text-[11px] text-slate-700 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/50 p-2.5 rounded-lg">
-                            <strong>Problem:</strong> {item.description}
-                            {item.codingSpec?.constraints && (
-                              <div className="mt-1 font-mono text-[10px] text-slate-500">
-                                Constraints: {item.codingSpec.constraints}
-                              </div>
-                            )}
-                            {item.codingSpec?.optimalApproach && (
-                              <div className="mt-1 text-indigo-700 dark:text-indigo-300">
-                                <strong>SaRu Optimal Approach:</strong> {item.codingSpec.optimalApproach}
-                              </div>
-                            )}
-                          </div>
-
-                          {testCases.length > 0 && (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                              {testCases.map((tc, idx) => (
-                                <div
-                                  key={idx}
-                                  className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-[10px]"
-                                >
-                                  <div className="flex justify-between font-sans font-bold text-slate-500 mb-1">
-                                    <span>Case #{idx + 1}</span>
-                                    <span className={tc.isSample ? 'text-emerald-600' : 'text-amber-600'}>
-                                      {tc.isSample ? 'Sample' : 'Hidden'}
-                                    </span>
-                                  </div>
-                                  <div className="text-slate-700 dark:text-slate-300 whitespace-pre-wrap break-all">
-                                    In: {tc.input || '(empty)'}
-                                  </div>
-                                  <div className="text-indigo-600 dark:text-indigo-400 whitespace-pre-wrap break-all mt-0.5">
-                                    Out: {tc.expectedOutput}
-                                  </div>
-                                </div>
-                              ))}
+                          {/* Row 2: Editable Problem Statement, Constraints & Optimal Approach */}
+                          <div className="space-y-2 bg-slate-50 dark:bg-slate-800/40 p-2.5 rounded-xl border border-slate-200/70 dark:border-slate-700/60">
+                            <div>
+                              <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">Problem Description</label>
+                              <textarea
+                                rows={2}
+                                value={item.description}
+                                onChange={(e) => updateItemField(item._id, 'description', e.target.value)}
+                                placeholder="Enter full problem instructions..."
+                                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-[11px] text-slate-800 dark:text-slate-200"
+                              />
                             </div>
-                          )}
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              <div>
+                                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">Constraints</label>
+                                <textarea
+                                  rows={2}
+                                  value={item.codingSpec?.constraints || ''}
+                                  onChange={(e) => updateItemSpecField(item._id, 'constraints', e.target.value)}
+                                  placeholder="e.g. 1 <= n <= 10^5"
+                                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-[11px]"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] font-bold uppercase text-indigo-600 dark:text-indigo-400 mb-0.5">SaRu Optimal Approach Hint</label>
+                                <textarea
+                                  rows={2}
+                                  value={item.codingSpec?.optimalApproach || ''}
+                                  onChange={(e) => updateItemSpecField(item._id, 'optimalApproach', e.target.value)}
+                                  placeholder="Optimal solution hint shown by SaRu AI after run/submit..."
+                                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-[11px]"
+                                />
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Row 3: Full Interactive Test Case Editor (Edit In/Out, Sample <-> Hidden, Add & Delete) */}
+                          <div className="space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-[10px] font-black uppercase tracking-wider text-slate-500">
+                                Test Cases ({testCases.length} total • {sampleCount} Sample / {hiddenCount} Hidden)
+                              </span>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => addItemTestCase(item._id, true)}
+                                  className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 border border-emerald-200 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 text-[10px] font-black flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Plus size={11} /> Add Sample Case
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => addItemTestCase(item._id, false)}
+                                  className="px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 border border-amber-200 dark:border-amber-700 text-amber-700 dark:text-amber-300 text-[10px] font-black flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Plus size={11} /> Add Hidden Case
+                                </button>
+                              </div>
+                            </div>
+
+                            {testCases.length === 0 ? (
+                              <div className="p-4 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 text-center text-[11px] text-slate-400">
+                                No test cases yet — click <b>+ Add Sample Case</b> or <b>+ Add Hidden Case</b> above.
+                              </div>
+                            ) : (
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                {testCases.map((tc, idx) => (
+                                  <div
+                                    key={idx}
+                                    className={`p-2.5 rounded-xl border font-mono text-[10px] space-y-1.5 ${
+                                      tc.isSample
+                                        ? 'border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/30 dark:bg-emerald-950/15'
+                                        : 'border-amber-200 dark:border-amber-800/70 bg-amber-50/25 dark:bg-amber-950/15'
+                                    }`}
+                                  >
+                                    <div className="flex items-center justify-between gap-2 font-sans">
+                                      <span className="font-black text-slate-700 dark:text-slate-200 text-[11px]">Case #{idx + 1}</span>
+                                      <div className="flex items-center gap-1.5">
+                                        <button
+                                          type="button"
+                                          onClick={() => updateItemTestCase(item._id, idx, 'isSample', !tc.isSample)}
+                                          title="Click to switch between Sample and Hidden"
+                                          className={`px-2 py-0.5 rounded-full text-[10px] font-black border cursor-pointer transition-colors ${
+                                            tc.isSample
+                                              ? 'bg-emerald-600 text-white border-emerald-600'
+                                              : 'bg-amber-500 text-white border-amber-500'
+                                          }`}
+                                        >
+                                          {tc.isSample ? 'Sample (Click → Hidden)' : 'Hidden (Click → Sample)'}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => deleteItemTestCase(item._id, idx)}
+                                          title="Delete test case"
+                                          className="p-1 rounded-md text-rose-500 hover:bg-rose-100 dark:hover:bg-rose-950/50 cursor-pointer"
+                                        >
+                                          <Trash2 size={12} />
+                                        </button>
+                                      </div>
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-1.5">
+                                      <div>
+                                        <label className="block font-sans text-[9.5px] font-bold text-slate-400 mb-0.5">Input (STDIN)</label>
+                                        <textarea
+                                          rows={2}
+                                          value={tc.input || ''}
+                                          onChange={(e) => updateItemTestCase(item._id, idx, 'input', e.target.value)}
+                                          placeholder="(empty input)"
+                                          className="w-full p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200 font-mono text-[10px]"
+                                        />
+                                      </div>
+                                      <div>
+                                        <label className="block font-sans text-[9.5px] font-bold text-slate-400 mb-0.5">Expected Output</label>
+                                        <textarea
+                                          rows={2}
+                                          value={tc.expectedOutput || ''}
+                                          onChange={(e) => updateItemTestCase(item._id, idx, 'expectedOutput', e.target.value)}
+                                          placeholder="Expected stdout..."
+                                          className="w-full p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-indigo-700 dark:text-indigo-300 font-mono text-[10px]"
+                                        />
+                                      </div>
+                                    </div>
+                                    {tc.isSample && (
+                                      <input
+                                        type="text"
+                                        value={tc.explanation || ''}
+                                        onChange={(e) => updateItemTestCase(item._id, idx, 'explanation', e.target.value)}
+                                        placeholder="Optional sample explanation..."
+                                        className="w-full px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-sans text-[10px] text-slate-600 dark:text-slate-300"
+                                      />
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
                         </div>
                       )}
                     </div>
