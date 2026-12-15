@@ -921,7 +921,7 @@ const TaskCreateEdit = () => {
             <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
               Workload Type Classification{' '}
               <span className="text-xs font-normal text-indigo-600 dark:text-indigo-400">
-                (Cluster A / Common Batch tasks auto-split by SaRu AI to Cluster B)
+                (Used by SaRu AI Workload when mentor assigns Cluster B split)
               </span>
             </label>
             <select

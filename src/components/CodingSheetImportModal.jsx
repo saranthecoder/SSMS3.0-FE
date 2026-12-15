@@ -347,7 +347,7 @@ const CodingSheetImportModal = ({
         : `Assign ${selectedItems.length} Coding IDE Task(s)?`,
       text: isDraft
         ? `Saved privately in Drafts for "${batchName || 'Selected Batch'}".`
-        : `Allocating ${selectedItems.length} Coding IDE questions with test cases, TC/SC targets & staggered deadlines to "${batchName || 'Selected Batch'}"${clusterName ? ` (${clusterName} -> auto-split Cluster B)` : ''}.`,
+        : `Allocating ${selectedItems.length} Coding IDE questions with test cases, TC/SC targets & staggered deadlines to "${batchName || 'Selected Batch'}"${clusterName ? ` (${clusterName})` : ''}.`,
       icon: 'question',
       showCancelButton: true,
       confirmButtonColor: isDraft ? '#475569' : '#4f46e5',
@@ -1028,7 +1028,7 @@ const CodingSheetImportModal = ({
         <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
             {batchName ? `Target Batch: ${batchName}` : 'Parsed problems keep TC/SC & Test Cases intact.'}
-            {clusterName ? ` • ${clusterName} (Auto-splits Cluster B)` : ''}
+            {clusterName ? ` • ${clusterName} (Assign Cluster B from SaRu AI Workload)` : ''}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <button

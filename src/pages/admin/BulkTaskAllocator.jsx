@@ -651,7 +651,7 @@ const BulkTaskAllocator = () => {
                   {!clusterA && <option value="">All Clusters</option>}
                   {selectableClusters.map(c => (
                     <option key={c._id} value={c._id}>
-                      {c.name} ({c.studentCount || 0}){clusterA ? ' → Auto Cluster B' : ''}
+                      {c.name} ({c.studentCount || 0})
                     </option>
                   ))}
                 </select>
