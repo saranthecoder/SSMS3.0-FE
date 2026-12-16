@@ -5,6 +5,7 @@ import Swal from 'sweetalert2';
 import {
   getPrimaryEnvServer,
   selectBackendNode,
+  selectSocketNode,
   shouldRetryRequest,
   getFallbackServer,
   normalizeUrl,
@@ -43,7 +44,9 @@ const PRODUCTION_BOOTSTRAP_BACKUPS = [
   'https://ssms3-0-be-ct30.onrender.com',
   'https://ssms3-0-be-v6gd.onrender.com',
   'https://ssms3-0-be-pve7.onrender.com',
-  'https://ssms3-0-be-ys4o.onrender.com'
+  'https://ssms3-0-be-ys4o.onrender.com',
+  'https://ssms3-0-be-soa2.onrender.com',
+  'https://ssms3-0-be-49vd.onrender.com'
 ];
 
 const getConfiguredEnvBackupUrls = () => {
@@ -291,6 +294,7 @@ export const AuthProvider = ({ children }) => {
             lastHealthCheck: dbS.lastHealthCheck || null,
             responseTime: dbS.responseTime || 0,
             cpuUsage: dbS.cpuUsage ?? null,
+            memoryUsage: dbS.memoryUsage ?? null,
             isActive: dbS.isActive !== undefined ? dbS.isActive : true
           };
         });
@@ -360,7 +364,8 @@ export const AuthProvider = ({ children }) => {
     }, 2000);
 
     syncConfig();
-    const intervalId = setInterval(syncConfig, 60000);
+    const jitteredIntervalMs = 60000 + Math.floor(Math.random() * 15000);
+    const intervalId = setInterval(syncConfig, jitteredIntervalMs);
     window.addEventListener('online', handleBackOnline);
     window.addEventListener('focus', handleWindowFocus);
     window.addEventListener('pageshow', handleWindowFocus);
@@ -376,17 +381,18 @@ export const AuthProvider = ({ children }) => {
     };
   }, []);
 
-  // Calculate active socket URL: Pinned to healthy Primary node with Active-Backup failover
+  const userIdStr = user?._id || '';
+
+  // Distribute persistent WebSocket connections deterministically per userId across all healthy low-memory servers
+  // instead of piling 100% of sockets onto Primary (Server 1). Cross-instance Mongo bridge handles multi-node events.
   const getSocketUrl = () => {
     const currentConfig = trafficConfig;
     const primaryServer = getPrimaryEnvServer();
-    // Pin persistent socket connections to primary node to ensure room membership convergence
-    const { selectedUrl } = selectBackendNode({
-      policy: 'active-backup',
+    const { selectedUrl } = selectSocketNode({
+      userId: userIdStr,
+      policy: currentConfig.policy,
       servers: currentConfig.servers,
       manualSelectedServerId: currentConfig.manualSelectedServerId,
-      cpuThreshold: currentConfig.cpuThreshold,
-      rrIndex: 0,
       isOnWebDomain,
       primaryUrl: primaryServer.url
     });
@@ -394,7 +400,6 @@ export const AuthProvider = ({ children }) => {
   };
 
   const socketUrl = getSocketUrl();
-  const userIdStr = user?._id || '';
 
   // Set up socket connection based on current active backend server
   useEffect(() => {

@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import axios from 'axios';
 import Swal from 'sweetalert2';
@@ -67,6 +67,8 @@ const AccessDisciplinaryRecords = () => {
   const [warningPreselectId, setWarningPreselectId] = useState('');
   const [selectedBlockedIds, setSelectedBlockedIds] = useState([]);
   const [bulkUnblocking, setBulkUnblocking] = useState(false);
+  const [bulkBankBusy, setBulkBankBusy] = useState(false);
+  const autoFreezeOnEntryRef = useRef(false);
 
   // Interactive Audit Absences modal state
   const [auditModalOpen, setAuditModalOpen] = useState(false);
@@ -140,6 +142,56 @@ const AccessDisciplinaryRecords = () => {
   useEffect(() => {
     fetchAllData();
   }, [fetchAllData]);
+
+  // Automatically freeze all eligible student SR Bank accounts once upon Admin/Mentor entering Disciplinary Panel
+  useEffect(() => {
+    if (!user?._id || !['admin', 'mentor'].includes(user.role)) return;
+    if (autoFreezeOnEntryRef.current) return;
+    autoFreezeOnEntryRef.current = true;
+
+    let cancelled = false;
+    const autoReason = 'Auto-frozen on Disciplinary Panel entry';
+
+    axios
+      .post('/gamification/bank/freeze', {
+        scope: 'all',
+        action: 'freeze',
+        reason: autoReason
+      })
+      .then(async ({ data }) => {
+        if (cancelled) return;
+        const count = Number(data?.updatedCount) || 0;
+        if (count > 0) {
+          const nowIso = new Date().toISOString();
+          setBatchStudents(prev =>
+            prev.map(s => (s.isBankFrozen ? s : { ...s, isBankFrozen: true, bankFrozenReason: autoReason, bankFrozenAt: nowIso }))
+          );
+          try {
+            const studentsRes = await axios.get(`/auth/students${activeBatchQuery}`);
+            if (!cancelled && Array.isArray(studentsRes.data)) {
+              setBatchStudents(studentsRes.data);
+            }
+          } catch {}
+          Swal.fire({
+            toast: true,
+            position: 'top-end',
+            icon: 'info',
+            title: `Auto-froze ${count} student SR Bank account(s)`,
+            timer: 2600,
+            showConfirmButton: false
+          });
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          console.error('Auto-freeze student SR Bank accounts failed:', err);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user?._id, user?.role]);
 
   // Filtered audit logs
   const filteredLogs = useMemo(() => {
@@ -380,6 +432,72 @@ const AccessDisciplinaryRecords = () => {
       await fetchAllData(true);
     } catch (err) {
       Swal.fire('Action Failed', err.response?.data?.message || 'Could not update bank freeze status.', 'error');
+    }
+  };
+
+  const handleBulkBankFreeze = async (action) => {
+    const isFreeze = action === 'freeze';
+    const matchingTargets = (filteredBatchStudents || []).filter(s =>
+      isFreeze ? !s.isBankFrozen : Boolean(s.isBankFrozen)
+    );
+    if (matchingTargets.length === 0) return;
+
+    let reason = '';
+    if (isFreeze) {
+      const promptRes = await Swal.fire({
+        icon: 'warning',
+        title: `Freeze ${matchingTargets.length} Student Bank Account(s)?`,
+        html: `
+          <div class="text-left text-xs space-y-2">
+            <p class="text-slate-600 dark:text-slate-300">
+              All selected unfrozen students in the current view will be blocked from spending or transferring SR Bank coins until unfrozen.
+            </p>
+            <input id="swal-disc-bulk-freeze-reason" type="text" placeholder="Reason (optional, e.g., Disciplinary review)" class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white" />
+          </div>
+        `,
+        showCancelButton: true,
+        confirmButtonText: `Freeze (${matchingTargets.length})`,
+        confirmButtonColor: '#0284c7',
+        background: document.documentElement.classList.contains('dark') ? '#0f172a' : '#ffffff',
+        color: document.documentElement.classList.contains('dark') ? '#f1f5f9' : '#0f172a',
+        preConfirm: () => document.getElementById('swal-disc-bulk-freeze-reason')?.value || ''
+      });
+      if (!promptRes.isConfirmed) return;
+      reason = promptRes.value || '';
+    } else {
+      const promptRes = await Swal.fire({
+        icon: 'question',
+        title: `Unfreeze ${matchingTargets.length} Student Bank Account(s)?`,
+        text: 'Students will immediately regain permission to spend and transfer their SR Bank coins.',
+        showCancelButton: true,
+        confirmButtonText: `Unfreeze All (${matchingTargets.length})`,
+        confirmButtonColor: '#10b981',
+        background: document.documentElement.classList.contains('dark') ? '#0f172a' : '#ffffff',
+        color: document.documentElement.classList.contains('dark') ? '#f1f5f9' : '#0f172a'
+      });
+      if (!promptRes.isConfirmed) return;
+    }
+
+    try {
+      setBulkBankBusy(true);
+      const { data } = await axios.post('/gamification/bank/freeze', {
+        studentIds: matchingTargets.map(s => s._id),
+        action,
+        reason
+      });
+      Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon: 'success',
+        title: data?.message || (isFreeze ? 'Accounts Frozen' : 'Accounts Unfrozen'),
+        timer: 2400,
+        showConfirmButton: false
+      });
+      await fetchAllData(true);
+    } catch (err) {
+      Swal.fire('Action Failed', err.response?.data?.message || 'Could not update bank freeze status.', 'error');
+    } finally {
+      setBulkBankBusy(false);
     }
   };
 
@@ -1736,6 +1854,42 @@ const AccessDisciplinaryRecords = () => {
       {/* TAB 5: QUICK ISSUE BY STUDENT ROSTER */}
       {activeTab === 'students' && !isStudent && (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-xl overflow-hidden">
+          {filteredBatchStudents.length > 0 && (() => {
+            const frozenVisible = filteredBatchStudents.filter(s => Boolean(s.isBankFrozen)).length;
+            const unfrozenVisible = filteredBatchStudents.length - frozenVisible;
+            return (
+              <div className="px-4 py-2.5 bg-sky-50/70 dark:bg-sky-950/20 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200">
+                  <Snowflake size={14} className="text-sky-600 dark:text-sky-400" />
+                  <span>
+                    SR Bank Status: <strong className="text-sky-700 dark:text-sky-300">{frozenVisible}</strong> / {filteredBatchStudents.length} accounts frozen
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  {unfrozenVisible > 0 && (
+                    <button
+                      type="button"
+                      disabled={bulkBankBusy}
+                      onClick={() => handleBulkBankFreeze('freeze')}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-[11px] font-black bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white shadow-xs cursor-pointer"
+                    >
+                      <Snowflake size={12} /> Freeze All ({unfrozenVisible})
+                    </button>
+                  )}
+                  {frozenVisible > 0 && (
+                    <button
+                      type="button"
+                      disabled={bulkBankBusy}
+                      onClick={() => handleBulkBankFreeze('unfreeze')}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-[11px] font-black bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white shadow-xs cursor-pointer"
+                    >
+                      <Unlock size={12} /> Unfreeze All ({frozenVisible})
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 font-bold uppercase text-[10px] tracking-wider">

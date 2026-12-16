@@ -477,7 +477,7 @@ const StudentCodingIDE = () => {
           entryFile: activeFile.filename,
           mode: 'sample'
         },
-        { timeout: 45000, _skipOutagePopup: true }
+        { timeout: 75000, _skipOutagePopup: true }
       );
       setExecReport(data);
       setSelectedCaseIdx(0);
@@ -576,7 +576,7 @@ const StudentCodingIDE = () => {
           entryFile: activeFile.filename,
           antiCheat: { keystrokeCount, pasteBlockedCount, runCount }
         },
-        { timeout: 45000, _skipOutagePopup: true }
+        { timeout: 75000, _skipOutagePopup: true }
       );
 
       try { localStorage.removeItem(storageKey); } catch { /* ignore storage error */ }

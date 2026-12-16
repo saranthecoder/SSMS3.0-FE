@@ -5,6 +5,7 @@ import {
   getPrimaryEnvServer,
   isNodeEligible,
   selectBackendNode,
+  selectSocketNode,
   isIdempotentRequest,
   shouldRetryRequest,
   getFallbackServer,
@@ -286,4 +287,37 @@ test('Equal Round-Robin and crash redirection distribute traffic evenly across 4
   const fb2 = getFallbackServer(servers, 'https://s3.io/api', { now, rrIndex: 2 });
   const fb3 = getFallbackServer(servers, 'https://s3.io/api', { now, rrIndex: 3 });
   assert.deepStrictEqual([fb0.url, fb1.url, fb2.url, fb3.url], ['https://s1.io', 'https://s2.io', 'https://s4.io', 'https://s5.io']);
+});
+
+test('selectSocketNode distributes Socket.io connections across healthy low-memory servers instead of pinning Primary', () => {
+  const now = Date.now();
+  const servers = [
+    { id: '1', url: 'https://s1.io', isPrimary: true, status: 'online', isActive: true, memoryUsage: 94, lastHealthCheck: new Date(now) }, // High memory
+    { id: '2', url: 'https://s2.io', status: 'online', isActive: true, memoryUsage: 42, lastHealthCheck: new Date(now) },
+    { id: '3', url: 'https://s3.io', status: 'online', isActive: true, memoryUsage: 50, lastHealthCheck: new Date(now) },
+    { id: '4', url: 'https://s4.io', status: 'online', isActive: true, memoryUsage: 48, lastHealthCheck: new Date(now) }
+  ];
+
+  const chosenUrls = new Set();
+  for (let i = 0; i < 30; i += 1) {
+    const res = selectSocketNode({
+      userId: `student_${i}`,
+      servers,
+      primaryUrl: 'https://s1.io',
+      now
+    });
+    assert.ok(res.selectedUrl, 'Socket node must be resolved');
+    assert.notEqual(res.selectedUrl, 'https://s1.io', 'Near-OOM Primary (94% RAM) must be drained');
+    chosenUrls.add(res.selectedUrl);
+  }
+  assert.ok(chosenUrls.size >= 2, 'Multiple students should spread across healthy socket nodes');
+
+  // Same userId maps deterministically to the same node while healthy
+  const firstPick = selectSocketNode({ userId: 'stable_user_7', servers, primaryUrl: 'https://s1.io', now });
+  const secondPick = selectSocketNode({ userId: 'stable_user_7', servers, primaryUrl: 'https://s1.io', now });
+  assert.strictEqual(firstPick.selectedUrl, secondPick.selectedUrl);
+
+  // selectBackendNode also drains high-memory nodes (>88% RAM)
+  const httpRes = selectBackendNode({ policy: 'failover', servers, primaryUrl: 'https://s1.io', now });
+  assert.notEqual(httpRes.selectedUrl, 'https://s1.io');
 });

@@ -189,11 +189,21 @@ const CodingSheetImportModal = ({
           file.arrayBuffer()
         ]);
         const workbook = XLSX.read(buffer, { type: 'array' });
-        const firstSheet = workbook.SheetNames?.[0];
-        if (!firstSheet) {
+        const sheetNames = workbook.SheetNames || [];
+        if (sheetNames.length === 0) {
           return Swal.fire('Empty Workbook', 'No sheets were found inside the uploaded Excel file.', 'warning');
         }
-        textForBackend = XLSX.utils.sheet_to_csv(workbook.Sheets[firstSheet]);
+        const codingHeaderSet = new Set([
+          'title', 'problemtitle', 'questiontitle', 'tasktitle',
+          'description', 'problem', 'problemstatement', 'question', 'prompt', 'statement'
+        ]);
+        const matchedSheet = sheetNames.find((name) => {
+          const rows = XLSX.utils.sheet_to_json(workbook.Sheets[name], { header: 1, defval: '' });
+          return rows.slice(0, 10).some((row) =>
+            (row || []).some((cell) => codingHeaderSet.has(String(cell || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '')))
+          );
+        }) || sheetNames[0];
+        textForBackend = XLSX.utils.sheet_to_csv(workbook.Sheets[matchedSheet]);
       }
       setRawText(textForBackend);
       await runParseRequest({ rawText: textForBackend });

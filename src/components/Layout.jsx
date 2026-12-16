@@ -1604,21 +1604,22 @@ const Layout = () => {
         intervalId = setInterval(fetchCounts, ms);
       };
 
-      // Active polling: 60s (Socket.IO handles real-time events)
-      startInterval(60000);
+      // Active polling: 60s + random stagger (0-8s) so 200+ students never hit backends on the exact same second
+      const pollJitterMs = Math.floor(Math.random() * 8000);
+      startInterval(60000 + pollJitterMs);
 
       const handleVisibilityChange = () => {
         if (document.hidden) {
           if (resumeTimeoutId) clearTimeout(resumeTimeoutId);
           // Throttle background polling to 3 minutes to optimize free backend nodes
-          startInterval(180000);
+          startInterval(180000 + pollJitterMs);
         } else {
-          // Wait briefly after sleep/tab-resume so OS Wi-Fi & browser sockets settle before syncing
+          // Wait briefly with jitter after sleep/tab-resume so OS Wi-Fi & sockets settle without thundering herd
           if (resumeTimeoutId) clearTimeout(resumeTimeoutId);
           resumeTimeoutId = setTimeout(() => {
             fetchCounts();
-          }, 1200);
-          startInterval(60000);
+          }, 1000 + Math.floor(Math.random() * 1500));
+          startInterval(60000 + pollJitterMs);
         }
       };
 

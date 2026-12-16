@@ -13,6 +13,17 @@ export const FAILURE_THRESHOLD = 2;
 export const RECOVERY_THRESHOLD = 2;
 export const COOLDOWN_MS = 30000; // 30 seconds cooldown when circuit breaker trips
 export const STALE_THRESHOLD_MS = 10 * 60 * 1000; // 10 minutes
+export const DEFAULT_MEMORY_THRESHOLD = 88; // Avoid nodes above 88% RAM when healthier nodes exist
+
+const hashStringDeterministic = (str = '') => {
+  let hash = 2166136261;
+  const text = String(str || '');
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+};
 
 // In-memory client-side health registry to track real-time failure state and prevent rapid switching
 const clientNodeRegistry = new Map();
@@ -189,14 +200,20 @@ export const selectBackendNode = ({
   servers = [],
   manualSelectedServerId = null,
   cpuThreshold = 80,
+  memoryThreshold = DEFAULT_MEMORY_THRESHOLD,
   rrIndex = 0,
   isOnWebDomain = false,
   primaryUrl = '',
   now = Date.now()
 } = {}) => {
-  const eligible = (Array.isArray(servers) ? servers : []).filter(s =>
+  const allEligible = (Array.isArray(servers) ? servers : []).filter(s =>
     isNodeEligible(s, { isOnWebDomain, now })
   );
+  // Drain pressure off high-memory nodes before OOM when healthier nodes exist
+  const healthyMemoryPool = allEligible.filter(
+    s => s.memoryUsage == null || Number(s.memoryUsage) < memoryThreshold
+  );
+  const eligible = healthyMemoryPool.length > 0 ? healthyMemoryPool : allEligible;
 
   const cleanPrimary = normalizeUrl(primaryUrl);
 
@@ -369,4 +386,65 @@ export const getFallbackServer = (
   if (candidates.length === 0) return null;
   const idx = Math.abs(Number(rrIndex) || 0) % candidates.length;
   return candidates[idx];
+};
+
+/**
+ * Selects a Socket.io node deterministically per userId across all healthy, low-memory nodes.
+ * Eliminates the Primary-node WebSocket bottleneck while preserving session stability for a given user.
+ */
+export const selectSocketNode = ({
+  userId = '',
+  policy = 'round-robin',
+  servers = [],
+  manualSelectedServerId = null,
+  memoryThreshold = DEFAULT_MEMORY_THRESHOLD,
+  isOnWebDomain = false,
+  primaryUrl = '',
+  now = Date.now()
+} = {}) => {
+  const allEligible = (Array.isArray(servers) ? servers : []).filter(s =>
+    isNodeEligible(s, { isOnWebDomain, now })
+  );
+  const cleanPrimary = normalizeUrl(primaryUrl);
+
+  if (allEligible.length === 0) {
+    return {
+      selectedServer: null,
+      selectedUrl: cleanPrimary,
+      allNodesUnavailable: true
+    };
+  }
+
+  const healthyMemoryPool = allEligible.filter(
+    s => s.memoryUsage == null || Number(s.memoryUsage) < memoryThreshold
+  );
+  const eligible = healthyMemoryPool.length > 0 ? healthyMemoryPool : allEligible;
+
+  if (policy === 'manual' && manualSelectedServerId) {
+    const manualTarget = eligible.find(s =>
+      (s.id && s.id === manualSelectedServerId) ||
+      (s._id && s._id === manualSelectedServerId)
+    );
+    if (manualTarget) {
+      return {
+        selectedServer: manualTarget,
+        selectedUrl: normalizeUrl(manualTarget.url),
+        allNodesUnavailable: false
+      };
+    }
+  }
+
+  const sortedEligible = [...eligible].sort((a, b) =>
+    normalizeUrl(a.url).localeCompare(normalizeUrl(b.url))
+  );
+  const idx = userId
+    ? hashStringDeterministic(userId) % sortedEligible.length
+    : 0;
+  const chosen = sortedEligible[idx];
+
+  return {
+    selectedServer: chosen,
+    selectedUrl: normalizeUrl(chosen.url),
+    allNodesUnavailable: false
+  };
 };
