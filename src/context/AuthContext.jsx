@@ -23,7 +23,7 @@ const AuthContext = createContext();
 
 export const useAuth = () => useContext(AuthContext);
 
-let rrIndex = 0; // Round-robin index counter
+let rrIndex = Math.floor(Math.random() * 10000); // Random per-tab start prevents initial thundering herd on Server 1
 let consecutiveGlobalFailures = 0;
 let lastFailureAt = 0;
 let lastOutagePopupAt = 0;
@@ -146,8 +146,16 @@ export const AuthProvider = ({ children }) => {
         return initialConfig;
       }
       const seededServers = [...buildSeedBackupServers(normalizedPrimaryUrl), primaryServer];
-      if (seededServers[0]?.url) {
-        axios.defaults.baseURL = `${seededServers[0].url}/api`;
+      const bootSeeded = selectBackendNode({
+        policy: 'round-robin',
+        servers: seededServers,
+        rrIndex,
+        isOnWebDomain,
+        primaryUrl: primaryServer.url
+      });
+      rrIndex = bootSeeded.nextRrIndex;
+      if (bootSeeded.selectedUrl) {
+        axios.defaults.baseURL = `${bootSeeded.selectedUrl}/api`;
       }
       return {
         policy: 'round-robin',
@@ -158,9 +166,8 @@ export const AuthProvider = ({ children }) => {
     } catch (e) {
       const normalizedPrimaryUrl = normalizeUrl(primaryServer.url);
       const seededServers = [...buildSeedBackupServers(normalizedPrimaryUrl), primaryServer];
-      if (seededServers[0]?.url) {
-        axios.defaults.baseURL = `${seededServers[0].url}/api`;
-      }
+      const fallbackUrl = seededServers[Math.abs(rrIndex) % seededServers.length]?.url || normalizedPrimaryUrl;
+      axios.defaults.baseURL = `${fallbackUrl}/api`;
       return {
         policy: 'round-robin',
         manualSelectedServerId: null,
@@ -233,8 +240,14 @@ export const AuthProvider = ({ children }) => {
           .map(s => normalizeUrl(s.url))
       );
 
+      const rotateStart = onlineKnownUrls.length > 1 ? Math.floor(Math.random() * onlineKnownUrls.length) : 0;
+      const rotatedOnline = [
+        ...onlineKnownUrls.slice(rotateStart),
+        ...onlineKnownUrls.slice(0, rotateStart)
+      ];
+
       const candidates = [
-        ...onlineKnownUrls,
+        ...rotatedOnline,
         ...(offlineKnownSet.has(normalizeUrl(primaryServer.url)) ? [] : [primaryServer.url]),
         ...getConfiguredEnvBackupUrls(),
         ...PRODUCTION_BOOTSTRAP_BACKUPS,
@@ -341,7 +354,7 @@ export const AuthProvider = ({ children }) => {
 
         // Ensure active policy from DB applies directly to student traffic
         const nextConfig = {
-          policy: data.policy || prev.policy || 'failover',
+          policy: data.policy || prev.policy || 'round-robin',
           manualSelectedServerId: data.manualSelectedServerId !== undefined ? data.manualSelectedServerId : prev.manualSelectedServerId,
           cpuThreshold: data.cpuThreshold !== undefined ? Number(data.cpuThreshold) : (prev.cpuThreshold || 80),
           servers: merged

@@ -38,7 +38,7 @@ import GoldCoinIcon from '../../components/GoldCoinIcon';
 import { sanitizeTaskHtml } from '../../utils/taskFormatter';
 import { registerJavaIdeCompletions } from '../../utils/javaIdeCompletions';
 import { classifyIdeExecutionError } from '../../utils/codingErrorClassifier';
-import { isNodeEligible, normalizeUrl } from '../../utils/trafficRouter';
+import { isNodeEligible, normalizeUrl, sortNodesForLoadSpread } from '../../utils/trafficRouter';
 
 const JAVA_LANG_META = { id: 'java', label: 'Java 21', monacoLang: 'java', ext: 'java', defaultFile: 'Main.java' };
 
@@ -609,6 +609,8 @@ const StudentCodingIDE = () => {
     return info;
   };
 
+  const ideNodeCursorRef = useRef(Math.floor(Math.random() * 10000));
+
   const getCandidateApiBases = () => {
     const origins = [];
     const pushBase = (raw) => {
@@ -617,15 +619,23 @@ const StudentCodingIDE = () => {
       const apiBase = `${clean}/api`;
       if (!origins.includes(apiBase)) origins.push(apiBase);
     };
-    pushBase(axios.defaults.baseURL || '');
     try {
       const saved = localStorage.getItem('trafficConfig');
       const parsed = saved ? JSON.parse(saved) : null;
       const isWeb = typeof window !== 'undefined' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1';
-      (parsed?.servers || [])
-        .filter((s) => isNodeEligible(s, { isOnWebDomain: isWeb }))
-        .forEach((s) => pushBase(s.url));
+      ideNodeCursorRef.current += 1;
+      const spreadNodes = sortNodesForLoadSpread(parsed?.servers || [], {
+        isOnWebDomain: isWeb,
+        rrIndex: ideNodeCursorRef.current
+      });
+      spreadNodes.forEach((s) => pushBase(s.url));
+      if (origins.length === 0) {
+        (parsed?.servers || [])
+          .filter((s) => isNodeEligible(s, { isOnWebDomain: isWeb }))
+          .forEach((s) => pushBase(s.url));
+      }
     } catch {}
+    pushBase(axios.defaults.baseURL || '');
     if (origins.length === 0) {
       pushBase(import.meta.env.VITE_API_URL || 'http://localhost:3000');
     }

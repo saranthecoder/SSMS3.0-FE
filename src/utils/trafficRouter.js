@@ -13,7 +13,7 @@ export const FAILURE_THRESHOLD = 2;
 export const RECOVERY_THRESHOLD = 2;
 export const COOLDOWN_MS = 30000; // 30 seconds cooldown when circuit breaker trips
 export const STALE_THRESHOLD_MS = 10 * 60 * 1000; // 10 minutes
-export const DEFAULT_MEMORY_THRESHOLD = 88; // Avoid nodes above 88% RAM when healthier nodes exist
+export const DEFAULT_MEMORY_THRESHOLD = 75; // Drain traffic off nodes above 75% RAM (~384MB on 512MB) when healthier nodes exist
 
 const hashStringDeterministic = (str = '') => {
   let hash = 2166136261;
@@ -447,4 +447,34 @@ export const selectSocketNode = ({
     selectedUrl: normalizeUrl(chosen.url),
     allNodesUnavailable: false
   };
+};
+
+/**
+ * Orders all eligible healthy nodes into a rotated candidate sequence for streaming/IDE runs
+ * so concurrent students spread across all 10-11 servers instead of piling on server[0].
+ */
+export const sortNodesForLoadSpread = (
+  servers = [],
+  {
+    isOnWebDomain = false,
+    rrIndex = 0,
+    now = Date.now(),
+    memoryThreshold = DEFAULT_MEMORY_THRESHOLD
+  } = {}
+) => {
+  const eligible = (Array.isArray(servers) ? servers : []).filter(s =>
+    isNodeEligible(s, { isOnWebDomain, now })
+  );
+  if (eligible.length === 0) return [];
+
+  const coolNodes = eligible.filter(s => s.memoryUsage == null || Number(s.memoryUsage) < memoryThreshold);
+  const warmNodes = eligible.filter(s => s.memoryUsage != null && Number(s.memoryUsage) >= memoryThreshold);
+
+  const rotate = (arr, offset) => {
+    if (arr.length <= 1) return arr;
+    const start = Math.abs(Number(offset) || 0) % arr.length;
+    return [...arr.slice(start), ...arr.slice(0, start)];
+  };
+
+  return [...rotate(coolNodes, rrIndex), ...rotate(warmNodes, rrIndex)];
 };

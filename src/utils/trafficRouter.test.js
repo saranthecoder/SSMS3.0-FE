@@ -6,6 +6,7 @@ import {
   isNodeEligible,
   selectBackendNode,
   selectSocketNode,
+  sortNodesForLoadSpread,
   isIdempotentRequest,
   shouldRetryRequest,
   getFallbackServer,
@@ -317,7 +318,23 @@ test('selectSocketNode distributes Socket.io connections across healthy low-memo
   const secondPick = selectSocketNode({ userId: 'stable_user_7', servers, primaryUrl: 'https://s1.io', now });
   assert.strictEqual(firstPick.selectedUrl, secondPick.selectedUrl);
 
-  // selectBackendNode also drains high-memory nodes (>88% RAM)
+  // selectBackendNode also drains high-memory nodes (>=75% RAM)
   const httpRes = selectBackendNode({ policy: 'failover', servers, primaryUrl: 'https://s1.io', now });
   assert.notEqual(httpRes.selectedUrl, 'https://s1.io');
+});
+
+test('sortNodesForLoadSpread rotates across all low-memory nodes and pushes >=75% RAM nodes last', () => {
+  const now = Date.now();
+  const servers = [
+    { id: '1', url: 'https://s1.io', status: 'online', isActive: true, memoryUsage: 80, lastHealthCheck: new Date(now) },
+    { id: '2', url: 'https://s2.io', status: 'online', isActive: true, memoryUsage: 40, lastHealthCheck: new Date(now) },
+    { id: '3', url: 'https://s3.io', status: 'online', isActive: true, memoryUsage: 45, lastHealthCheck: new Date(now) },
+    { id: '4', url: 'https://s4.io', status: 'online', isActive: true, memoryUsage: 50, lastHealthCheck: new Date(now) }
+  ];
+
+  const firstPick = sortNodesForLoadSpread(servers, { rrIndex: 0, now }).map(s => s.url);
+  assert.deepStrictEqual(firstPick, ['https://s2.io', 'https://s3.io', 'https://s4.io', 'https://s1.io']);
+
+  const secondPick = sortNodesForLoadSpread(servers, { rrIndex: 1, now }).map(s => s.url);
+  assert.deepStrictEqual(secondPick, ['https://s3.io', 'https://s4.io', 'https://s2.io', 'https://s1.io']);
 });
