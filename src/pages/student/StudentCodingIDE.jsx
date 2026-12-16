@@ -43,7 +43,7 @@ import { isNodeEligible, normalizeUrl, sortNodesForLoadSpread } from '../../util
 const JAVA_LANG_META = { id: 'java', label: 'Java 21', monacoLang: 'java', ext: 'java', defaultFile: 'Main.java' };
 
 const DEFAULT_JAVA_TEMPLATE =
-  'import java.util.*;\n\npublic class Main {\n    public static void main(String[] args) {\n        Scanner sc = new Scanner(System.in);\n        // 1. Read test input from STDIN via sc (e.g., sc.nextInt(), sc.next(), sc.nextLine())\n        // 2. PRINT your answer using System.out.println(...) (Emmet: type `sout` + Tab)\n        // Note: Grading reads printed STDOUT, NOT a `return` value from main().\n    }\n}\n';
+  'import java.util.*;\n\npublic class Main {\n    public static void main(String[] args) {\n        Scanner sc = new Scanner(System.in);\n        // 1. Read STDIN via sc (e.g., sc.nextInt(), or while (sc.hasNextInt()) — [1,2,3] arrays auto-clean to numbers)\n        // 2. PRINT your answer using System.out.println(...) (Emmet: type `sout` + Tab)\n        // Note: Grading reads printed STDOUT, NOT a `return` value from main().\n    }\n}\n';
 
 const isJavaFile = (fname = '') => String(fname).toLowerCase().endsWith('.java');
 
@@ -633,7 +633,7 @@ const StudentCodingIDE = () => {
   const getCandidateApiBases = () => {
     const origins = [];
     const pushBase = (raw) => {
-      const clean = normalizeUrl(raw || '');
+      const clean = normalizeUrl(raw || '').replace(/\/api$/i, '');
       if (!clean) return;
       const apiBase = `${clean}/api`;
       if (!origins.includes(apiBase)) origins.push(apiBase);
@@ -688,15 +688,14 @@ const StudentCodingIDE = () => {
       mode: 'sample'
     });
     const candidateBases = getCandidateApiBases();
-    let streamResp = null;
-    let usedApiBase = '';
+    const maxAttempts = Math.min(5, Math.max(1, candidateBases.length));
     let lastNodeErr = null;
 
-    for (let i = 0; i < Math.min(3, candidateBases.length); i += 1) {
+    for (let i = 0; i < maxAttempts; i += 1) {
       const apiBase = candidateBases[i];
       try {
         const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const timerId = controller ? setTimeout(() => controller.abort(), 85000) : null;
+        const timerId = controller ? setTimeout(() => controller.abort(), 50000) : null;
         let resp;
         try {
           resp = await fetch(`${apiBase}/code/run-stream`, {
@@ -713,171 +712,180 @@ const StudentCodingIDE = () => {
           if (timerId) clearTimeout(timerId);
         }
 
-        if (resp.status === 503) {
-          const errJson = await resp.json().catch(() => ({}));
-          if (errJson?.overloaded && i + 1 < Math.min(3, candidateBases.length)) {
-            lastNodeErr = { response: { status: 503, data: errJson } };
-            continue;
-          }
-          throw { response: { status: 503, data: errJson } };
-        }
         if (!resp.ok) {
           const errJson = await resp.json().catch(() => ({}));
-          throw { response: { status: resp.status, data: errJson } };
+          const errObj = { response: { status: resp.status, data: errJson } };
+          const shouldFailover =
+            resp.status >= 500 ||
+            resp.status === 429 ||
+            Boolean(errJson?.overloaded || errJson?.retryable || errJson?.isNetworkOrCompilerInfra);
+          if (shouldFailover && i + 1 < maxAttempts) {
+            lastNodeErr = errObj;
+            continue;
+          }
+          throw errObj;
         }
-        streamResp = resp;
-        usedApiBase = apiBase;
-        break;
+
+        if (!resp.body || typeof resp.body.getReader !== 'function') {
+          const { data } = await axios.post(
+            '/code/run',
+            { taskId, files, language, entryFile: activeFile.filename, mode: 'sample' },
+            { timeout: 65000, _skipOutagePopup: true }
+          );
+          setExecReport(data);
+          if (data.saruComplexity) setSaruAnalysis(data.saruComplexity);
+          const runMeta = {
+            apiBase,
+            execProofToken: data.execProofToken || '',
+            workspaceKey,
+            compiled: Boolean(data.compiled),
+            passedCount: Number(data.passedCount) || 0,
+            totalCount: Number(data.totalCount) || expectedTotal
+          };
+          if (data.compiled) {
+            lastRunMetaRef.current = {
+              apiBase: runMeta.apiBase,
+              execProofToken: runMeta.execProofToken,
+              workspaceKey: runMeta.workspaceKey
+            };
+          }
+          setRunProgress(null);
+          return runMeta;
+        }
+
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let liveResults = new Array(expectedTotal).fill(null);
+        let finalExecReport = null;
+        let finalProofToken = '';
+
+        const handleStreamEvent = (ev) => {
+          if (!ev || typeof ev !== 'object') return;
+          if (ev.type === 'init') {
+            const total = ev.totalCount || expectedTotal;
+            liveResults = new Array(total).fill(null);
+            setExecReport({ compiled: true, compileError: '', passedCount: 0, totalCount: total, results: [] });
+            setRunProgress({
+              phase: 'compiling',
+              queuePosition: null,
+              completedCount: 0,
+              totalCount: total,
+              activeCaseIndex: 1,
+              passedCount: 0,
+              failedCount: 0,
+              caseMeta: Array.isArray(ev.cases) ? ev.cases : []
+            });
+          } else if (ev.type === 'queued') {
+            setRunProgress((prev) =>
+              prev ? { ...prev, phase: 'queued', queuePosition: ev.position || 1 } : prev
+            );
+          } else if (ev.type === 'compiling') {
+            setRunProgress((prev) =>
+              prev ? { ...prev, phase: 'compiling', queuePosition: null, totalCount: ev.totalCount || prev.totalCount } : prev
+            );
+          } else if (ev.type === 'case_start') {
+            setRunProgress((prev) =>
+              prev ? { ...prev, phase: 'running', queuePosition: null, activeCaseIndex: ev.index } : prev
+            );
+          } else if (ev.type === 'case_result' && ev.result) {
+            const r = ev.result;
+            const slot = Math.max(0, (Number(r.index) || 1) - 1);
+            if (slot >= liveResults.length) {
+              liveResults = [...liveResults, ...new Array(slot - liveResults.length + 1).fill(null)];
+            }
+            liveResults[slot] = r;
+            const completedRows = liveResults.filter(Boolean);
+            const passed = completedRows.filter((x) => x.passed).length;
+            const failed = completedRows.length - passed;
+            const nextIdx = liveResults.findIndex((x) => !x);
+            setExecReport({
+              compiled: true,
+              compileError: '',
+              passedCount: passed,
+              totalCount: liveResults.length,
+              results: [...liveResults]
+            });
+            setRunProgress((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    phase: 'running',
+                    queuePosition: null,
+                    completedCount: completedRows.length,
+                    totalCount: ev.total || liveResults.length,
+                    activeCaseIndex: nextIdx >= 0 ? nextIdx + 1 : null,
+                    passedCount: passed,
+                    failedCount: failed
+                  }
+                : prev
+            );
+          } else if (ev.type === 'done' && ev.execReport) {
+            finalExecReport = ev.execReport;
+            finalProofToken = ev.execProofToken || ev.execReport?.execProofToken || '';
+            setExecReport(ev.execReport);
+            if (ev.saruComplexity) setSaruAnalysis(ev.saruComplexity);
+            if (ev.execReport.compiled) {
+              lastRunMetaRef.current = {
+                apiBase,
+                execProofToken: finalProofToken,
+                workspaceKey
+              };
+            }
+            setRunProgress(null);
+          } else if (ev.type === 'error') {
+            throw { response: { status: ev.status || 503, data: ev } };
+          }
+        };
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let nlIdx;
+          while ((nlIdx = buffer.indexOf('\n')) !== -1) {
+            const rawLine = buffer.slice(0, nlIdx).trim();
+            buffer = buffer.slice(nlIdx + 1);
+            if (rawLine) {
+              handleStreamEvent(JSON.parse(rawLine));
+            }
+          }
+        }
+        if (buffer.trim()) {
+          handleStreamEvent(JSON.parse(buffer.trim()));
+        }
+        if (!finalExecReport && i + 1 < maxAttempts) {
+          lastNodeErr = new Error('Incomplete compiler stream');
+          continue;
+        }
+        setRunProgress(null);
+
+        return {
+          apiBase,
+          execProofToken: finalProofToken,
+          workspaceKey,
+          compiled: Boolean(finalExecReport?.compiled),
+          passedCount: Number(finalExecReport?.passedCount) || 0,
+          totalCount: Number(finalExecReport?.totalCount) || expectedTotal
+        };
       } catch (err) {
-        if (err?.response && err.response.status < 500 && err.response.status !== 429) {
+        const status = Number(err?.response?.status || 0);
+        const data = err?.response?.data || {};
+        const isClientNonRetryable = status >= 400 && status < 500 && status !== 429 && !data?.retryable;
+        if (isClientNonRetryable) {
           throw err;
         }
         lastNodeErr = err;
-      }
-    }
-
-    if (!streamResp) {
-      throw lastNodeErr || new Error('Network Error');
-    }
-
-    if (!streamResp.body || typeof streamResp.body.getReader !== 'function') {
-      const { data } = await axios.post(
-        '/code/run',
-        { taskId, files, language, entryFile: activeFile.filename, mode: 'sample' },
-        { timeout: 75000, _skipOutagePopup: true }
-      );
-      setExecReport(data);
-      if (data.saruComplexity) setSaruAnalysis(data.saruComplexity);
-      const runMeta = {
-        apiBase: usedApiBase,
-        execProofToken: data.execProofToken || '',
-        workspaceKey,
-        compiled: Boolean(data.compiled),
-        passedCount: Number(data.passedCount) || 0,
-        totalCount: Number(data.totalCount) || expectedTotal
-      };
-      if (data.compiled) {
-        lastRunMetaRef.current = {
-          apiBase: runMeta.apiBase,
-          execProofToken: runMeta.execProofToken,
-          workspaceKey: runMeta.workspaceKey
-        };
-      }
-      setRunProgress(null);
-      return runMeta;
-    }
-
-    const reader = streamResp.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    let liveResults = new Array(expectedTotal).fill(null);
-    let finalExecReport = null;
-    let finalProofToken = '';
-
-    const handleStreamEvent = (ev) => {
-      if (!ev || typeof ev !== 'object') return;
-      if (ev.type === 'init') {
-        const total = ev.totalCount || expectedTotal;
-        liveResults = new Array(total).fill(null);
-        setExecReport({ compiled: true, compileError: '', passedCount: 0, totalCount: total, results: [] });
-        setRunProgress({
-          phase: 'compiling',
-          queuePosition: null,
-          completedCount: 0,
-          totalCount: total,
-          activeCaseIndex: 1,
-          passedCount: 0,
-          failedCount: 0,
-          caseMeta: Array.isArray(ev.cases) ? ev.cases : []
-        });
-      } else if (ev.type === 'queued') {
-        setRunProgress((prev) =>
-          prev ? { ...prev, phase: 'queued', queuePosition: ev.position || 1 } : prev
-        );
-      } else if (ev.type === 'compiling') {
-        setRunProgress((prev) =>
-          prev ? { ...prev, phase: 'compiling', queuePosition: null, totalCount: ev.totalCount || prev.totalCount } : prev
-        );
-      } else if (ev.type === 'case_start') {
-        setRunProgress((prev) =>
-          prev ? { ...prev, phase: 'running', queuePosition: null, activeCaseIndex: ev.index } : prev
-        );
-      } else if (ev.type === 'case_result' && ev.result) {
-        const r = ev.result;
-        const slot = Math.max(0, (Number(r.index) || 1) - 1);
-        if (slot >= liveResults.length) {
-          liveResults = [...liveResults, ...new Array(slot - liveResults.length + 1).fill(null)];
-        }
-        liveResults[slot] = r;
-        const completedRows = liveResults.filter(Boolean);
-        const passed = completedRows.filter((x) => x.passed).length;
-        const failed = completedRows.length - passed;
-        const nextIdx = liveResults.findIndex((x) => !x);
-        setExecReport({
-          compiled: true,
-          compileError: '',
-          passedCount: passed,
-          totalCount: liveResults.length,
-          results: [...liveResults]
-        });
-        setRunProgress((prev) =>
-          prev
-            ? {
-                ...prev,
-                phase: 'running',
-                queuePosition: null,
-                completedCount: completedRows.length,
-                totalCount: ev.total || liveResults.length,
-                activeCaseIndex: nextIdx >= 0 ? nextIdx + 1 : null,
-                passedCount: passed,
-                failedCount: failed
-              }
-            : prev
-        );
-      } else if (ev.type === 'done' && ev.execReport) {
-        finalExecReport = ev.execReport;
-        finalProofToken = ev.execProofToken || ev.execReport?.execProofToken || '';
-        setExecReport(ev.execReport);
-        if (ev.saruComplexity) setSaruAnalysis(ev.saruComplexity);
-        if (ev.execReport.compiled) {
-          lastRunMetaRef.current = {
-            apiBase: usedApiBase,
-            execProofToken: finalProofToken,
-            workspaceKey
-          };
-        }
-        setRunProgress(null);
-      } else if (ev.type === 'error') {
-        throw { response: { status: ev.status || 503, data: ev } };
-      }
-    };
-
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      let nlIdx;
-      while ((nlIdx = buffer.indexOf('\n')) !== -1) {
-        const rawLine = buffer.slice(0, nlIdx).trim();
-        buffer = buffer.slice(nlIdx + 1);
-        if (rawLine) {
-          handleStreamEvent(JSON.parse(rawLine));
+        if (i + 1 < maxAttempts) {
+          setRunProgress((prev) =>
+            prev ? { ...prev, phase: 'compiling', queuePosition: null } : prev
+          );
+          continue;
         }
       }
     }
-    if (buffer.trim()) {
-      handleStreamEvent(JSON.parse(buffer.trim()));
-    }
-    setRunProgress(null);
 
-    return {
-      apiBase: usedApiBase,
-      execProofToken: finalProofToken,
-      workspaceKey,
-      compiled: Boolean(finalExecReport?.compiled),
-      passedCount: Number(finalExecReport?.passedCount) || 0,
-      totalCount: Number(finalExecReport?.totalCount) || expectedTotal
-    };
+    throw lastNodeErr || new Error('Network Error');
   };
 
   const handleRunTests = async () => {
