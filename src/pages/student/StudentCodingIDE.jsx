@@ -543,8 +543,31 @@ const StudentCodingIDE = () => {
           ${hiddenPillsHtml}
           <p><b>Estimated Complexity:</b> TC ${data.saruComplexity?.timeComplexity} • SC ${data.saruComplexity?.spaceComplexity}</p>
           <p><b>Rewards Earned:</b> +${data.coinsAwarded || 0} Coins &amp; +${data.xpAwarded || 0} XP</p>
-        </div>`
+          <p style="margin-top:8px;color:#059669;font-weight:700;">Returning to Student Panel...</p>
+        </div>`,
+        timer: 2500,
+        timerProgressBar: true,
+        confirmButtonText: 'Back to Panel',
+        confirmButtonColor: '#10b981'
       });
+
+      // Signal the Student Panel tab to refresh submissions immediately and focus it
+      try {
+        localStorage.setItem('ssms_coding_submitted_at', `${taskId}:${Date.now()}`);
+      } catch { /* ignore storage error */ }
+      try {
+        if (window.opener && !window.opener.closed) {
+          window.opener.focus();
+        }
+      } catch { /* ignore cross-window focus error */ }
+
+      window.close();
+      // Fallback if the tab wasn't script-opened and browser blocks window.close()
+      setTimeout(() => {
+        if (!window.closed) {
+          navigate(location.state?.from || '/student/tasks', { replace: true });
+        }
+      }, 150);
     } catch (err) {
       if (err.response?.data?.compileError) {
         setExecReport({ compiled: false, compileError: err.response.data.compileError, results: [] });
