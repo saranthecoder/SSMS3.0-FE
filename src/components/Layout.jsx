@@ -701,29 +701,71 @@ const Layout = () => {
       return null;
     }
   });
-  const getTodayKey = () => new Date(new Date().getTime() - (new Date().getTimezoneOffset() * 60000)).toISOString().split('T')[0];
+  const getTodayKey = () => {
+    try {
+      return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+    } catch {
+      return new Date(Date.now() + 19800000).toISOString().split('T')[0];
+    }
+  };
+  const computeAnchorLiveTotals = (cached) => {
+    if (!cached) return null;
+    const mode = cached.currentAccessType || 'on-site';
+    const hasAnchor = Boolean(cached.sessionActive && cached.lastCheckInMs);
+    if (!hasAnchor) {
+      const onsite = Number(cached.onsiteSeconds || 0);
+      const wfh = Number(cached.wfhSeconds || 0);
+      return {
+        onsite,
+        wfh,
+        session: Number(cached.sessionSeconds ?? (mode === 'wfh' ? wfh : onsite))
+      };
+    }
+    const delta = Math.max(0, Math.floor((Date.now() - Number(cached.lastCheckInMs)) / 1000));
+    const baseOnsite = Number(cached.baseOnsiteSeconds ?? cached.onsiteSeconds ?? 0);
+    const baseWfh = Number(cached.baseWfhSeconds ?? cached.wfhSeconds ?? 0);
+    const onsite = mode === 'wfh' ? baseOnsite : baseOnsite + delta;
+    const wfh = mode === 'wfh' ? baseWfh + delta : baseWfh;
+    return {
+      onsite,
+      wfh,
+      session: mode === 'wfh' ? wfh : onsite
+    };
+  };
   const readCachedStudentState = () => {
     if (!user?._id || user?.role !== 'student') return null;
+    const key = `ssms_student_session_${user._id}_${getTodayKey()}`;
     try {
-      const raw = sessionStorage.getItem(`ssms_student_session_${user._id}_${getTodayKey()}`);
+      const raw = sessionStorage.getItem(key) || localStorage.getItem(key);
       return raw ? JSON.parse(raw) : null;
     } catch {
       return null;
     }
   };
   const initialCachedStudent = readCachedStudentState();
+  const initialLiveTotals = computeAnchorLiveTotals(initialCachedStudent);
 
-  const [sessionSeconds, setSessionSeconds] = useState(() => initialCachedStudent?.sessionSeconds || 0);
-  const [onsiteSeconds, setOnsiteSeconds] = useState(() => initialCachedStudent?.onsiteSeconds || 0);
-  const [wfhSeconds, setWfhSeconds] = useState(() => initialCachedStudent?.wfhSeconds || 0);
+  const [sessionSeconds, setSessionSeconds] = useState(() => initialLiveTotals?.session || 0);
+  const [onsiteSeconds, setOnsiteSeconds] = useState(() => initialLiveTotals?.onsite || 0);
+  const [wfhSeconds, setWfhSeconds] = useState(() => initialLiveTotals?.wfh || 0);
   const [currentAccessType, setCurrentAccessType] = useState(() => initialCachedStudent?.currentAccessType || 'on-site');
   const [checkInAccess, setCheckInAccess] = useState(() => initialCachedStudent?.checkInAccess || { hasAccess: false, accessType: null });
   const [attendanceLimits, setAttendanceLimits] = useState(() => initialCachedStudent?.attendanceLimits || null);
   const [failedAvatarSrcs, setFailedAvatarSrcs] = useState({});
-  const currentAccessTypeRef = useRef('on-site');
+  const currentAccessTypeRef = useRef(initialCachedStudent?.currentAccessType || 'on-site');
   useEffect(() => { currentAccessTypeRef.current = currentAccessType; }, [currentAccessType]);
   const [isSyncing, setIsSyncing] = useState(user?.role === 'student');
   const [attendanceSynced, setAttendanceSynced] = useState(() => Boolean(initialCachedStudent));
+  const activeAnchorRef = useRef(
+    initialCachedStudent?.sessionActive && initialCachedStudent?.lastCheckInMs
+      ? {
+          lastCheckInMs: Number(initialCachedStudent.lastCheckInMs),
+          baseOnsiteSeconds: Number(initialCachedStudent.baseOnsiteSeconds || 0),
+          baseWfhSeconds: Number(initialCachedStudent.baseWfhSeconds || 0),
+          mode: initialCachedStudent.currentAccessType || 'on-site'
+        }
+      : null
+  );
   const [coinsLoaded, setCoinsLoaded] = useState(() => {
     try {
       return Boolean(user?._id && sessionStorage.getItem(`ssms_coins_${user._id}`) !== null);
@@ -1262,8 +1304,21 @@ const Layout = () => {
     setIsCheckingIn(true);
     try {
       const { data } = await axios.post('/attendance/checkin');
+      const mode = data.accessType || currentAccessTypeRef.current || 'on-site';
+      const baseOnsite = Number(data.onsiteDurationSeconds || 0);
+      const baseWfh = Number(data.wfhDurationSeconds || 0);
+      const lastCheckInMs = data.lastCheckInTime ? Math.min(Date.now(), new Date(data.lastCheckInTime).getTime()) : Date.now();
+      activeAnchorRef.current = {
+        lastCheckInMs,
+        baseOnsiteSeconds: baseOnsite,
+        baseWfhSeconds: baseWfh,
+        mode
+      };
       setAttendanceId(data._id);
       attendanceIdRef.current = data._id;
+      localStorage.setItem('attendanceId', data._id);
+      setCurrentAccessType(mode);
+      currentAccessTypeRef.current = mode;
       setSessionActive(true);
       localStorage.setItem('sessionActive', 'true');
       await syncAttendanceSession();
@@ -1287,6 +1342,17 @@ const Layout = () => {
         let lastTick = Date.now();
         timerIntervalRef.current = setInterval(() => {
           const now = Date.now();
+          const anchor = activeAnchorRef.current;
+          if (anchor && anchor.lastCheckInMs) {
+            const elapsed = Math.max(0, Math.floor((now - anchor.lastCheckInMs) / 1000));
+            const nextOnsite = anchor.mode === 'wfh' ? anchor.baseOnsiteSeconds : anchor.baseOnsiteSeconds + elapsed;
+            const nextWfh = anchor.mode === 'wfh' ? anchor.baseWfhSeconds + elapsed : anchor.baseWfhSeconds;
+            setOnsiteSeconds(nextOnsite);
+            setWfhSeconds(nextWfh);
+            setSessionSeconds(anchor.mode === 'wfh' ? nextWfh : nextOnsite);
+            lastTick = now;
+            return;
+          }
           const delta = Math.floor((now - lastTick) / 1000);
           if (delta > 0) {
             setSessionSeconds(prev => prev + delta);
@@ -1325,10 +1391,10 @@ const Layout = () => {
         console.error('Failed to fetch active leave status:', leaveErr);
       }
 
-      // Restore today's attendance session state and current check-in access mode
+      // Restore today's attendance session state and current check-in access mode (cache-busted)
       const [summarySettled, accessSettled] = await Promise.allSettled([
-        axios.get('/attendance/my-summary'),
-        axios.get('/checkin-access/my-status')
+        axios.get(`/attendance/my-summary?_t=${Date.now()}`),
+        axios.get(`/checkin-access/my-status?_t=${Date.now()}`)
       ]);
 
       if (summarySettled.status !== 'fulfilled') {
@@ -1339,7 +1405,7 @@ const Layout = () => {
       const summaryRes = summarySettled.value;
       const accessRes = accessSettled.status === 'fulfilled' ? accessSettled.value : null;
 
-      const todayStr = new Date(new Date().getTime() - (new Date().getTimezoneOffset() * 60000)).toISOString().split('T')[0];
+      const todayStr = getTodayKey();
       const todayRecords = (summaryRes.data || []).filter(r => {
         const rDate = r.date || (r.firstCheckIn ? new Date(r.firstCheckIn).toISOString().split('T')[0] : '');
         return rDate === todayStr;
@@ -1356,7 +1422,7 @@ const Layout = () => {
         if (activeRecord && grantedAccessType && activeRecord.accessType !== grantedAccessType) {
           try {
             await axios.post('/attendance/checkin');
-            const refreshedSummary = await axios.get('/attendance/my-summary');
+            const refreshedSummary = await axios.get(`/attendance/my-summary?_t=${Date.now()}`);
             const refreshedToday = (refreshedSummary.data || []).filter(r => {
               const rDate = r.date || (r.firstCheckIn ? new Date(r.firstCheckIn).toISOString().split('T')[0] : '');
               return rDate === todayStr;
@@ -1378,21 +1444,41 @@ const Layout = () => {
         // /attendance/my-summary already includes active session elapsed seconds in onsiteSeconds & wfhSeconds
         const baseOnsite = primaryRecord.onsiteSeconds || 0;
         const baseWfh = primaryRecord.wfhSeconds || 0;
+        const activeMode = activeRecord
+          ? (activeRecord.accessType || 'on-site')
+          : (grantedAccessType || primaryRecord?.accessType || 'on-site');
+
+        let anchorLastCheckInMs = null;
+        let anchorBaseOnsite = Number(primaryRecord.baseOnsiteSeconds ?? baseOnsite);
+        let anchorBaseWfh = Number(primaryRecord.baseWfhSeconds ?? baseWfh);
 
         if (activeRecord) {
+          const clientNow = Date.now();
+          const serverOffsetMs = primaryRecord.serverNowMs ? (clientNow - Number(primaryRecord.serverNowMs)) : 0;
+          const rawCheckInMs = activeRecord.lastCheckInTime
+            ? new Date(activeRecord.lastCheckInTime).getTime() + serverOffsetMs
+            : clientNow;
+          anchorLastCheckInMs = Math.min(clientNow, rawCheckInMs);
+          activeAnchorRef.current = {
+            lastCheckInMs: anchorLastCheckInMs,
+            baseOnsiteSeconds: anchorBaseOnsite,
+            baseWfhSeconds: anchorBaseWfh,
+            mode: activeMode
+          };
           setSessionActive(true);
           setAttendanceId(activeRecord._id);
           attendanceIdRef.current = activeRecord._id;
+          localStorage.setItem('sessionActive', 'true');
+          localStorage.setItem('attendanceId', activeRecord._id);
         } else {
+          activeAnchorRef.current = null;
           setSessionActive(false);
           setAttendanceId(null);
           attendanceIdRef.current = null;
           localStorage.removeItem('sessionActive');
+          localStorage.removeItem('attendanceId');
         }
 
-        const activeMode = activeRecord
-          ? (activeRecord.accessType || 'on-site')
-          : (grantedAccessType || primaryRecord?.accessType || 'on-site');
         const targetSessionSeconds = activeMode === 'wfh' ? baseWfh : baseOnsite;
         const isSameActiveSession = Boolean(wasSessionActive && activeRecord && prevAttendanceId === activeRecord._id && currentAccessTypeRef.current === activeMode);
         const withinJitter = Math.abs(targetSessionSeconds - sessionSecondsRef.current) <= 5;
@@ -1417,31 +1503,46 @@ const Layout = () => {
         setAttendanceLimits(nextLimits);
 
         try {
-          sessionStorage.setItem(`ssms_student_session_${user._id}_${todayStr}`, JSON.stringify({
+          const snapshot = JSON.stringify({
+            sessionActive: Boolean(activeRecord),
+            attendanceId: activeRecord?._id || null,
+            lastCheckInMs: anchorLastCheckInMs,
+            baseOnsiteSeconds: anchorBaseOnsite,
+            baseWfhSeconds: anchorBaseWfh,
             onsiteSeconds: baseOnsite,
             wfhSeconds: baseWfh,
             sessionSeconds: targetSessionSeconds,
             currentAccessType: activeMode,
             checkInAccess: resolvedAccess,
             attendanceLimits: nextLimits
-          }));
+          });
+          const key = `ssms_student_session_${user._id}_${todayStr}`;
+          sessionStorage.setItem(key, snapshot);
+          localStorage.setItem(key, snapshot);
         } catch {}
       } else {
+        activeAnchorRef.current = null;
         setSessionActive(false);
         setAttendanceId(null);
         attendanceIdRef.current = null;
+        localStorage.removeItem('sessionActive');
+        localStorage.removeItem('attendanceId');
         setSessionSeconds(0);
         setOnsiteSeconds(0);
         setWfhSeconds(0);
         setCurrentAccessType(grantedAccessType || 'on-site');
         try {
-          sessionStorage.setItem(`ssms_student_session_${user._id}_${todayStr}`, JSON.stringify({
+          const emptySnapshot = JSON.stringify({
+            sessionActive: false,
             onsiteSeconds: 0,
             wfhSeconds: 0,
             sessionSeconds: 0,
             currentAccessType: grantedAccessType || 'on-site',
             checkInAccess: resolvedAccess
-          }));
+          });
+          const key = `ssms_student_session_${user._id}_${todayStr}`;
+          sessionStorage.setItem(key, emptySnapshot);
+          localStorage.setItem(key, emptySnapshot);
         } catch {}
       }
       setAttendanceSynced(true);
@@ -1671,10 +1772,12 @@ const Layout = () => {
       const handleForceCheckout = (data) => {
         playNotifSound('alert_warning');
         console.log('Force-checkout event received via socket:', data);
+        activeAnchorRef.current = null;
         setSessionActive(false);
         setAttendanceId(null);
         attendanceIdRef.current = null;
         localStorage.removeItem('sessionActive');
+        localStorage.removeItem('attendanceId');
         if (timerIntervalRef.current) {
           clearInterval(timerIntervalRef.current);
           timerIntervalRef.current = null;
@@ -1689,10 +1792,12 @@ const Layout = () => {
 
       const handleAccessRestricted = (data) => {
         playNotifSound('alert_warning');
+        activeAnchorRef.current = null;
         setSessionActive(false);
         setAttendanceId(null);
         attendanceIdRef.current = null;
         localStorage.removeItem('sessionActive');
+        localStorage.removeItem('attendanceId');
         if (timerIntervalRef.current) {
           clearInterval(timerIntervalRef.current);
           timerIntervalRef.current = null;
@@ -2148,10 +2253,12 @@ const Layout = () => {
           totalSeconds: finalSeconds
         });
         
+        activeAnchorRef.current = null;
         setSessionActive(false);
         setAttendanceId(null);
         attendanceIdRef.current = null;
         localStorage.removeItem('sessionActive');
+        localStorage.removeItem('attendanceId');
 
         if (timerIntervalRef.current) {
           clearInterval(timerIntervalRef.current);
