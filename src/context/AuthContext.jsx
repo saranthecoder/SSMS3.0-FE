@@ -503,7 +503,8 @@ export const AuthProvider = ({ children }) => {
       // Skip dynamic node routing if URL is already absolute OR if this is a failover retry pinned to a fallback node
       if (
         (config.url && (config.url.startsWith('http://') || config.url.startsWith('https://'))) ||
-        (config._retryCount > 0 && config.baseURL)
+        (config._retryCount > 0 && config.baseURL) ||
+        (config._stickyNode && config.baseURL)
       ) {
         return config;
       }

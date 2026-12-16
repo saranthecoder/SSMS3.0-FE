@@ -190,6 +190,7 @@ const StudentCodingIDE = () => {
   const [submitting, setSubmitting] = useState(false);
   const [execReport, setExecReport] = useState(null);
   const [runProgress, setRunProgress] = useState(null);
+  const [submitProgress, setSubmitProgress] = useState(null);
   const [ideErrorBanner, setIdeErrorBanner] = useState(null);
   const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine !== false : true));
   const [selectedCaseIdx, setSelectedCaseIdx] = useState(0);
@@ -207,6 +208,7 @@ const StudentCodingIDE = () => {
   const [cmdHistIdx, setCmdHistIdx] = useState(-1);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const termEndRef = useRef(null);
+  const lastRunMetaRef = useRef({ apiBase: '', execProofToken: '', workspaceKey: '' });
 
   const storageKey = `srsms_ide_${user?._id || 'user'}_${taskId}`;
   const isLockedSubmitted = existingSubmission && existingSubmission.status !== 'resubmit';
@@ -487,188 +489,230 @@ const StudentCodingIDE = () => {
     return origins;
   };
 
+  const executeWorkspaceStream = async () => {
+    setIdeErrorBanner(null);
+    setBottomTab('testcases');
+    setSelectedCaseIdx(0);
+    setRunCount((r) => r + 1);
+
+    const expectedTotal = allSpecCases.length > 0 ? allSpecCases.length : 1;
+    setRunProgress({
+      phase: 'compiling',
+      queuePosition: null,
+      completedCount: 0,
+      totalCount: expectedTotal,
+      activeCaseIndex: 1,
+      passedCount: 0,
+      failedCount: 0,
+      caseMeta: allSpecCases.map((tc, i) => ({ index: i + 1, isSample: tc?.isSample !== false }))
+    });
+
+    const workspaceKey = `${taskId}:${language}:${activeFile.filename}:${JSON.stringify(files)}`;
+    const bodyPayload = JSON.stringify({
+      taskId,
+      files,
+      language,
+      entryFile: activeFile.filename,
+      mode: 'sample'
+    });
+    const candidateBases = getCandidateApiBases();
+    let streamResp = null;
+    let usedApiBase = '';
+    let lastNodeErr = null;
+
+    for (let i = 0; i < Math.min(3, candidateBases.length); i += 1) {
+      const apiBase = candidateBases[i];
+      try {
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timerId = controller ? setTimeout(() => controller.abort(), 85000) : null;
+        let resp;
+        try {
+          resp = await fetch(`${apiBase}/code/run-stream`, {
+            method: 'POST',
+            credentials: 'include',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(user?._id ? { 'x-user-id': user._id } : {})
+            },
+            body: bodyPayload,
+            signal: controller ? controller.signal : undefined
+          });
+        } finally {
+          if (timerId) clearTimeout(timerId);
+        }
+
+        if (resp.status === 503) {
+          const errJson = await resp.json().catch(() => ({}));
+          if (errJson?.overloaded && i + 1 < Math.min(3, candidateBases.length)) {
+            lastNodeErr = { response: { status: 503, data: errJson } };
+            continue;
+          }
+          throw { response: { status: 503, data: errJson } };
+        }
+        if (!resp.ok) {
+          const errJson = await resp.json().catch(() => ({}));
+          throw { response: { status: resp.status, data: errJson } };
+        }
+        streamResp = resp;
+        usedApiBase = apiBase;
+        break;
+      } catch (err) {
+        if (err?.response && err.response.status < 500 && err.response.status !== 429) {
+          throw err;
+        }
+        lastNodeErr = err;
+      }
+    }
+
+    if (!streamResp) {
+      throw lastNodeErr || new Error('Network Error');
+    }
+
+    if (!streamResp.body || typeof streamResp.body.getReader !== 'function') {
+      const { data } = await axios.post(
+        '/code/run',
+        { taskId, files, language, entryFile: activeFile.filename, mode: 'sample' },
+        { timeout: 75000, _skipOutagePopup: true }
+      );
+      setExecReport(data);
+      if (data.saruComplexity) setSaruAnalysis(data.saruComplexity);
+      const runMeta = {
+        apiBase: usedApiBase,
+        execProofToken: data.execProofToken || '',
+        workspaceKey,
+        compiled: Boolean(data.compiled),
+        passedCount: Number(data.passedCount) || 0,
+        totalCount: Number(data.totalCount) || expectedTotal
+      };
+      if (data.compiled) {
+        lastRunMetaRef.current = {
+          apiBase: runMeta.apiBase,
+          execProofToken: runMeta.execProofToken,
+          workspaceKey: runMeta.workspaceKey
+        };
+      }
+      setRunProgress(null);
+      return runMeta;
+    }
+
+    const reader = streamResp.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let liveResults = new Array(expectedTotal).fill(null);
+    let finalExecReport = null;
+    let finalProofToken = '';
+
+    const handleStreamEvent = (ev) => {
+      if (!ev || typeof ev !== 'object') return;
+      if (ev.type === 'init') {
+        const total = ev.totalCount || expectedTotal;
+        liveResults = new Array(total).fill(null);
+        setExecReport({ compiled: true, compileError: '', passedCount: 0, totalCount: total, results: [] });
+        setRunProgress({
+          phase: 'compiling',
+          queuePosition: null,
+          completedCount: 0,
+          totalCount: total,
+          activeCaseIndex: 1,
+          passedCount: 0,
+          failedCount: 0,
+          caseMeta: Array.isArray(ev.cases) ? ev.cases : []
+        });
+      } else if (ev.type === 'queued') {
+        setRunProgress((prev) =>
+          prev ? { ...prev, phase: 'queued', queuePosition: ev.position || 1 } : prev
+        );
+      } else if (ev.type === 'compiling') {
+        setRunProgress((prev) =>
+          prev ? { ...prev, phase: 'compiling', queuePosition: null, totalCount: ev.totalCount || prev.totalCount } : prev
+        );
+      } else if (ev.type === 'case_start') {
+        setRunProgress((prev) =>
+          prev ? { ...prev, phase: 'running', queuePosition: null, activeCaseIndex: ev.index } : prev
+        );
+      } else if (ev.type === 'case_result' && ev.result) {
+        const r = ev.result;
+        const slot = Math.max(0, (Number(r.index) || 1) - 1);
+        if (slot >= liveResults.length) {
+          liveResults = [...liveResults, ...new Array(slot - liveResults.length + 1).fill(null)];
+        }
+        liveResults[slot] = r;
+        const completedRows = liveResults.filter(Boolean);
+        const passed = completedRows.filter((x) => x.passed).length;
+        const failed = completedRows.length - passed;
+        const nextIdx = liveResults.findIndex((x) => !x);
+        setExecReport({
+          compiled: true,
+          compileError: '',
+          passedCount: passed,
+          totalCount: liveResults.length,
+          results: [...liveResults]
+        });
+        setRunProgress((prev) =>
+          prev
+            ? {
+                ...prev,
+                phase: 'running',
+                queuePosition: null,
+                completedCount: completedRows.length,
+                totalCount: ev.total || liveResults.length,
+                activeCaseIndex: nextIdx >= 0 ? nextIdx + 1 : null,
+                passedCount: passed,
+                failedCount: failed
+              }
+            : prev
+        );
+      } else if (ev.type === 'done' && ev.execReport) {
+        finalExecReport = ev.execReport;
+        finalProofToken = ev.execProofToken || ev.execReport?.execProofToken || '';
+        setExecReport(ev.execReport);
+        if (ev.saruComplexity) setSaruAnalysis(ev.saruComplexity);
+        if (ev.execReport.compiled) {
+          lastRunMetaRef.current = {
+            apiBase: usedApiBase,
+            execProofToken: finalProofToken,
+            workspaceKey
+          };
+        }
+        setRunProgress(null);
+      } else if (ev.type === 'error') {
+        throw { response: { status: ev.status || 503, data: ev } };
+      }
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let nlIdx;
+      while ((nlIdx = buffer.indexOf('\n')) !== -1) {
+        const rawLine = buffer.slice(0, nlIdx).trim();
+        buffer = buffer.slice(nlIdx + 1);
+        if (rawLine) {
+          handleStreamEvent(JSON.parse(rawLine));
+        }
+      }
+    }
+    if (buffer.trim()) {
+      handleStreamEvent(JSON.parse(buffer.trim()));
+    }
+    setRunProgress(null);
+
+    return {
+      apiBase: usedApiBase,
+      execProofToken: finalProofToken,
+      workspaceKey,
+      compiled: Boolean(finalExecReport?.compiled),
+      passedCount: Number(finalExecReport?.passedCount) || 0,
+      totalCount: Number(finalExecReport?.totalCount) || expectedTotal
+    };
+  };
+
   const handleRunTests = async () => {
     if (runningTests || submitting) return;
     try {
-      setIdeErrorBanner(null);
       setRunningTests(true);
-      setBottomTab('testcases');
-      setSelectedCaseIdx(0);
-      setRunCount((r) => r + 1);
-
-      const expectedTotal = allSpecCases.length > 0 ? allSpecCases.length : 1;
-      setRunProgress({
-        phase: 'compiling',
-        queuePosition: null,
-        completedCount: 0,
-        totalCount: expectedTotal,
-        activeCaseIndex: 1,
-        passedCount: 0,
-        failedCount: 0,
-        caseMeta: allSpecCases.map((tc, i) => ({ index: i + 1, isSample: tc?.isSample !== false }))
-      });
-
-      const bodyPayload = JSON.stringify({
-        taskId,
-        files,
-        language,
-        entryFile: activeFile.filename,
-        mode: 'sample'
-      });
-      const candidateBases = getCandidateApiBases();
-      let streamResp = null;
-      let lastNodeErr = null;
-
-      for (let i = 0; i < Math.min(3, candidateBases.length); i += 1) {
-        const apiBase = candidateBases[i];
-        try {
-          const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-          const timerId = controller ? setTimeout(() => controller.abort(), 85000) : null;
-          let resp;
-          try {
-            resp = await fetch(`${apiBase}/code/run-stream`, {
-              method: 'POST',
-              credentials: 'include',
-              headers: {
-                'Content-Type': 'application/json',
-                ...(user?._id ? { 'x-user-id': user._id } : {})
-              },
-              body: bodyPayload,
-              signal: controller ? controller.signal : undefined
-            });
-          } finally {
-            if (timerId) clearTimeout(timerId);
-          }
-
-          if (resp.status === 503) {
-            const errJson = await resp.json().catch(() => ({}));
-            if (errJson?.overloaded && i + 1 < Math.min(3, candidateBases.length)) {
-              lastNodeErr = { response: { status: 503, data: errJson } };
-              continue;
-            }
-            throw { response: { status: 503, data: errJson } };
-          }
-          if (!resp.ok) {
-            const errJson = await resp.json().catch(() => ({}));
-            throw { response: { status: resp.status, data: errJson } };
-          }
-          streamResp = resp;
-          break;
-        } catch (err) {
-          if (err?.response && err.response.status < 500 && err.response.status !== 429) {
-            throw err;
-          }
-          lastNodeErr = err;
-        }
-      }
-
-      if (!streamResp) {
-        throw lastNodeErr || new Error('Network Error');
-      }
-
-      if (!streamResp.body || typeof streamResp.body.getReader !== 'function') {
-        const { data } = await axios.post(
-          '/code/run',
-          { taskId, files, language, entryFile: activeFile.filename, mode: 'sample' },
-          { timeout: 75000, _skipOutagePopup: true }
-        );
-        setExecReport(data);
-        if (data.saruComplexity) setSaruAnalysis(data.saruComplexity);
-        setRunProgress(null);
-        return;
-      }
-
-      const reader = streamResp.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-      let liveResults = new Array(expectedTotal).fill(null);
-
-      const handleStreamEvent = (ev) => {
-        if (!ev || typeof ev !== 'object') return;
-        if (ev.type === 'init') {
-          const total = ev.totalCount || expectedTotal;
-          liveResults = new Array(total).fill(null);
-          setExecReport({ compiled: true, compileError: '', passedCount: 0, totalCount: total, results: [] });
-          setRunProgress({
-            phase: 'compiling',
-            queuePosition: null,
-            completedCount: 0,
-            totalCount: total,
-            activeCaseIndex: 1,
-            passedCount: 0,
-            failedCount: 0,
-            caseMeta: Array.isArray(ev.cases) ? ev.cases : []
-          });
-        } else if (ev.type === 'queued') {
-          setRunProgress((prev) =>
-            prev ? { ...prev, phase: 'queued', queuePosition: ev.position || 1 } : prev
-          );
-        } else if (ev.type === 'compiling') {
-          setRunProgress((prev) =>
-            prev ? { ...prev, phase: 'compiling', queuePosition: null, totalCount: ev.totalCount || prev.totalCount } : prev
-          );
-        } else if (ev.type === 'case_start') {
-          setRunProgress((prev) =>
-            prev ? { ...prev, phase: 'running', queuePosition: null, activeCaseIndex: ev.index } : prev
-          );
-        } else if (ev.type === 'case_result' && ev.result) {
-          const r = ev.result;
-          const slot = Math.max(0, (Number(r.index) || 1) - 1);
-          if (slot >= liveResults.length) {
-            liveResults = [...liveResults, ...new Array(slot - liveResults.length + 1).fill(null)];
-          }
-          liveResults[slot] = r;
-          const completedRows = liveResults.filter(Boolean);
-          const passed = completedRows.filter((x) => x.passed).length;
-          const failed = completedRows.length - passed;
-          const nextIdx = liveResults.findIndex((x) => !x);
-          setExecReport({
-            compiled: true,
-            compileError: '',
-            passedCount: passed,
-            totalCount: liveResults.length,
-            results: [...liveResults]
-          });
-          setRunProgress((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  phase: 'running',
-                  queuePosition: null,
-                  completedCount: completedRows.length,
-                  totalCount: ev.total || liveResults.length,
-                  activeCaseIndex: nextIdx >= 0 ? nextIdx + 1 : null,
-                  passedCount: passed,
-                  failedCount: failed
-                }
-              : prev
-          );
-        } else if (ev.type === 'done' && ev.execReport) {
-          setExecReport(ev.execReport);
-          if (ev.saruComplexity) setSaruAnalysis(ev.saruComplexity);
-          setRunProgress(null);
-        } else if (ev.type === 'error') {
-          throw { response: { status: ev.status || 503, data: ev } };
-        }
-      };
-
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let nlIdx;
-        while ((nlIdx = buffer.indexOf('\n')) !== -1) {
-          const rawLine = buffer.slice(0, nlIdx).trim();
-          buffer = buffer.slice(nlIdx + 1);
-          if (rawLine) {
-            handleStreamEvent(JSON.parse(rawLine));
-          }
-        }
-      }
-      if (buffer.trim()) {
-        handleStreamEvent(JSON.parse(buffer.trim()));
-      }
-      setRunProgress(null);
+      await executeWorkspaceStream();
     } catch (err) {
       setRunProgress(null);
       showClassifiedIdeError(err, 'run', handleRunTests);
@@ -738,7 +782,7 @@ const StudentCodingIDE = () => {
   };
 
   const handleSubmitSolution = async () => {
-    if (isLockedSubmitted || submitting) return;
+    if (isLockedSubmitted || submitting || runningTests) return;
     const confirm = await Swal.fire({
       icon: 'question',
       title: 'Submit & Auto-Grade via SaRu AI?',
@@ -755,6 +799,45 @@ const StudentCodingIDE = () => {
     try {
       setIdeErrorBanner(null);
       setSubmitting(true);
+      setBottomTab('testcases');
+      setSelectedCaseIdx(0);
+
+      const expectedTotal = allSpecCases.length > 0 ? allSpecCases.length : 1;
+      const workspaceKey = `${taskId}:${language}:${activeFile.filename}:${JSON.stringify(files)}`;
+      let matchedRun =
+        lastRunMetaRef.current?.workspaceKey === workspaceKey && lastRunMetaRef.current?.execProofToken
+          ? lastRunMetaRef.current
+          : null;
+      let usedCachedRun = Boolean(matchedRun);
+      let verifiedPassedCount = execReport?.passedCount;
+      let verifiedTotalCount = expectedTotal;
+
+      // If student hasn't run unchanged code yet, stream test cases 1..N live during Step 1 before saving submission
+      if (!matchedRun) {
+        setSubmitProgress({ step: 'testing', totalCount: expectedTotal, usedCachedRun: false });
+        const streamRes = await executeWorkspaceStream();
+        if (!streamRes?.compiled) {
+          setSubmitProgress(null);
+          return;
+        }
+        verifiedPassedCount = streamRes.passedCount;
+        verifiedTotalCount = streamRes.totalCount || expectedTotal;
+        if (streamRes.execProofToken) {
+          matchedRun = {
+            apiBase: streamRes.apiBase,
+            execProofToken: streamRes.execProofToken,
+            workspaceKey: streamRes.workspaceKey
+          };
+        }
+      }
+
+      setSubmitProgress({
+        step: 'grading',
+        totalCount: verifiedTotalCount,
+        passedCount: verifiedPassedCount,
+        usedCachedRun
+      });
+
       const { data } = await axios.post(
         '/submissions/coding',
         {
@@ -762,10 +845,17 @@ const StudentCodingIDE = () => {
           files,
           language,
           entryFile: activeFile.filename,
-          antiCheat: { keystrokeCount, pasteBlockedCount, runCount }
+          antiCheat: { keystrokeCount, pasteBlockedCount, runCount },
+          ...(matchedRun?.execProofToken ? { execProofToken: matchedRun.execProofToken } : {})
         },
-        { timeout: 75000, _skipOutagePopup: true }
+        {
+          timeout: 75000,
+          _skipOutagePopup: true,
+          ...(matchedRun?.apiBase ? { baseURL: matchedRun.apiBase, _stickyNode: true } : {})
+        }
       );
+
+      setSubmitProgress(null);
 
       try { localStorage.removeItem(storageKey); } catch { /* ignore storage error */ }
       setExistingSubmission(data.submission);
@@ -829,6 +919,7 @@ const StudentCodingIDE = () => {
         }, 150);
       }
     } catch (err) {
+      setRunProgress(null);
       if (err.response?.data?.compileError) {
         setExecReport({ compiled: false, compileError: err.response.data.compileError, results: [] });
         setBottomTab('testcases');
@@ -836,6 +927,7 @@ const StudentCodingIDE = () => {
       showClassifiedIdeError(err, 'submit', handleSubmitSolution);
     } finally {
       setSubmitting(false);
+      setSubmitProgress(null);
     }
   };
 
@@ -1093,7 +1185,9 @@ const StudentCodingIDE = () => {
               className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm transition-colors disabled:opacity-50 cursor-pointer"
             >
               {submitting ? <Loader2 size={13} className="animate-spin" /> : <Send size={12} />}
-              {submitting ? 'Grading...' : 'Submit'}
+              {submitting
+                ? (submitProgress?.step === 'testing' ? 'Testing (1/2)...' : 'Grading (2/2)...')
+                : 'Submit'}
             </button>
           ) : (
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-500/15 text-emerald-500 border border-emerald-500/30 text-xs font-bold">
@@ -1597,8 +1691,9 @@ const StudentCodingIDE = () => {
                     </div>
                   ) : (
                     (() => {
+                      const isStreamingCases = Boolean(runProgress && (runningTests || submitProgress?.step === 'testing'));
                       const fallbackMeta = runProgress?.caseMeta?.length ? runProgress.caseMeta : allSpecCases;
-                      const caseItems = runningTests && runProgress
+                      const caseItems = isStreamingCases
                         ? Array.from({ length: runProgress.totalCount || fallbackMeta.length }, (_, idx) => activeResults[idx] || fallbackMeta[idx] || { index: idx + 1, isSample: false })
                         : (activeResults.length > 0 ? activeResults : sampleCases);
                       const hiddenResults = activeResults.filter((r) => r && r.isSample === false);
@@ -1616,7 +1711,47 @@ const StudentCodingIDE = () => {
 
                       return (
                         <>
-                          {runningTests && runProgress && (
+                          {submitting && submitProgress && (
+                            <div className={`p-3 rounded-lg border space-y-2 ${
+                              isDarkIde ? 'bg-emerald-950/35 border-emerald-500/45 text-emerald-100' : 'bg-emerald-50 border-emerald-300 text-emerald-950'
+                            }`}>
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold">
+                                <span className="flex items-center gap-1.5">
+                                  <Loader2 size={14} className="animate-spin text-emerald-500" />
+                                  Submitting Solution &amp; Auto-Grading via SaRu AI...
+                                </span>
+                                <span className="text-[10px] font-semibold opacity-85">
+                                  Please wait — do not close this tab
+                                </span>
+                              </div>
+                              <div className="space-y-1 text-[11px]">
+                                <div className="flex items-center gap-2">
+                                  {submitProgress.step === 'testing' ? (
+                                    <Loader2 size={12} className="animate-spin text-[#007acc] shrink-0" />
+                                  ) : (
+                                    <CheckCircle2 size={12} className="text-emerald-500 shrink-0" />
+                                  )}
+                                  <span className={submitProgress.step === 'testing' ? 'font-semibold' : 'opacity-90'}>
+                                    {submitProgress.step === 'testing'
+                                      ? `Step 1/2: Evaluating ${submitProgress.totalCount} test cases live on server (watch progress below)...`
+                                      : `Step 1/2: Verified ${submitProgress.passedCount ?? submitProgress.totalCount}/${submitProgress.totalCount} test cases${submitProgress.usedCachedRun ? ' (fast-reused from recent Run)' : ''}`}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                  {submitProgress.step === 'grading' ? (
+                                    <Loader2 size={12} className="animate-spin text-emerald-500 shrink-0" />
+                                  ) : (
+                                    <Clock size={12} className={`${ui.muted} shrink-0`} />
+                                  )}
+                                  <span className={submitProgress.step === 'grading' ? 'font-semibold' : ui.muted}>
+                                    Step 2/2: Calculating Time/Space Complexity, saving grade &amp; crediting Coins/XP...
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+                          )}
+
+                          {isStreamingCases && (
                             <div className={`p-2.5 rounded-lg border space-y-1.5 ${
                               isDarkIde ? 'bg-[#252526] border-[#007acc]/50 text-[#e2e8f0]' : 'bg-sky-50 border-sky-200 text-slate-800'
                             }`}>
@@ -1646,7 +1781,7 @@ const StudentCodingIDE = () => {
                             </div>
                           )}
 
-                          {hiddenResults.length > 0 && !runningTests && (
+                          {hiddenResults.length > 0 && !isStreamingCases && (
                             <div className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border ${
                               hiddenFailedCount === 0
                                 ? (isDarkIde ? 'bg-emerald-950/30 border-emerald-500/35 text-emerald-300' : 'bg-emerald-50 border-emerald-200 text-emerald-800')
@@ -1673,8 +1808,8 @@ const StudentCodingIDE = () => {
                               const caseResult = activeResults[idx];
                               const passed = caseResult?.passed;
                               const hasRun = Boolean(caseResult);
-                              const isCaseActive = runningTests && runProgress?.activeCaseIndex === idx + 1 && !hasRun;
-                              const isCaseQueued = runningTests && !hasRun && !isCaseActive;
+                              const isCaseActive = isStreamingCases && runProgress?.activeCaseIndex === idx + 1 && !hasRun;
+                              const isCaseQueued = isStreamingCases && !hasRun && !isCaseActive;
                               return (
                                 <button
                                   key={idx}
@@ -1696,7 +1831,7 @@ const StudentCodingIDE = () => {
                                 </button>
                               );
                             })}
-                            {hiddenCount > 0 && hiddenResults.length === 0 && !runningTests && (
+                            {hiddenCount > 0 && hiddenResults.length === 0 && !isStreamingCases && (
                               <span className={`text-[11px] ml-auto ${ui.muted}`}>
                                 +{hiddenCount} hidden test cases evaluated upon submission
                               </span>
