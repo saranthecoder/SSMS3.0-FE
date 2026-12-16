@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, Suspense } from 'react';
 import { Outlet, Link, useNavigate, useLocation } from 'react-router-dom';
 import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
@@ -3360,11 +3360,13 @@ const Layout = () => {
                   </div>
                 );
               })()}
-              <Outlet context={{ 
-                sessionActive, startSession, endSession, sessionSeconds, onsiteSeconds, wfhSeconds, currentAccessType, checkInAccess, attendanceLimits, syncAttendanceSession, formatTime, isCheckingIn, activeLeaveStatus, isSyncing, attendanceSynced,
-                themeColor, activeTheme: themes.find(t => t.name === themeColor) || themes[0],
-                userCoins, gamificationData, fetchCounts, showGlossyNotification
-              }} />
+              <Suspense fallback={<div className="min-h-[55vh] flex items-center justify-center"><Loader text="Loading view..." /></div>}>
+                <Outlet context={{ 
+                  sessionActive, startSession, endSession, sessionSeconds, onsiteSeconds, wfhSeconds, currentAccessType, checkInAccess, attendanceLimits, syncAttendanceSession, formatTime, isCheckingIn, activeLeaveStatus, isSyncing, attendanceSynced,
+                  themeColor, activeTheme: themes.find(t => t.name === themeColor) || themes[0],
+                  userCoins, gamificationData, fetchCounts, showGlossyNotification
+                }} />
+              </Suspense>
             </div>
           );
         })()}

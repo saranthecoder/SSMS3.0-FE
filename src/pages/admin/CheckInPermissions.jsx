@@ -29,7 +29,7 @@ const hasAssignedAttendanceRecord = (att) => {
 const isClusterBDef = (cl) => Boolean(cl && (cl.workloadType === 'B' || /cluster\s*b/i.test(cl.name || '')));
 
 const CheckInPermissions = () => {
-  const { user, selectedBatchId, socket } = useAuth();
+  const { user, selectedBatchId, batchesList, socket } = useAuth();
   const { themeColor, activeTheme } = useOutletContext();
   const [batches, setBatches] = useState([]);
   const [allStudents, setAllStudents] = useState([]);
@@ -105,14 +105,15 @@ const CheckInPermissions = () => {
 
   const fetchData = async () => {
     try {
-      setLoading(true);
-      const [batchesRes] = await Promise.all([
-        axios.get('/batches')
-      ]);
-      const fetchedBatches = Array.isArray(batchesRes.data) ? batchesRes.data : [];
-      setBatches(fetchedBatches);
+      if (!hasLoadedBatchData) setLoading(true);
+      else setRefreshing(true);
+      const fetchedBatches = batchesList?.length > 0
+        ? batchesList
+        : (await axios.get('/batches')).data;
+      const normalized = Array.isArray(fetchedBatches) ? fetchedBatches : [];
+      setBatches(normalized);
       // Keep loading=true until initial batch settings & students finish when batches exist
-      if (fetchedBatches.length === 0) {
+      if (normalized.length === 0) {
         setLoading(false);
         setHasLoadedBatchData(true);
       }
@@ -120,6 +121,8 @@ const CheckInPermissions = () => {
       console.error('Error fetching batches:', error);
       setLoading(false);
       setHasLoadedBatchData(true);
+    } finally {
+      setRefreshing(false);
     }
   };
 
@@ -336,7 +339,8 @@ const CheckInPermissions = () => {
     const bId = targetBatchId || effectiveBatchId;
     if (!bId) return;
     try {
-      setLoading(true);
+      if (!hasLoadedBatchData) setLoading(true);
+      else setRefreshing(true);
       const [studentsRes, accessRes] = await Promise.all([
         axios.get(`/auth/students?batchId=${bId}`),
         axios.get(`/checkin-access/today?batchId=${bId}&clusterId=${selectedClusterKey}`).catch(() => ({ data: [] }))
@@ -346,6 +350,7 @@ const CheckInPermissions = () => {
       console.error('Error fetching students and access grants:', error);
     } finally {
       setLoading(false);
+      setRefreshing(false);
       setHasLoadedBatchData(true);
     }
   };

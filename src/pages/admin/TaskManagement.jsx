@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import axios from 'axios';
 import Swal from 'sweetalert2';
@@ -68,11 +68,14 @@ const TaskManagement = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const location = useLocation();
+  const { socket } = useAuth();
   const { selectedBatchId, selectedBatchName, batchesList } = useGlobalBatch();
   const [tasks, setTasks] = useState([]);
   const [clusterBLoads, setClusterBLoads] = useState([]);
   const [batches, setBatches] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const hasLoadedRef = useRef(false);
   const [selectedTaskForView, setSelectedTaskForView] = useState(null);
   
   // Filter States
@@ -92,9 +95,13 @@ const TaskManagement = () => {
     setSelectedTaskKeys([]);
   }, [taskViewTab, selectedBatchId, filterClusterBPercent]);
 
-  const fetchData = async () => {
+  const fetchData = async ({ silent = false } = {}) => {
     try {
-      setLoading(true);
+      if (silent || hasLoadedRef.current) {
+        setRefreshing(true);
+      } else {
+        setLoading(true);
+      }
       const queryParam = (selectedBatchId && selectedBatchId !== 'all') ? `?batchId=${selectedBatchId}` : '';
       const activeClusterBatchId = (selectedBatchId && selectedBatchId !== 'all') ? selectedBatchId : '';
       const [tasksRes, clusterBRes, batchesRes, clustersRes] = await Promise.all([
@@ -107,16 +114,35 @@ const TaskManagement = () => {
       setClusterBLoads(Array.isArray(clusterBRes.data?.loads) ? clusterBRes.data.loads : []);
       setBatches(batchesRes.data);
       setClusters(clustersRes.data?.clusters || []);
+      hasLoadedRef.current = true;
     } catch (error) {
       console.error('Error fetching data:', error);
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   };
 
   useEffect(() => { 
     fetchData(); 
   }, [selectedBatchId]);
+
+  useEffect(() => {
+    if (!socket) return;
+    let debounceTimer = null;
+    const triggerSilentSync = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        fetchData({ silent: true });
+      }, 600);
+    };
+    const events = ['daily-workload-updated', 'weekly_workload_published', 'clusters_updated'];
+    events.forEach((ev) => socket.on(ev, triggerSilentSync));
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      events.forEach((ev) => socket.off(ev, triggerSilentSync));
+    };
+  }, [socket, selectedBatchId]);
 
   // Auto-open preview modal if navigating from a notification referencing a task
   useEffect(() => {
@@ -581,12 +607,13 @@ const TaskManagement = () => {
         </div>
 
         <button
-          onClick={fetchData}
-          disabled={loading}
-          className="p-1.5 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors shrink-0 cursor-pointer"
+          onClick={() => fetchData({ silent: true })}
+          disabled={loading || refreshing}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors shrink-0 cursor-pointer text-xs font-bold"
           title="Refresh Data"
         >
-          <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
+          <RefreshCw size={15} className={(loading || refreshing) ? 'animate-spin text-indigo-500' : ''} />
+          {refreshing && <span>Syncing...</span>}
         </button>
 
         <div className="px-3 py-1.5 bg-indigo-50/80 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 rounded-lg text-xs font-bold border border-indigo-200 dark:border-indigo-800/60 flex items-center gap-1.5 max-w-full min-w-0">

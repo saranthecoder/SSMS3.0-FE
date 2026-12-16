@@ -27,13 +27,16 @@ import {
   TerminalSquare,
   HelpCircle,
   ChevronDown,
-  ChevronRight
+  ChevronRight,
+  Wifi,
+  WifiOff
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import SaruAiAvatar from '../../components/SaruAiAvatar';
 import GoldCoinIcon from '../../components/GoldCoinIcon';
 import { sanitizeTaskHtml } from '../../utils/taskFormatter';
 import { registerJavaIdeCompletions } from '../../utils/javaIdeCompletions';
+import { classifyIdeExecutionError } from '../../utils/codingErrorClassifier';
 
 const JAVA_LANG_META = { id: 'java', label: 'Java 21', monacoLang: 'java', ext: 'java', defaultFile: 'Main.java' };
 
@@ -185,6 +188,8 @@ const StudentCodingIDE = () => {
   const [runningTests, setRunningTests] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [execReport, setExecReport] = useState(null);
+  const [ideErrorBanner, setIdeErrorBanner] = useState(null);
+  const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine !== false : true));
   const [selectedCaseIdx, setSelectedCaseIdx] = useState(0);
   const [saruAnalysis, setSaruAnalysis] = useState(null);
 
@@ -203,6 +208,20 @@ const StudentCodingIDE = () => {
 
   const storageKey = `srsms_ide_${user?._id || 'user'}_${taskId}`;
   const isLockedSubmitted = existingSubmission && existingSubmission.status !== 'resubmit';
+
+  useEffect(() => {
+    const goOnline = () => {
+      setIsOnline(true);
+      setIdeErrorBanner((prev) => (prev && prev.category === 'offline' ? null : prev));
+    };
+    const goOffline = () => setIsOnline(false);
+    window.addEventListener('online', goOnline);
+    window.addEventListener('offline', goOffline);
+    return () => {
+      window.removeEventListener('online', goOnline);
+      window.removeEventListener('offline', goOffline);
+    };
+  }, []);
 
   useEffect(() => {
     if (!task?.dueDate || isLockedSubmitted) return;
@@ -408,30 +427,63 @@ const StudentCodingIDE = () => {
     }
   };
 
+  const showClassifiedIdeError = (err, action, retryFn = null) => {
+    const info = classifyIdeExecutionError(err, action, isOnline);
+    setIdeErrorBanner(info);
+    if (action !== 'terminal') {
+      setBottomTab('testcases');
+    }
+
+    const stepsHtml = info.steps
+      .map((s, idx) => `<li style="margin-bottom:4px;"><b>${idx + 1}.</b> ${s}</li>`)
+      .join('');
+
+    Swal.fire({
+      icon: info.isUserCodeIssue ? 'error' : 'warning',
+      title: info.title,
+      html: `<div class="text-left text-xs space-y-2.5">
+        ${!info.isUserCodeIssue ? `<div style="padding:6px 10px;border-radius:8px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;font-weight:700;">Good news: This is NOT a runtime or compile bug in your Java code, and your code stays auto-saved here.</div>` : ''}
+        <p style="line-height:1.5;">${info.explanation}</p>
+        <div style="padding:8px 10px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0;">
+          <p style="font-weight:700;margin-bottom:4px;color:#0f172a;">What to do next:</p>
+          <ol style="margin:0;padding-left:0;list-style:none;color:#334155;">${stepsHtml}</ol>
+        </div>
+      </div>`,
+      confirmButtonText: info.retryable && retryFn ? `Retry ${action === 'submit' ? 'Submit' : 'Run Tests'}` : 'OK',
+      showCancelButton: Boolean(info.retryable && retryFn),
+      cancelButtonText: 'Close',
+      confirmButtonColor: info.retryable ? '#007acc' : '#475569'
+    }).then((res) => {
+      if (res.isConfirmed && info.retryable && retryFn) {
+        retryFn();
+      }
+    });
+
+    return info;
+  };
+
   const handleRunTests = async () => {
     try {
+      setIdeErrorBanner(null);
       setRunningTests(true);
       setBottomTab('testcases');
       setRunCount((r) => r + 1);
-      const { data } = await axios.post('/code/run', {
-        taskId,
-        files,
-        language,
-        entryFile: activeFile.filename,
-        mode: 'sample'
-      });
+      const { data } = await axios.post(
+        '/code/run',
+        {
+          taskId,
+          files,
+          language,
+          entryFile: activeFile.filename,
+          mode: 'sample'
+        },
+        { timeout: 45000, _skipOutagePopup: true }
+      );
       setExecReport(data);
       setSelectedCaseIdx(0);
       if (data.saruComplexity) setSaruAnalysis(data.saruComplexity);
     } catch (err) {
-      Swal.fire(
-        'Run Error',
-        err.response?.data?.message ||
-          (err.code === 'ECONNABORTED'
-            ? 'Compilation timed out on the server. Please retry Run Tests in a moment.'
-            : 'Unable to execute code.'),
-        'error'
-      );
+      showClassifiedIdeError(err, 'run', handleRunTests);
     } finally {
       setRunningTests(false);
     }
@@ -455,17 +507,22 @@ const StudentCodingIDE = () => {
     }
 
     try {
+      setIdeErrorBanner(null);
       setTerminalBusy(true);
       setBottomTab('terminal');
       setRunCount((r) => r + 1);
-      const { data } = await axios.post('/code/terminal', {
-        taskId,
-        files,
-        language,
-        entryFile: activeFile.filename,
-        command: cmdToRun,
-        stdin: terminalStdin
-      });
+      const { data } = await axios.post(
+        '/code/terminal',
+        {
+          taskId,
+          files,
+          language,
+          entryFile: activeFile.filename,
+          command: cmdToRun,
+          stdin: terminalStdin
+        },
+        { timeout: 45000, _skipOutagePopup: true }
+      );
       if (data.stdout) {
         setTerminalHistory((prev) => [...prev, { type: 'stdout', text: data.stdout }]);
       }
@@ -479,7 +536,14 @@ const StudentCodingIDE = () => {
       }
       if (data.saruComplexity) setSaruAnalysis(data.saruComplexity);
     } catch (err) {
-      setTerminalHistory((prev) => [...prev, { type: 'stderr', text: err.response?.data?.message || 'Terminal command failed.' }]);
+      const info = classifyIdeExecutionError(err, 'terminal', isOnline);
+      setTerminalHistory((prev) => [
+        ...prev,
+        {
+          type: 'stderr',
+          text: `[${info.title}] ${info.explanation} → ${info.steps[0] || 'Check internet and retry.'}`
+        }
+      ]);
     } finally {
       setTerminalBusy(false);
     }
@@ -501,14 +565,19 @@ const StudentCodingIDE = () => {
     if (!confirm.isConfirmed) return;
 
     try {
+      setIdeErrorBanner(null);
       setSubmitting(true);
-      const { data } = await axios.post('/submissions/coding', {
-        taskId,
-        files,
-        language,
-        entryFile: activeFile.filename,
-        antiCheat: { keystrokeCount, pasteBlockedCount, runCount }
-      });
+      const { data } = await axios.post(
+        '/submissions/coding',
+        {
+          taskId,
+          files,
+          language,
+          entryFile: activeFile.filename,
+          antiCheat: { keystrokeCount, pasteBlockedCount, runCount }
+        },
+        { timeout: 45000, _skipOutagePopup: true }
+      );
 
       try { localStorage.removeItem(storageKey); } catch { /* ignore storage error */ }
       setExistingSubmission(data.submission);
@@ -551,36 +620,32 @@ const StudentCodingIDE = () => {
         confirmButtonColor: '#10b981'
       });
 
-      // Signal the Student Panel tab to refresh submissions immediately and focus it
+      // Signal the Student Panel tab to refresh submissions silently and focus it
+      const hasOpener = Boolean(window.opener && !window.opener.closed);
       try {
         localStorage.setItem('ssms_coding_submitted_at', `${taskId}:${Date.now()}`);
       } catch { /* ignore storage error */ }
-      try {
-        if (window.opener && !window.opener.closed) {
+      if (hasOpener) {
+        try {
           window.opener.focus();
-        }
-      } catch { /* ignore cross-window focus error */ }
+        } catch { /* ignore cross-window focus error */ }
+      }
 
       window.close();
-      // Fallback if the tab wasn't script-opened and browser blocks window.close()
-      setTimeout(() => {
-        if (!window.closed) {
-          navigate(location.state?.from || '/student/tasks', { replace: true });
-        }
-      }, 150);
+      // Only fall back to route navigation when opened directly without a Student Panel opener tab
+      if (!hasOpener) {
+        setTimeout(() => {
+          if (!window.closed) {
+            navigate(location.state?.from || '/student/tasks', { replace: true });
+          }
+        }, 150);
+      }
     } catch (err) {
       if (err.response?.data?.compileError) {
         setExecReport({ compiled: false, compileError: err.response.data.compileError, results: [] });
         setBottomTab('testcases');
       }
-      Swal.fire(
-        'Submission Blocked',
-        err.response?.data?.message ||
-          (err.code === 'ECONNABORTED'
-            ? 'Server took too long grading all hidden cases. Please click Submit again.'
-            : 'Unable to submit solution.'),
-        'error'
-      );
+      showClassifiedIdeError(err, 'submit', handleSubmitSolution);
     } finally {
       setSubmitting(false);
     }
@@ -773,6 +838,15 @@ const StudentCodingIDE = () => {
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          {!isOnline && (
+            <div
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-md border bg-rose-500/15 text-rose-500 border-rose-500/40 text-[11px] font-bold animate-pulse"
+              title="No internet connection. Your edited code stays auto-saved in this tab — reconnect Wi-Fi before Running or Submitting."
+            >
+              <WifiOff size={12} className="shrink-0" />
+              <span>Offline (Code Saved)</span>
+            </div>
+          )}
           {timerInfo && (
             <div
               title={timerInfo.title}
@@ -1270,6 +1344,46 @@ const StudentCodingIDE = () => {
             <div className="flex-1 min-h-0 overflow-y-auto p-3 text-xs">
               {bottomTab === 'testcases' && (
                 <div className="space-y-2.5">
+                  {ideErrorBanner && (
+                    <div
+                      className={`p-3 rounded-lg border space-y-2 ${
+                        ideErrorBanner.isUserCodeIssue
+                          ? isDarkIde
+                            ? 'bg-rose-950/45 border-rose-500/40 text-rose-200'
+                            : 'bg-rose-50 border-rose-300 text-rose-900'
+                          : isDarkIde
+                            ? 'bg-amber-950/40 border-amber-500/40 text-amber-100'
+                            : 'bg-amber-50 border-amber-300 text-amber-950'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 font-bold">
+                          {ideErrorBanner.isUserCodeIssue ? <XCircle size={14} /> : <WifiOff size={14} />}
+                          <span>{ideErrorBanner.title}</span>
+                          {!ideErrorBanner.isUserCodeIssue && (
+                            <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-500 border border-emerald-500/30 text-[10px] font-extrabold">
+                              NOT YOUR CODE BUG
+                            </span>
+                          )}
+                        </div>
+                        {ideErrorBanner.retryable && (
+                          <button
+                            type="button"
+                            onClick={ideErrorBanner.action === 'submit' ? handleSubmitSolution : handleRunTests}
+                            className="px-2.5 py-1 rounded bg-[#007acc] hover:bg-[#0062a3] text-white text-[11px] font-bold cursor-pointer"
+                          >
+                            Retry {ideErrorBanner.action === 'submit' ? 'Submit' : 'Run Tests'}
+                          </button>
+                        )}
+                      </div>
+                      <p className="text-[11px] opacity-90 leading-relaxed">{ideErrorBanner.explanation}</p>
+                      <ul className="space-y-0.5 text-[11px] list-disc pl-4 opacity-90">
+                        {ideErrorBanner.steps.map((step, i) => (
+                          <li key={i}>{step}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                   {execReport && !execReport.compiled ? (
                     <div className="space-y-2">
                       <div className={`p-3 rounded-lg border space-y-1 ${

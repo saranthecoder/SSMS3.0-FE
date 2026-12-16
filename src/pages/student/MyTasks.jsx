@@ -4,11 +4,12 @@ import axios from 'axios';
 import Swal from 'sweetalert2';
 import ReactQuill from 'react-quill-new';
 import 'react-quill-new/dist/quill.snow.css';
-import { Loader2, Upload, ExternalLink, Lock, Calendar, FileText as FileTextIcon, UploadCloud, Link as LinkIcon, AlignLeft, Download, CheckCircle, ChevronDown, ChevronUp, Clock, AlertTriangle, X, Award, Eye, Coins, Copy, Check } from 'lucide-react';
+import { Loader2, RefreshCw, Upload, ExternalLink, Lock, Calendar, FileText as FileTextIcon, UploadCloud, Link as LinkIcon, AlignLeft, Download, CheckCircle, ChevronDown, ChevronUp, Clock, AlertTriangle, X, Award, Eye, Coins, Copy, Check } from 'lucide-react';
 import SkeletonLoader from '../../components/SkeletonLoader';
 import ClusterBadge from '../../components/ClusterBadge';
 import ClusterBWeeklyWorkloadSection from '../../components/ClusterBWeeklyWorkloadSection';
 import SaruAiAvatar from '../../components/SaruAiAvatar';
+import { useAuth } from '../../context/AuthContext';
 import { soundManager } from '../../utils/soundManager';
 import { sanitizeTaskHtml, MAX_TEXT_SUBMISSION_LINES, countSubmissionTextLines, validateSubmissionUrl, partitionStudentTasks } from '../../utils/taskFormatter';
 import GoldCoinIcon, { getGoldCoinHtml } from '../../components/GoldCoinIcon';
@@ -137,6 +138,9 @@ const MyTasks = () => {
   const [tasks, setTasks] = useState([]);
   const [submissions, setSubmissions] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const hasLoadedOnceRef = useRef(false);
+  const { socket } = useAuth();
   const [isEnrolled, setIsEnrolled] = useState(true); // default to true until checked
   const [activeTask, setActiveTask] = useState(null);
   const [selectedTaskForDetails, setSelectedTaskForDetails] = useState(null);
@@ -167,14 +171,18 @@ const MyTasks = () => {
     ]
   };
 
-  const fetchTasks = async () => {
+  const fetchTasks = async ({ silent = false } = {}) => {
     try {
+      if (silent || hasLoadedOnceRef.current) {
+        setRefreshing(true);
+      }
       // First check if enrolled
       const enrollRes = await axios.get('/enrollments/my');
       const approvedEnrollments = enrollRes.data.filter(e => e.status === 'approved');
       
       if (approvedEnrollments.length === 0) {
         setIsEnrolled(false);
+        hasLoadedOnceRef.current = true;
         setLoading(false);
         return; // Don't fetch tasks if not enrolled
       }
@@ -195,10 +203,12 @@ const MyTasks = () => {
       
       setTasks(sortedTasks);
       setSubmissions(subsRes.data);
+      hasLoadedOnceRef.current = true;
     } catch (error) {
       console.error('Error fetching tasks:', error);
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   };
 
@@ -206,12 +216,30 @@ const MyTasks = () => {
     fetchTasks();
     const handleCodingSubmittedSync = (e) => {
       if (e.key === 'ssms_coding_submitted_at') {
-        fetchTasks();
+        fetchTasks({ silent: true });
       }
     };
     window.addEventListener('storage', handleCodingSubmittedSync);
     return () => window.removeEventListener('storage', handleCodingSubmittedSync);
   }, []);
+
+  // Internally reload tasks & workloads when new tasks, grades, or Cluster B allocations arrive
+  useEffect(() => {
+    if (!socket) return;
+    let debounceTimer = null;
+    const triggerSilentSync = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        fetchTasks({ silent: true });
+      }, 500);
+    };
+    const events = ['new-task-assigned', 'task-graded', 'weekly_workload_published', 'daily-workload-updated'];
+    events.forEach((ev) => socket.on(ev, triggerSilentSync));
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      events.forEach((ev) => socket.off(ev, triggerSilentSync));
+    };
+  }, [socket]);
 
   // Auto-open task details modal ONCE if navigating from a notification referencing a task,
   // then immediately clear URL params & location.state so page refreshes never re-open it.
@@ -1327,7 +1355,25 @@ const MyTasks = () => {
     <div className="space-y-6 max-w-7xl mx-auto">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900 dark:text-white">My Tasks</h1>
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <h1 className="text-2xl font-bold text-slate-900 dark:text-white">My Tasks</h1>
+            {refreshing ? (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-600 dark:text-indigo-300 text-[11px] font-bold">
+                <RefreshCw size={11} className="animate-spin" />
+                Syncing tasks...
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => fetchTasks({ silent: true })}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold text-slate-500 hover:text-indigo-600 dark:text-slate-400 dark:hover:text-indigo-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                title="Refresh tasks internally"
+              >
+                <RefreshCw size={12} />
+                Refresh
+              </button>
+            )}
+          </div>
           <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mt-1">
             {incompleteTasks.length > 0
               ? `${incompleteTasks.length} incomplete task${incompleteTasks.length === 1 ? '' : 's'} remaining to submit`
@@ -1598,13 +1644,13 @@ const MyTasks = () => {
                   <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
                     {task.codingSpec?.totalTestCases || (task.codingSpec?.testCases?.length || 0)} Test Case(s) • No Copy/Paste • Live SaRu AI Complexity &amp; Auto-Grading
                   </p>
-                  <a
-                    href={`/student/coding-ide/${task._id}`}
-                    target="_blank"
+                  <button
+                    type="button"
+                    onClick={() => window.open(`/student/coding-ide/${task._id}`, '_blank')}
                     className="flex items-center gap-2 text-white bg-gradient-to-r from-slate-900 to-indigo-700 hover:from-indigo-700 hover:to-slate-900 px-3.5 py-2 text-xs rounded-xl w-max transition-all font-extrabold shadow-md cursor-pointer"
                   >
                     <ExternalLink size={14} /> {isSubmitted ? 'View IDE Submission & Grade' : 'Open Integrated Coding IDE'}
-                  </a>
+                  </button>
                 </div>
               ) : (
                 <div className="mb-6 flex flex-col gap-2 flex-1">
@@ -1635,13 +1681,13 @@ const MyTasks = () => {
                     </span>
                   </div>
                 ) : task.taskType === 'coding' ? (
-                  <a
-                    href={`/student/coding-ide/${task._id}`}
-                    target="_blank"
+                  <button
+                    type="button"
+                    onClick={() => window.open(`/student/coding-ide/${task._id}`, '_blank')}
                     className="bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 text-white font-bold py-2 px-5 text-sm rounded-xl flex items-center gap-2 shadow-lg shadow-indigo-500/25 transition-all hover:-translate-y-0.5 whitespace-nowrap cursor-pointer"
                   >
                     <ExternalLink size={16} /> {submission?.status === 'resubmit' ? 'Open IDE & Resubmit' : 'Solve in Coding IDE'}
-                  </a>
+                  </button>
                 ) : (
                   <button onClick={() => handleOpenSubmitModal(task)} className="bg-gradient-to-r from-primary-500 to-theme-accent hover:from-primary-600 hover:to-theme-accent text-white font-bold py-2 px-5 text-sm rounded-xl flex items-center gap-2 shadow-lg shadow-theme-primary/30 transition-all hover:-translate-y-0.5 whitespace-nowrap cursor-pointer">
                     <Upload size={18} /> {submission?.status === 'resubmit' ? 'Resubmit Task' : 'View & Submit'}

@@ -111,7 +111,7 @@ const SaruWorkloadDashboard = () => {
 
   const fetchDashboard = useCallback(async (isBg = false) => {
     try {
-      if (isBg) setRefreshing(true);
+      if (isBg || dashboard) setRefreshing(true);
       else setLoading(true);
       const { data } = await axios.get('/workload-publications/dashboard', {
         params: {
@@ -483,6 +483,12 @@ const SaruWorkloadDashboard = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {refreshing && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-600 dark:text-indigo-300 text-xs font-bold">
+                <Loader2 size={12} className="animate-spin" />
+                Updating...
+              </span>
+            )}
             {(ws.successfullyAllocatedStudents > 0 || splitPreviewData?.assignedAt || activePub) && (
               <button
                 type="button"
