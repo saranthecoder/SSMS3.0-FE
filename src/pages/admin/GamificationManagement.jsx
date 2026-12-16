@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import Swal from 'sweetalert2';
 import { 
@@ -8,6 +8,7 @@ import {
   ArrowRight, ArrowUpRight, DollarSign, Sliders, Check
 } from 'lucide-react';
 import GoldCoinIcon from '../../components/GoldCoinIcon';
+import { useGlobalBatch } from '../../context/GlobalBatchContext';
 
 const CATEGORY_DETAILS = {
   avatar: { label: 'Avatars', icon: '👤', color: 'text-blue-500' },
@@ -74,6 +75,8 @@ const getThemeGradient = (themeName) => {
 };
 
 const GamificationManagement = () => {
+  const { selectedBatchId: globalBatchId, batchesList } = useGlobalBatch();
+  const allocationLoadedRef = useRef(false);
   // Top-level Navigation: 'catalog' | 'allocation' | 'rules'
   const [activeMainTab, setActiveMainTab] = useState('catalog');
 
@@ -136,9 +139,11 @@ const GamificationManagement = () => {
 
   const fetchStudentsAndBatches = async () => {
     try {
+      const scopeId = selectedBatchId || (globalBatchId && globalBatchId !== 'all' ? globalBatchId : '');
+      const studentQuery = scopeId ? `?batchId=${scopeId}` : '';
       const [studentsRes, batchesRes] = await Promise.all([
-        axios.get('/auth/students').catch(() => ({ data: [] })),
-        axios.get('/batches').catch(() => ({ data: [] }))
+        axios.get(`/auth/students${studentQuery}`).catch(() => ({ data: [] })),
+        batchesList?.length > 0 ? Promise.resolve({ data: batchesList }) : axios.get('/batches').catch(() => ({ data: [] }))
       ]);
       setStudents(Array.isArray(studentsRes.data) ? studentsRes.data : []);
       setBatches(Array.isArray(batchesRes.data) ? batchesRes.data : []);
@@ -161,9 +166,15 @@ const GamificationManagement = () => {
 
   useEffect(() => {
     fetchItems();
-    fetchStudentsAndBatches();
-    fetchAuditEvents();
   }, []);
+
+  useEffect(() => {
+    if (activeMainTab === 'allocation' && !allocationLoadedRef.current) {
+      allocationLoadedRef.current = true;
+      fetchStudentsAndBatches();
+      fetchAuditEvents();
+    }
+  }, [activeMainTab]);
 
   // Handle Photo Upload in Edit/Create Modal
   const handleFileUpload = async (e) => {

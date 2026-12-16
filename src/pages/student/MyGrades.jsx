@@ -5,6 +5,7 @@ import { Loader2, Award, FileCheck, Trophy, Sparkles, Rocket, Star, ShieldAlert,
 import { useAuth } from '../../context/AuthContext';
 import Loader from '../../components/Loader';
 import SaruAiAvatar from '../../components/SaruAiAvatar';
+import { filterValidTaskGrades, getGradeDisplayDate, sortGradesLatestFirst } from '../../utils/reportSorting';
 
 const formatDateTime = (dateString) => {
   if (!dateString) return '';
@@ -50,7 +51,7 @@ const MyGrades = () => {
         axios.get(`/grades/student/${user._id}`),
         axios.get(`/mock-drives/student/${user._id}`)
       ]);
-      setGrades(gradesRes.data);
+      setGrades(sortGradesLatestFirst(filterValidTaskGrades(gradesRes.data)));
       setMockScores(mockRes.data);
     } catch (error) {
       console.error('Error fetching grades and mock scores:', error);
@@ -113,7 +114,7 @@ const MyGrades = () => {
                     </p>
                     <p className="text-slate-600 dark:text-slate-300 text-sm whitespace-pre-wrap leading-relaxed">{grade.feedback}</p>
                   </div>
-                  <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mt-4">Graded on {formatDateTime(grade.createdAt)}</p>
+                  <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mt-4">Graded on {formatDateTime(getGradeDisplayDate(grade))}</p>
                 </div>
               </div>
             );

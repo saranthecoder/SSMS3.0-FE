@@ -23,39 +23,15 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (id.includes('node_modules')) {
-            if (id.includes('/react/') || id.includes('/react-dom/') || id.includes('/react-router') || id.includes('/scheduler/')) {
-              return 'vendor-react';
-            }
-            if (id.includes('@vladmandic/face-api')) {
-              return 'vendor-faceapi';
-            }
-            if (id.includes('/three/') || id.includes('@react-three')) {
-              return 'vendor-three';
-            }
-            if (id.includes('jspdf')) {
-              return 'vendor-pdf';
-            }
-            if (id.includes('recharts') || id.includes('/d3-') || id.includes('victory-vendor')) {
-              return 'vendor-charts';
-            }
-            if (id.includes('quill')) {
-              return 'vendor-quill';
-            }
-            if (id.includes('xlsx')) {
-              return 'vendor-xlsx';
-            }
-            if (id.includes('lucide-react')) {
-              return 'vendor-lucide';
-            }
-            if (id.includes('sweetalert2')) {
-              return 'vendor-swal';
-            }
-            if (id.includes('socket.io-client') || id.includes('engine.io-client')) {
-              return 'vendor-socket';
-            }
-            return 'vendor';
+          if (
+            id.includes('/node_modules/react/') ||
+            id.includes('/node_modules/react-dom/') ||
+            id.includes('/node_modules/react-router') ||
+            id.includes('/node_modules/scheduler/')
+          ) {
+            return 'vendor-react';
           }
+          return undefined;
         }
       }
     },

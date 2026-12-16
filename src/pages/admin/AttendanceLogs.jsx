@@ -4,7 +4,6 @@ import { Loader2, Calendar, Search, Filter, Download, User as UserIcon, CheckCir
 import Swal from 'sweetalert2';
 import Loader from '../../components/Loader';
 import ClusterBadge from '../../components/ClusterBadge';
-import * as XLSX from 'xlsx';
 
 import { useAuth } from '../../context/AuthContext';
 
@@ -257,7 +256,8 @@ const AttendanceLogs = () => {
     return true;
   });
 
-  const handleExport = () => {
+  const handleExport = async () => {
+    const XLSX = await import('xlsx');
     const dataToExport = filteredLogs.map(log => {
       if (viewMode === 'Day') {
         return {

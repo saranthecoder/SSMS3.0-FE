@@ -45,6 +45,7 @@ const CATEGORY_LABELS = {
   pool_distribution: 'Treasury Reward',
   leaderboard_dist: 'Leaderboard Distribution',
   peer_transfer: 'Peer Transfer',
+  service_tax: 'SRST Service Tax (50%)',
   admin_adjustment: 'Bank Adjustment',
   other: 'Transaction'
 };
@@ -71,6 +72,8 @@ const SRBankPanel = ({ mode = 'student', onBalanceChanged }) => {
     adminGamificationCount: 0,
     penaltyCollected: 0,
     penaltyCount: 0,
+    serviceTaxCollected: 0,
+    serviceTaxCount: 0,
     rewardsDistributed: 0,
     distributionCount: 0,
     otherCredits: 0,
@@ -238,8 +241,8 @@ const SRBankPanel = ({ mode = 'student', onBalanceChanged }) => {
       setError('Enter your 3-digit Virtual Card CVV to authorize the transfer.');
       return;
     }
-    if (!num || num <= 0) {
-      setError('Enter a valid positive coin amount to transfer.');
+    if (!num || num < 2) {
+      setError('Minimum transfer amount is 2 Coins (50% goes to SRST Service Tax and 50% to the recipient).');
       return;
     }
 
@@ -710,13 +713,13 @@ const SRBankPanel = ({ mode = 'student', onBalanceChanged }) => {
 
                 <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700/60 rounded-2xl p-4 shadow-sm">
                   <p className="text-xs font-bold text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                    <ShieldAlert size={14} className="text-rose-500" /> Penalty Credits (CR)
+                    <ShieldAlert size={14} className="text-rose-500" /> Penalties &amp; SRST (CR)
                   </p>
                   <p className="text-2xl font-black text-emerald-600 dark:text-emerald-400 mt-1.5 flex items-center gap-1.5">
-                    +{Number(treasurySummary.penaltyCollected || 0).toLocaleString()} <GoldCoinIcon size={18} />
+                    +{Number((treasurySummary.penaltyCollected || 0) + (treasurySummary.serviceTaxCollected || 0)).toLocaleString()} <GoldCoinIcon size={18} />
                   </p>
                   <p className="text-[11px] text-slate-400 mt-1">
-                    {treasurySummary.penaltyCount || 0} penalty deposits
+                    {treasurySummary.penaltyCount || 0} penalties • {Number(treasurySummary.serviceTaxCollected || 0).toLocaleString()} SRST ({treasurySummary.serviceTaxCount || 0})
                   </p>
                 </div>
 
@@ -879,9 +882,9 @@ const SRBankPanel = ({ mode = 'student', onBalanceChanged }) => {
                     </label>
                     <input
                       type="number"
-                      min="1"
+                      min="2"
                       disabled={freezeStatus?.isFrozen}
-                      placeholder="Coins"
+                      placeholder="Min 2 Coins"
                       value={transferAmount}
                       onChange={(e) => setTransferAmount(e.target.value)}
                       className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-50"
@@ -926,6 +929,24 @@ const SRBankPanel = ({ mode = 'student', onBalanceChanged }) => {
                     />
                   </div>
                 </div>
+
+                {(() => {
+                  const gross = Math.floor(Number(transferAmount) || 0);
+                  const recipientNet = Math.floor(gross * 0.5);
+                  const srstTax = gross - recipientNet;
+                  return (
+                    <div className="rounded-xl bg-amber-50/90 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 px-3.5 py-2.5 text-[11px] flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-bold text-amber-800 dark:text-amber-200">
+                        SRST — SR Service Tax (50% to Mentor Bank) applies to student transfers
+                      </span>
+                      {gross >= 2 && (
+                        <span className="font-mono font-black text-slate-800 dark:text-slate-100">
+                          Recipient gets +{recipientNet.toLocaleString()} Coins • SRST Tax: -{srstTax.toLocaleString()} Coins
+                        </span>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 <button
                   type="submit"

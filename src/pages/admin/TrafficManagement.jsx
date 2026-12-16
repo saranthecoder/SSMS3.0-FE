@@ -81,7 +81,15 @@ const TrafficManagement = () => {
   const [usageTargetServer, setUsageTargetServer] = useState(null);
   const [serverConsumedHrs, setServerConsumedHrs] = useState(0);
   const [serverLimitHrs, setServerLimitHrs] = useState(750);
+  const [serverAccountLabel, setServerAccountLabel] = useState('');
+  const [serverWorkspaceCount, setServerWorkspaceCount] = useState(1);
   const [isSavingServerUsage, setIsSavingServerUsage] = useState(false);
+
+  // Interactive Render Capacity & Server Calculator
+  const [showCapacityPlanner, setShowCapacityPlanner] = useState(false);
+  const [calcAccounts, setCalcAccounts] = useState(9);
+  const [calcServices, setCalcServices] = useState(9);
+  const [calcUsedHrsPerAcct, setCalcUsedHrsPerAcct] = useState(0);
 
   // Live telemetry chart buffer (last 20 snapshots)
   const [telemetryHistory, setTelemetryHistory] = useState([]);
@@ -145,9 +153,9 @@ const TrafficManagement = () => {
 
   useEffect(() => {
     fetchConfigAndServers();
-    const intervalMs = Math.min(Math.max(10000, (pingIntervalSeconds || 60) * 1000), 20000);
+    const intervalMs = Math.min(Math.max(15000, (pingIntervalSeconds || 60) * 1000), 30000);
     const interval = setInterval(() => {
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current || (typeof document !== 'undefined' && document.hidden)) return;
       axios.get('/traffic/servers').then(res => {
         if (isMountedRef.current) {
           setServers(res.data);
@@ -157,13 +165,6 @@ const TrafficManagement = () => {
     }, intervalMs);
     return () => clearInterval(interval);
   }, [pingIntervalSeconds]);
-
-  useEffect(() => {
-    if (servers.length > 0 && !initialScanDoneRef.current) {
-      initialScanDoneRef.current = true;
-      handleBackendPing(true);
-    }
-  }, [servers]);
 
   const handleBackendPing = async (silent = false) => {
     if (!isMountedRef.current) return;
@@ -192,6 +193,13 @@ const TrafficManagement = () => {
       if (isMountedRef.current) setIsRefreshing(false);
     }
   };
+
+  useEffect(() => {
+    if (servers.length > 0 && !initialScanDoneRef.current) {
+      initialScanDoneRef.current = true;
+      handleBackendPing(true);
+    }
+  }, [servers]);
 
   const handleSaveConfig = async () => {
     setIsSavingConfig(true);
@@ -302,6 +310,8 @@ const TrafficManagement = () => {
     setUsageTargetServer(server);
     setServerConsumedHrs(server.renderUsage?.consumedHours ?? 0);
     setServerLimitHrs(server.renderUsage?.limitHours ?? 750);
+    setServerAccountLabel(server.renderAccountLabel || server.renderUsage?.accountLabel || '');
+    setServerWorkspaceCount(server.renderWorkspaceServiceCount || server.renderUsage?.workspaceServiceCount || 1);
   };
 
   const handleSaveServerUsage = async (e) => {
@@ -311,7 +321,9 @@ const TrafficManagement = () => {
     try {
       await axios.put(`/traffic/servers/${usageTargetServer._id}/render-usage`, {
         consumedHours: Number(serverConsumedHrs),
-        monthlyLimitHours: Number(serverLimitHrs)
+        monthlyLimitHours: Number(serverLimitHrs),
+        renderAccountLabel: serverAccountLabel.trim(),
+        renderWorkspaceServiceCount: Math.max(1, Math.floor(Number(serverWorkspaceCount) || 1))
       });
       setUsageTargetServer(null);
       await fetchConfigAndServers();
@@ -399,6 +411,18 @@ const TrafficManagement = () => {
             <RefreshCw size={14} className={isRefreshing ? 'animate-spin text-emerald-500' : ''} />
             Refresh
           </button>
+          <button
+            onClick={() => setShowCapacityPlanner(prev => !prev)}
+            className={`flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border cursor-pointer ${
+              showCapacityPlanner
+                ? 'bg-indigo-600 text-white border-indigo-600'
+                : 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-600 hover:text-white border-indigo-500/20'
+            }`}
+            title="Calculate exact Render 750h free-tier burn & multi-account capacity"
+          >
+            <Sliders size={14} />
+            Quota Planner
+          </button>
           <a
             href="https://dashboard.render.com/billing"
             target="_blank"
@@ -457,6 +481,87 @@ const TrafficManagement = () => {
           </div>
         </div>
       </div>
+
+      {/* Interactive Render 750h Quota & Account Planner */}
+      {showCapacityPlanner && (() => {
+        const accts = Math.max(1, Number(calcAccounts) || 1);
+        const svcs = Math.max(1, Number(calcServices) || 1);
+        const usedPerAcct = Math.max(0, Number(calcUsedHrsPerAcct) || 0);
+        const avgSvcPerAcct = svcs / accts;
+        const dailyBurnPerAcct = Number((avgSvcPerAcct * 24).toFixed(1));
+        const remPerAcct = Math.max(0, 750 - usedPerAcct);
+        const daysLeftPerAcct = dailyBurnPerAcct > 0 ? Number((remPerAcct / dailyBurnPerAcct).toFixed(1)) : 0;
+        const cycleDaysLeft = Number(sampleUsage?.daysRemainingInMonth ?? 16);
+        const willLastAllMonth = daysLeftPerAcct >= cycleDaysLeft && avgSvcPerAcct <= 1.007;
+        return (
+          <div className="bg-white dark:bg-slate-900 p-4 sm:p-5 rounded-2xl border border-indigo-500/30 shadow-lg space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
+              <div>
+                <h2 className="text-sm sm:text-base font-black text-slate-800 dark:text-white flex items-center gap-2">
+                  <Sliders size={16} className="text-indigo-500" /> Exact Render 750h/Month Server Capacity Calculator
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Render&apos;s REST API does not expose billing quotas publicly. Every Render Free workspace gets <strong>750h/mo pooled across all active services</strong> inside that account (1 server = 24h/day = 744h/mo; 2 servers in 1 account = 48h/day = 15.6 days max).
+                </p>
+              </div>
+              <button
+                onClick={() => setShowCapacityPlanner(false)}
+                className="text-xs font-bold text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 mb-1">Render Accounts / Workspaces</label>
+                <input
+                  type="number"
+                  min="1"
+                  max="30"
+                  value={calcAccounts}
+                  onChange={(e) => setCalcAccounts(e.target.value)}
+                  className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-sm font-bold text-slate-800 dark:text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 mb-1">Total Active Free Servers</label>
+                <input
+                  type="number"
+                  min="1"
+                  max="50"
+                  value={calcServices}
+                  onChange={(e) => setCalcServices(e.target.value)}
+                  className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-sm font-bold text-slate-800 dark:text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 mb-1">Used Hrs / Account (from Billing)</label>
+                <input
+                  type="number"
+                  min="0"
+                  max="750"
+                  step="0.5"
+                  value={calcUsedHrsPerAcct}
+                  onChange={(e) => setCalcUsedHrsPerAcct(e.target.value)}
+                  className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-sm font-bold text-slate-800 dark:text-white"
+                />
+              </div>
+              <div className={`p-3 rounded-xl border text-xs space-y-0.5 ${
+                willLastAllMonth
+                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300'
+              }`}>
+                <div className="font-black">
+                  {avgSvcPerAcct.toFixed(1)} svc/acct &bull; {dailyBurnPerAcct}h/day burn
+                </div>
+                <div className="font-bold">
+                  {remPerAcct.toFixed(1)}h left &rarr; {daysLeftPerAcct}d runway ({daysLeftPerAcct >= cycleDaysLeft ? `Covers ${cycleDaysLeft}d to ${resetDateText}` : `Runs out BEFORE ${resetDateText}`})
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Unified Per-Server Cards (Traffic + Health + Individual 750h Free Tier) */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -546,11 +651,20 @@ const TrafficManagement = () => {
 
               {/* Per-Server Render Free Quota */}
               <div className="bg-indigo-500/5 dark:bg-indigo-500/10 p-3 rounded-xl border border-indigo-500/20 space-y-1.5">
-                <div className="flex justify-between items-center text-xs">
-                  <span className="font-bold text-slate-700 dark:text-slate-300">Free Server Usage</span>
+                <div className="flex justify-between items-center gap-2 text-xs">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="font-bold text-slate-700 dark:text-slate-300 truncate">Free Server Usage</span>
+                    <span className={`px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase shrink-0 ${
+                      usage.isManualSync
+                        ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                        : 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                    }`} title={usage.isManualSync ? 'Synced from Render Billing + live active burn' : 'Calendar clock estimate (Render API does not expose billing hours — click Sync Hrs)'}>
+                      {usage.isManualSync ? 'Synced' : 'Est. Unsynced'}
+                    </span>
+                  </div>
                   <button
                     onClick={() => openUsageSyncModal(server)}
-                    className="text-[10px] font-bold text-indigo-500 hover:underline cursor-pointer"
+                    className="text-[10px] font-bold text-indigo-500 hover:underline cursor-pointer shrink-0"
                   >
                     Sync Hrs
                   </button>
@@ -575,9 +689,20 @@ const TrafficManagement = () => {
                     style={{ width: `${Math.min(100, usage.percent || 0)}%` }}
                   />
                 </div>
-                <div className="flex justify-between text-[10px] text-slate-400">
-                  <span>{usage.isManualSync ? 'Synced + live' : 'Auto uptime'}</span>
-                  <span>~{usage.daysLeftAt24h}d runway @ 24h/d</span>
+                <div className="flex justify-between items-center text-[10px] text-slate-400 gap-2">
+                  <span className="truncate">
+                    {usage.accountLabel ? `${usage.accountLabel} • ` : ''}
+                    {usage.dailyBurnHours > 0
+                      ? `${usage.dailyBurnHours}h/d (${usage.effectiveWorkspaceServices || 1} svc)`
+                      : 'Paused / Offline (0h/d)'}
+                  </span>
+                  <span className={`shrink-0 font-semibold ${usage.survivesUntilReset ? 'text-emerald-500' : 'text-amber-500'}`}>
+                    {usage.dailyBurnHours === 0
+                      ? '0 burn'
+                      : usage.survivesUntilReset
+                        ? `Safe past ${resetDateText}`
+                        : `~${usage.daysLeftAtCurrentBurn ?? usage.daysLeftAt24h}d left`}
+                  </span>
                 </div>
               </div>
 
@@ -980,7 +1105,11 @@ const TrafficManagement = () => {
               <button onClick={() => setUsageTargetServer(null)} className="text-slate-400 hover:text-white cursor-pointer">&times;</button>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Update this server&apos;s own Render account hours for the current month. Live hours will keep accruing automatically from this value.
+              Enter your exact used hours from{' '}
+              <a href="https://dashboard.render.com/billing" target="_blank" rel="noopener noreferrer" className="text-indigo-500 font-bold hover:underline">
+                Render Billing
+              </a>
+              . If multiple active Render services share one Render account, set the shared account count so burn scales accurately (24h × services/day).
             </p>
             <form onSubmit={handleSaveServerUsage} className="space-y-3">
               <div className="grid grid-cols-2 gap-3">
@@ -1007,7 +1136,43 @@ const TrafficManagement = () => {
                     className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-sm font-mono text-slate-800 dark:text-white"
                   />
                 </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">Render Account Label</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Account 1"
+                    value={serverAccountLabel}
+                    onChange={(e) => setServerAccountLabel(e.target.value)}
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-800 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">Services in That Account</label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="20"
+                    required
+                    value={serverWorkspaceCount}
+                    onChange={(e) => setServerWorkspaceCount(e.target.value)}
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-sm font-mono text-slate-800 dark:text-white"
+                  />
+                </div>
               </div>
+              {(() => {
+                const limitN = Math.max(0, Number(serverLimitHrs) || 750);
+                const usedN = Math.max(0, Number(serverConsumedHrs) || 0);
+                const svcN = Math.max(1, Math.floor(Number(serverWorkspaceCount) || 1));
+                const remN = Math.max(0, limitN - usedN);
+                const burnN = svcN * 24;
+                const daysN = burnN > 0 ? (remN / burnN).toFixed(1) : '∞';
+                return (
+                  <div className="p-2.5 rounded-xl bg-indigo-500/10 border border-indigo-500/20 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 flex justify-between">
+                    <span>Burn: {burnN}h/day ({svcN} svc)</span>
+                    <span>{remN.toFixed(1)}h left &bull; ~{daysN}d runway</span>
+                  </div>
+                );
+              })()}
               <div className="flex justify-end gap-2 pt-2">
                 <button type="button" onClick={() => setUsageTargetServer(null)} className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-500 cursor-pointer">Cancel</button>
                 <button type="submit" disabled={isSavingServerUsage} className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold cursor-pointer">

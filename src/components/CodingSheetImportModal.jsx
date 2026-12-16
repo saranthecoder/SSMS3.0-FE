@@ -1,7 +1,6 @@
 import { useState, useEffect } from 'react';
 import axios from 'axios';
 import Swal from 'sweetalert2';
-import * as XLSX from 'xlsx';
 import {
   Code2,
   X,
@@ -185,7 +184,10 @@ const CodingSheetImportModal = ({
       if (lower.endsWith('.csv') || lower.endsWith('.tsv') || lower.endsWith('.txt')) {
         textForBackend = await file.text();
       } else {
-        const buffer = await file.arrayBuffer();
+        const [XLSX, buffer] = await Promise.all([
+          import('xlsx'),
+          file.arrayBuffer()
+        ]);
         const workbook = XLSX.read(buffer, { type: 'array' });
         const firstSheet = workbook.SheetNames?.[0];
         if (!firstSheet) {

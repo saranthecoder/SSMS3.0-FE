@@ -8,7 +8,6 @@ import {
   CalendarX, Scale, Send, XCircle, Plus, Users, KeyRound,
   Copy, Check, MessageSquare, Loader2, Snowflake, Unlock
 } from 'lucide-react';
-import * as XLSX from 'xlsx';
 import { useAuth } from '../../context/AuthContext';
 import { useGlobalBatch } from '../../context/GlobalBatchContext';
 import SkeletonLoader from '../../components/SkeletonLoader';
@@ -605,8 +604,9 @@ const AccessDisciplinaryRecords = () => {
     }
   };
 
-  const exportToExcel = () => {
+  const exportToExcel = async () => {
     if (!filteredLogs.length) return;
+    const XLSX = await import('xlsx');
     const exportData = filteredLogs.map(log => ({
       'Date & Time': new Date(log.createdAt).toLocaleString(),
       'Student Name': log.studentName || 'N/A',

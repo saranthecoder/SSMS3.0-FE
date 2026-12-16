@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
 import { useOutletContext, Link } from 'react-router-dom';
 import axios from 'axios';
 import { useAuth } from '../../context/AuthContext';
@@ -7,7 +7,10 @@ import { BookOpen, CheckCircle, CheckCircle2, Clock, Target, Play, Square, Bell,
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, AreaChart, Area, PieChart, Pie, Cell } from 'recharts';
 import SkeletonLoader from '../../components/SkeletonLoader';
 import ClusterBadge from '../../components/ClusterBadge';
-import { MagicDust } from '../../components/ui/magic-dust-shader';
+
+const MagicDust = lazy(() =>
+  import('../../components/ui/magic-dust-shader').then((m) => ({ default: m.MagicDust }))
+);
 
 const getBorderPreviewClass = (value) => {
   const map = {
@@ -235,33 +238,39 @@ const StudentDashboard = () => {
   // Initial load & refresh whenever sessionActive toggles (check-in / check-out)
   useEffect(() => {
     isMountedRef.current = true;
-    if (user) {
+    if (userId) {
       fetchAnalytics();
     }
     return () => {
       isMountedRef.current = false;
       if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
     };
-  }, [user, sessionActive, fetchAnalytics]);
+  }, [userId, sessionActive, fetchAnalytics]);
 
-  // Auto-refresh dashboard stats & access on window focus
+  // Auto-refresh dashboard stats cleanly on window focus (throttled to >= 30s to prevent refetch storms)
+  const lastFocusSyncRef = useRef(0);
   useEffect(() => {
     const handleFocus = () => {
-      fetchAnalytics(0, { bypassCache: true });
-      if (syncAttendanceSession) syncAttendanceSession();
-      if (fetchCounts) fetchCounts();
+      const now = Date.now();
+      if (now - lastFocusSyncRef.current < 30000) return;
+      lastFocusSyncRef.current = now;
+      fetchAnalytics(0, { bypassCache: false });
     };
     window.addEventListener('focus', handleFocus);
     return () => window.removeEventListener('focus', handleFocus);
-  }, [fetchAnalytics, syncAttendanceSession, fetchCounts]);
+  }, [fetchAnalytics]);
 
   // Refresh dashboard in real time when grades, tasks, attendance, or workload policies update
+  // Layout.jsx already handles syncAttendanceSession() and fetchCounts() on these events
   useEffect(() => {
     if (!socket) return;
+    let debounceTimer = null;
     const handleRealtimeRefresh = () => {
-      fetchAnalytics(0, { bypassCache: true });
-      if (syncAttendanceSession) syncAttendanceSession();
-      if (fetchCounts) fetchCounts();
+      if (debounceTimer) clearTimeout(debounceTimer);
+      const jitterMs = 500 + Math.floor(Math.random() * 1200);
+      debounceTimer = setTimeout(() => {
+        fetchAnalytics(0, { bypassCache: true });
+      }, jitterMs);
     };
     const events = [
       'task-graded',
@@ -277,9 +286,10 @@ const StudentDashboard = () => {
     ];
     events.forEach(ev => socket.on(ev, handleRealtimeRefresh));
     return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
       events.forEach(ev => socket.off(ev, handleRealtimeRefresh));
     };
-  }, [socket, fetchAnalytics, fetchCounts]);
+  }, [socket, fetchAnalytics]);
 
   if (loading || (!analytics && !analyticsFailed) || (isSyncing && !attendanceSynced)) {
     return <SkeletonLoader type="student-dashboard" />;
@@ -385,18 +395,20 @@ const StudentDashboard = () => {
       <div className="relative w-full min-h-[180px] bg-slate-950 rounded-3xl overflow-hidden border border-slate-800 flex flex-col justify-center p-6 md:p-8 shadow-2xl mb-6 text-left">
         <div className="absolute inset-0 z-0 pointer-events-none bg-slate-950" />
         <div className="absolute inset-0 z-2 pointer-events-none">
-          <MagicDust 
-            particleCount={8500}
-            particleColor="#f59e0b"
-            particleSize={0.022}
-            holdDuration={2.2}
-            sequence={[
-              { type: 'text', text: customPanelName || 'SRSMS', offset: [0, 0, 0] },
-              { type: 'shape', shape: 'torus', offset: [0, 0, 0] },
-              { type: 'text', text: user?.name.toUpperCase() || 'STUDENT', offset: [0, 0, 0] },
-              { type: 'shape', shape: 'sphere', offset: [0, 0, 0] }
-            ]}
-          />
+          <Suspense fallback={null}>
+            <MagicDust 
+              particleCount={8500}
+              particleColor="#f59e0b"
+              particleSize={0.022}
+              holdDuration={2.2}
+              sequence={[
+                { type: 'text', text: customPanelName || 'SRSMS', offset: [0, 0, 0] },
+                { type: 'shape', shape: 'torus', offset: [0, 0, 0] },
+                { type: 'text', text: user?.name.toUpperCase() || 'STUDENT', offset: [0, 0, 0] },
+                { type: 'shape', shape: 'sphere', offset: [0, 0, 0] }
+              ]}
+            />
+          </Suspense>
         </div>
 
         <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
@@ -1089,14 +1101,14 @@ const StudentDashboard = () => {
                       </p>
                     </div>
                   </div>
-                  {(!isCleared || needsRedepositAction) && (
-                    <Link
-                      to="/student/mobile-collection"
-                      className="px-3 py-1.5 rounded-xl bg-white text-slate-900 hover:bg-amber-50 text-[11px] font-black flex items-center gap-1.5 shrink-0 shadow-sm"
-                    >
-                      <QrCode size={13} /> {needsRedepositAction ? 'Scan QR to Re-Deposit' : 'Scan QR / Status'}
-                    </Link>
-                  )}
+                      {(!isCleared || needsRedepositAction) && (
+                        <Link
+                          to="/student/mobile-collection"
+                          className="px-3 py-1.5 rounded-xl bg-white text-slate-900 hover:bg-amber-50 text-[11px] font-black flex items-center gap-1.5 shrink-0 shadow-sm"
+                        >
+                          <Smartphone size={13} /> {needsRedepositAction ? 'View Re-Deposit Status' : 'Mobile Status'}
+                        </Link>
+                      )}
                 </div>
               );
             })()}
@@ -1155,7 +1167,7 @@ const StudentDashboard = () => {
                         ? 'Awaiting Front-Bench Confirm'
                         : checkInAccess.mobileCollection.status === 'not_brought_pending'
                         ? 'Awaiting Admin Approval'
-                        : 'Scan Mobile QR to Unlock'}
+                        : 'Submit Mobile via Google Lens'}
                     </Link>
                   ) : (
                     <button 
@@ -1570,6 +1582,11 @@ const StudentDashboard = () => {
                             color={problem.clusterId?.color || 'indigo'}
                             size="xs"
                           />
+                        )}
+                        {problem.isOptionalForStudent && (
+                          <span className="bg-emerald-400/25 text-emerald-100 border border-emerald-200/40 text-[10px] px-2 py-0.5 rounded-full font-extrabold uppercase tracking-wider">
+                            Optional (Streak Safe)
+                          </span>
                         )}
                       </h3>
                       {!problem.isSubmitted && (

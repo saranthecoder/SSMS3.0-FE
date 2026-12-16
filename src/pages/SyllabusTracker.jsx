@@ -6,7 +6,6 @@ import {
   FileText, GraduationCap, ChevronRight, Sparkles, BookMarked, User
 } from 'lucide-react';
 import Swal from 'sweetalert2';
-import * as XLSX from 'xlsx';
 import { useAuth } from '../context/AuthContext';
 import { useGlobalBatch } from '../context/GlobalBatchContext';
 import SkeletonLoader from '../components/SkeletonLoader';
@@ -220,8 +219,9 @@ const SyllabusTracker = () => {
   };
 
   // Export to Excel
-  const exportToExcel = () => {
+  const exportToExcel = async () => {
     if (!filteredEntries.length) return;
+    const XLSX = await import('xlsx');
     const exportData = filteredEntries.map(e => ({
       'Date': new Date(e.date).toLocaleDateString(),
       'Batch': e.batchName || e.batchId?.batchName || 'General',

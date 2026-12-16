@@ -35,6 +35,7 @@ const SubmissionReviews = () => {
   const [gradeData, setGradeData] = useState({ marksObtained: '', feedback: '' });
   const [isLateSubmission, setIsLateSubmission] = useState(false);
   const [existingGradeId, setExistingGradeId] = useState(null);
+  const [existingGradeMeta, setExistingGradeMeta] = useState(null);
   const [loadingGrade, setLoadingGrade] = useState(false);
   const [savingGrade, setSavingGrade] = useState(false);
   const [batches, setBatches] = useState([]);
@@ -166,7 +167,9 @@ const SubmissionReviews = () => {
 
       const [submissionsRes, batchesRes] = await Promise.all([
         axios.get(`/submissions${qs ? `?${qs}` : ''}`),
-        batches.length > 0 ? Promise.resolve({ data: batches }) : axios.get('/batches')
+        batches.length > 0
+          ? Promise.resolve({ data: batches })
+          : (batchesList?.length > 0 ? Promise.resolve({ data: batchesList }) : axios.get('/batches'))
       ]);
       const data = Array.isArray(submissionsRes.data) ? submissionsRes.data : [];
       if (batchesRes?.data) setBatches(batchesRes.data);
@@ -260,8 +263,13 @@ const SubmissionReviews = () => {
         const data = gradeRes.data;
         setGradeData({ marksObtained: data.marksObtained, feedback: data.feedback });
         setExistingGradeId(data._id);
+        setExistingGradeMeta({
+          evaluationSource: data.evaluationSource || 'manual',
+          evaluatedByName: data.evaluatedByName || ''
+        });
         setIsLateSubmission(isLate);
       } else {
+        setExistingGradeMeta(null);
         const maxMarks = fullSub.taskId?.maxMarks || 10;
         const autoMarks = isLate ? Math.max(0, maxMarks - latePenalty) : maxMarks;
         const defaultFeedback = isLate 
@@ -776,7 +784,14 @@ const SubmissionReviews = () => {
                   </div>
                 )}
 
-                <h4 className="text-sm font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider mb-4 border-b border-slate-200 dark:border-slate-700 pb-2">{existingGradeId ? 'Edit Evaluation' : 'Evaluation Form'}</h4>
+                <h4 className="text-sm font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider mb-4 border-b border-slate-200 dark:border-slate-700 pb-2 flex items-center justify-between gap-2">
+                  <span>{existingGradeId ? 'Edit Evaluation' : 'Evaluation Form'}</span>
+                  {existingGradeMeta?.evaluationSource === 'saru_ai' && (
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 border border-indigo-500/30 normal-case">
+                      <SaruAiAvatar size={14} /> Auto-Reviewed by SaRu AI
+                    </span>
+                  )}
+                </h4>
                 <div className="grid grid-cols-2 gap-4">
                   <div>
                     <label className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">

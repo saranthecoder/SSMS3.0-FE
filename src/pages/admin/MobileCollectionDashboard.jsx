@@ -12,6 +12,7 @@ import {
 import Loader from '../../components/Loader';
 import ClusterBadge from '../../components/ClusterBadge';
 import { useAuth } from '../../context/AuthContext';
+import { buildMobileCycleEntries, formatMobileCyclesSummary } from '../../utils/mobileCollectionTimeline';
 
 const STATUS_META = {
   deposited: {
@@ -357,6 +358,27 @@ const MobileCollectionDashboard = () => {
     }
   };
 
+  const handleToggleBatchEnforcement = async (nextRequired) => {
+    if (!batchId) return;
+    try {
+      const { data } = await axios.patch(`/mobile-collection/batch/${batchId}/enforce`, {
+        requireMobileCollection: nextRequired
+      });
+      setLiveData(prev => prev ? {
+        ...prev,
+        batch: prev.batch ? { ...prev.batch, requireMobileCollection: Boolean(data?.requireMobileCollection) } : prev.batch,
+        session: data?.session || prev.session
+      } : prev);
+      await fetchLiveDashboard(true);
+    } catch (err) {
+      Swal.fire({
+        icon: 'error',
+        title: 'Policy Update Failed',
+        text: err.response?.data?.message || 'Failed to update daily morning lock setting.'
+      });
+    }
+  };
+
   const handleToggleSessionField = async (patch) => {
     if (!liveData?.session?._id) return;
     try {
@@ -598,7 +620,7 @@ const MobileCollectionDashboard = () => {
 
   const handleExportCsv = () => {
     const rows = activeTab === 'history' ? historyRecords : (liveData?.students || []);
-    const headers = ['Date', 'Name', 'Roll Number', 'Status', 'Scanned At', 'Confirmed At', 'Device Tag', 'Not Brought Reason', 'Admin Review'];
+    const headers = ['Date', 'Name', 'Roll Number', 'Status', 'Deposit Rounds', 'Scanned At', 'Confirmed At', 'Released / Taken At', 'Date-Wise Deposit & Taking Cycles', 'Device Tag', 'Not Brought Reason', 'Admin Review'];
     const csvRows = [headers.join(',')];
 
     for (const item of rows) {
@@ -607,13 +629,17 @@ const MobileCollectionDashboard = () => {
       const roll = activeTab === 'history' ? (item.studentId?.rollNumber || '') : item.rollNumber;
       const dateVal = activeTab === 'history' ? (item.dateStr || '') : (liveData?.dateStr || '');
       const st = activeTab === 'history' ? item.status : item.status;
+      const cycleSummary = formatMobileCyclesSummary(rec, formatISTDateTime);
       const fields = [
         dateVal,
         `"${String(name).replace(/"/g, '""')}"`,
         `"${String(roll).replace(/"/g, '""')}"`,
         st,
+        Number(rec?.depositCount || 0),
         rec?.scannedAt ? formatISTDateTime(rec.scannedAt) : '',
         rec?.confirmedAt ? formatISTDateTime(rec.confirmedAt) : '',
+        rec?.returnedAt ? formatISTDateTime(rec.returnedAt) : '',
+        `"${String(cycleSummary).replace(/"/g, '""')}"`,
         `"${String(rec?.deviceTag || '').replace(/"/g, '""')}"`,
         `"${String(rec?.notBroughtReason || '').replace(/"/g, '""')}"`,
         `"${String(rec?.adminReviewNote || '').replace(/"/g, '""')}"`
@@ -959,6 +985,18 @@ const MobileCollectionDashboard = () => {
                   {generatingQr ? <Loader2 size={14} className="animate-spin" /> : <QrCode size={14} />}
                   {session ? 'Resume & Rotate QR' : 'Generate Today\'s QR Code'}
                 </button>
+                <label className="mt-2 pt-2.5 border-t border-slate-200/80 dark:border-slate-700/70 flex items-center justify-between text-left text-[11px] cursor-pointer">
+                  <span className="font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                    {liveData?.batch?.requireMobileCollection ? <Lock size={12} className="text-rose-500 shrink-0" /> : <Unlock size={12} className="text-slate-400 shrink-0" />}
+                    <span>Lock Morning On-Site Check-In Until Deposit</span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(liveData?.batch?.requireMobileCollection)}
+                    onChange={(e) => handleToggleBatchEnforcement(e.target.checked)}
+                    className="w-4 h-4 accent-emerald-600 shrink-0"
+                  />
+                </label>
               </div>
             ) : (
               <div className="space-y-3">
@@ -1062,6 +1100,18 @@ const MobileCollectionDashboard = () => {
                       type="checkbox"
                       checked={session.autoEnableCheckInOnConfirm !== false}
                       onChange={(e) => handleToggleSessionField({ autoEnableCheckInOnConfirm: e.target.checked })}
+                      className="w-4 h-4 accent-emerald-600"
+                    />
+                  </label>
+
+                  <label className="flex items-center justify-between cursor-pointer">
+                    <span className="font-bold text-slate-700 dark:text-slate-200">
+                      Enforce Morning Lock Every Day
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(liveData?.batch?.requireMobileCollection)}
+                      onChange={(e) => handleToggleBatchEnforcement(e.target.checked)}
                       className="w-4 h-4 accent-emerald-600"
                     />
                   </label>
@@ -1297,7 +1347,7 @@ const MobileCollectionDashboard = () => {
                             </span>
                           ) : null}
                         </td>
-                        <td className="py-3 px-3 align-top text-[11px] text-slate-600 dark:text-slate-300 space-y-0.5">
+                        <td className="py-3 px-3 align-top text-[11px] text-slate-600 dark:text-slate-300 space-y-1">
                           {rec?.scannedAt && (
                             <p>Scanned: <strong className="font-mono">{formatISTTime(rec.scannedAt)}</strong></p>
                           )}
@@ -1306,6 +1356,16 @@ const MobileCollectionDashboard = () => {
                               Confirmed: <strong className="font-mono">{formatISTTime(rec.confirmedAt)}</strong>
                               {rec.confirmedBy?.name ? ` (${rec.confirmedBy.name})` : ''}
                             </p>
+                          )}
+                          {rec && buildMobileCycleEntries(rec).length > 0 && (
+                            <div className="space-y-0.5 pt-0.5">
+                              {buildMobileCycleEntries(rec).map((c) => (
+                                <p key={c.cycleNumber} className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                                  R{c.cycleNumber}: {c.confirmedAt ? `${formatISTTime(c.confirmedAt)} In` : 'Pending'}
+                                  {c.releasedAt ? ` → ${formatISTTime(c.releasedAt)} Taken` : ''}
+                                </p>
+                              ))}
+                            </div>
                           )}
                           {rec?.notBroughtReason && (
                             <p className="text-rose-600 dark:text-rose-300 max-w-xs">
@@ -1467,6 +1527,7 @@ const MobileCollectionDashboard = () => {
               >
                 <option value="all">All Statuses</option>
                 <option value="deposited">Deposited</option>
+                <option value="released_for_break">Released for Break (Taken)</option>
                 <option value="awaiting_deposit">Awaiting Deposit</option>
                 <option value="not_brought_pending">Not Brought (Pending)</option>
                 <option value="not_brought_approved">Not Brought (Approved)</option>
@@ -1507,45 +1568,72 @@ const MobileCollectionDashboard = () => {
                   <tr className="bg-slate-50 dark:bg-slate-900/70 border-b border-slate-200 dark:border-slate-800 text-[11px] font-black uppercase tracking-wider text-slate-500">
                     <th className="py-3 px-3">Date</th>
                     <th className="py-3 px-3">Student</th>
-                    <th className="py-3 px-3">Status</th>
-                    <th className="py-3 px-3">Scanned At</th>
-                    <th className="py-3 px-3">Confirmed / Reviewed</th>
+                    <th className="py-3 px-3">Status &amp; Rounds</th>
+                    <th className="py-3 px-3">Deposits &amp; Taking Timeline</th>
                     <th className="py-3 px-3">Audit Trail</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {historyRecords.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="py-10 text-center text-slate-500">
+                      <td colSpan={5} className="py-10 text-center text-slate-500">
                         No historical mobile collection records found for this filter.
                       </td>
                     </tr>
                   ) : historyRecords.map(rec => {
                     const meta = STATUS_META[rec.status] || STATUS_META.not_scanned;
+                    const cycles = buildMobileCycleEntries(rec);
                     return (
-                      <tr key={rec._id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                        <td className="py-3 px-3 font-mono font-bold text-slate-700 dark:text-slate-200">{rec.dateStr}</td>
+                      <tr key={rec._id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 align-top">
+                        <td className="py-3 px-3 font-mono font-bold text-slate-700 dark:text-slate-200 whitespace-nowrap">{rec.dateStr}</td>
                         <td className="py-3 px-3">
                           <div className="font-bold text-slate-900 dark:text-white">{rec.studentId?.name || 'Student'}</div>
                           <div className="text-[11px] font-mono text-slate-500">{rec.studentId?.rollNumber || rec.studentId?.email}</div>
                         </td>
-                        <td className="py-3 px-3">
+                        <td className="py-3 px-3 space-y-1">
                           <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-black border ${meta.badgeClass}`}>
                             {meta.label}
                           </span>
+                          <div className="flex flex-wrap gap-1 text-[10px]">
+                            {rec.depositCount > 0 && (
+                              <span className="px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 font-bold">
+                                {rec.depositCount} Round{rec.depositCount > 1 ? 's' : ''}
+                              </span>
+                            )}
+                            {rec.initialCheckInGranted && (
+                              <span className="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 font-bold">
+                                Check-In Unlocked
+                              </span>
+                            )}
+                          </div>
                         </td>
-                        <td className="py-3 px-3 font-mono text-[11px]">{formatISTDateTime(rec.scannedAt)}</td>
-                        <td className="py-3 px-3 text-[11px]">
-                          {rec.confirmedAt && (
-                            <div>
-                              Confirmed: <span className="font-mono font-bold">{formatISTDateTime(rec.confirmedAt)}</span>
-                              {rec.confirmedBy?.name ? ` by ${rec.confirmedBy.name}` : ''}
+                        <td className="py-3 px-3 text-[11px] space-y-1.5">
+                          {cycles.length > 0 ? cycles.map((c) => (
+                            <div key={c.cycleNumber} className="px-2.5 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-700/60 space-y-0.5">
+                              <div className="font-black text-slate-700 dark:text-slate-200">
+                                Round #{c.cycleNumber}
+                                {c.confirmedByName ? <span className="font-normal text-slate-500"> • Confirmed by {c.confirmedByName}</span> : ''}
+                              </div>
+                              <div className="font-mono text-[10px] text-slate-600 dark:text-slate-300 flex flex-wrap gap-x-3 gap-y-0.5">
+                                {c.scannedAt && <span>Scan: {formatISTTime(c.scannedAt)}</span>}
+                                {c.confirmedAt && <span>Deposited: {formatISTTime(c.confirmedAt)}</span>}
+                                {c.releasedAt && (
+                                  <span className="text-indigo-600 dark:text-indigo-300 font-bold">
+                                    Taken: {formatISTTime(c.releasedAt)}{c.releaseReason ? ` (${c.releaseReason})` : ''}
+                                  </span>
+                                )}
+                              </div>
                             </div>
-                          )}
-                          {rec.adminReviewedAt && (
-                            <div>
-                              Admin Review: <span className="font-mono font-bold">{formatISTDateTime(rec.adminReviewedAt)}</span>
-                              {rec.adminReviewedBy?.name ? ` by ${rec.adminReviewedBy.name}` : ''}
+                          )) : (
+                            <div className="text-[11px] space-y-0.5">
+                              {rec.scannedAt && <p>Scanned: <span className="font-mono">{formatISTDateTime(rec.scannedAt)}</span></p>}
+                              {rec.adminReviewedAt && (
+                                <p>
+                                  Admin Review: <span className="font-mono font-bold">{formatISTDateTime(rec.adminReviewedAt)}</span>
+                                  {rec.adminReviewedBy?.name ? ` by ${rec.adminReviewedBy.name}` : ''}
+                                </p>
+                              )}
+                              {!rec.scannedAt && !rec.adminReviewedAt && <span className="text-slate-400">—</span>}
                             </div>
                           )}
                         </td>

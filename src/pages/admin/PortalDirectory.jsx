@@ -11,7 +11,7 @@ import Swal from 'sweetalert2';
 import Loader from '../../components/Loader';
 
 const PortalDirectory = () => {
-  const { user } = useAuth();
+  const { user, batchesList } = useAuth();
   const [mentors, setMentors] = useState([]);
   const [batches, setBatches] = useState([]);
   const [monitorPins, setMonitorPins] = useState([]);
@@ -61,8 +61,8 @@ const PortalDirectory = () => {
       try {
         const [mentorsRes, statsRes, batchesRes, pinsRes] = await Promise.all([
           axios.get('/mentors').catch(() => ({ data: [] })),
-          axios.get('/dashboard/admin-stats').catch(() => ({ data: {} })),
-          axios.get('/batches').catch(() => ({ data: [] })),
+          axios.get('/analytics/dashboard').catch(() => ({ data: {} })),
+          batchesList?.length > 0 ? Promise.resolve({ data: batchesList }) : axios.get('/batches').catch(() => ({ data: [] })),
           axios.get('/monitor-access').catch(() => ({ data: [] }))
         ]);
         setMentors(Array.isArray(mentorsRes.data) ? mentorsRes.data : []);

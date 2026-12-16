@@ -8,7 +8,6 @@ import {
   Briefcase, ChevronDown, ChevronRight, Palette, Network, ShieldCheck, ShieldAlert, Activity, Lock, UserCheck, ArrowLeftRight,
   AlertTriangle, Share2, Building2, BarChart3, Volume2, Play, RotateCcw, Layers, Scale, ClipboardCheck, Landmark, Wrench, Smartphone
 } from 'lucide-react';
-import { io } from 'socket.io-client';
 import Swal from 'sweetalert2';
 import { soundManager, SOUND_PRESETS, NOTIFICATION_EVENT_TYPES } from '../utils/soundManager';
 import Loader from './Loader';
@@ -124,6 +123,10 @@ const Layout = () => {
     : (authPanelSubheading || activeBatch?.panelSubheading?.trim() || "SaRu Student's Management System");
   const navigate = useNavigate();
   const location = useLocation();
+  const pathnameRef = useRef(location.pathname);
+  pathnameRef.current = location.pathname;
+  const userRef = useRef(user);
+  userRef.current = user;
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [isMobile, setIsMobile] = useState(window.innerWidth < 1024);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
@@ -1453,7 +1456,7 @@ const Layout = () => {
         setIsSyncing(false);
       }
     }
-  }, [user]);
+  }, [user?._id, user?.role]);
 
   // Fetch pending notifications count – extracted to component scope so child pages can call it
   const fetchCounts = useCallback(async () => {
@@ -1587,10 +1590,10 @@ const Layout = () => {
     } catch (e) {
       console.error('Failed to fetch counts');
     }
-  }, [user, selectedBatchId, getPersistedClearedNotifs]);
+  }, [user?._id, user?.role, selectedBatchId, getPersistedClearedNotifs]);
 
   useEffect(() => {
-    if (user) {
+    if (user?._id) {
       fetchCounts();
       syncAttendanceSession();
       
@@ -1601,8 +1604,8 @@ const Layout = () => {
         intervalId = setInterval(fetchCounts, ms);
       };
 
-      // Default active polling: 30 seconds
-      startInterval(30000);
+      // Active polling: 60s (Socket.IO handles real-time events)
+      startInterval(60000);
 
       const handleVisibilityChange = () => {
         if (document.hidden) {
@@ -1615,7 +1618,7 @@ const Layout = () => {
           resumeTimeoutId = setTimeout(() => {
             fetchCounts();
           }, 1200);
-          startInterval(30000);
+          startInterval(60000);
         }
       };
 
@@ -1627,7 +1630,7 @@ const Layout = () => {
         document.removeEventListener('visibilitychange', handleVisibilityChange);
       };
     }
-  }, [user, fetchCounts, syncAttendanceSession]); // Re-fetch or clear if user changes
+  }, [user?._id, fetchCounts, syncAttendanceSession]); // Re-fetch or clear only when user identity or batch scope changes
 
   // Auto-refresh check-in status right at scheduled Auto-WFH unlock time (IST) even without tab focus or socket push
   useEffect(() => {
@@ -1811,19 +1814,20 @@ const Layout = () => {
         socket.off('disciplinary-appeal-submitted', handleAppealSubmitted);
       };
     }
-  }, [socket, user, logout, navigate, refreshUser, fetchCounts, showGlossyNotification]);
+  }, [socket, user?._id, user?.role, logout, navigate, refreshUser, fetchCounts, showGlossyNotification]);
 
   // Real-time Messaging, Announcements & Social Notifications (WhatsApp-style Top-Right Popup)
   useEffect(() => {
-    if (!socket || !user) return;
+    const activeUser = userRef.current;
+    if (!socket || !activeUser) return;
 
-    const chatPath = user.role === 'student' ? '/student/chat' : '/chat';
+    const chatPath = activeUser.role === 'student' ? '/student/chat' : '/chat';
 
     const handleDirectMessageNotif = (data) => {
       playNotifSound('direct_message');
       setChatCount(prev => prev + 1);
 
-      if (!location.pathname.includes('/chat')) {
+      if (!pathnameRef.current.includes('/chat')) {
         showGlossyNotification({
           typeLabel: 'Direct Message',
           title: data.senderName,
@@ -1841,7 +1845,7 @@ const Layout = () => {
       playNotifSound('group_batch_message');
       setChatCount(prev => prev + 1);
 
-      if (!location.pathname.includes('/chat')) {
+      if (!pathnameRef.current.includes('/chat')) {
         showGlossyNotification({
           typeLabel: 'Group Chat',
           title: data.groupName || 'Chat Group',
@@ -1860,7 +1864,7 @@ const Layout = () => {
       playNotifSound('group_batch_message');
       setChatCount(prev => prev + 1);
 
-      if (!location.pathname.includes('/chat')) {
+      if (!pathnameRef.current.includes('/chat')) {
         showGlossyNotification({
           typeLabel: 'Batch Channel',
           title: data.batchName || 'Academic Batch',
@@ -2126,7 +2130,7 @@ const Layout = () => {
       socket.off('clusters_updated', handleClustersUpdated);
       socket.off('temp-access-updated', handleTempAccessUpdated);
     };
-  }, [socket, user, location.pathname, navigate, fetchCounts, syncAttendanceSession]);
+  }, [socket, user?._id, user?.role, navigate, fetchCounts, syncAttendanceSession]);
 
 
 
@@ -2420,6 +2424,8 @@ const Layout = () => {
   ];
 
   const sections = user?.role === 'admin' ? adminSections : (user?.role === 'mentor' ? mentorSections : studentSections);
+  const sectionsRef = useRef(sections);
+  sectionsRef.current = sections;
 
   // Active page title for the frozen top bar header
   const activeLink = sections?.flatMap(s => s.links).find(link => {
@@ -2432,8 +2438,9 @@ const Layout = () => {
 
   // Auto-expand section containing the active path on mount and navigation
   useEffect(() => {
-    if (!sections) return;
-    const activeSection = sections.find(section => 
+    const activeSections = sectionsRef.current;
+    if (!activeSections) return;
+    const activeSection = activeSections.find(section => 
       section.links.some(link => 
         location.pathname === link.path || 
         (link.path !== '/' && link.path !== '/student' && location.pathname.startsWith(link.path))
@@ -2457,7 +2464,7 @@ const Layout = () => {
         return updated;
       });
     }
-  }, [location.pathname, sections]);
+  }, [location.pathname, user?.role]);
 
   // Student Panel Laptop-Only Restriction
   const [isStudentMobile, setIsStudentMobile] = useState(() => {

@@ -220,11 +220,9 @@ export const AuthProvider = ({ children }) => {
 
       const uniqueCandidates = [...new Set(candidates.map(u => normalizeUrl(u)))];
 
-      let data = null;
-      let legacyFallback = null;
-      for (const baseUrl of uniqueCandidates) {
+      const probeConfigNode = async (baseUrl) => {
         const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const timerId = controller ? setTimeout(() => controller.abort(), 4500) : null;
+        const timerId = controller ? setTimeout(() => controller.abort(), 4000) : null;
         try {
           const resp = await fetch(`${baseUrl}/api/traffic/public-config`, {
             method: 'GET',
@@ -236,25 +234,38 @@ export const AuthProvider = ({ children }) => {
             const httpErr = { response: { status: resp.status } };
             recordNodeFailure(baseUrl, httpErr);
             if (resp.status >= 502 && resp.status <= 504) {
-              // Immediately trip cooldown when edge returns 502/503/504 (e.g., suspended Render instance)
               recordNodeFailure(baseUrl, httpErr);
             }
-            continue;
+            return null;
           }
           const payload = await resp.json().catch(() => null);
           if (payload && Array.isArray(payload.servers)) {
             recordNodeSuccess(baseUrl);
-            if (payload.apiVersion || typeof payload.cpuThreshold === 'number') {
-              data = payload;
-              break;
-            }
-            if (!legacyFallback) legacyFallback = payload;
+            return payload;
           }
+          return null;
         } catch (e) {
           recordNodeFailure(baseUrl, e);
           recordNodeFailure(baseUrl, e);
+          return null;
         } finally {
           if (timerId) clearTimeout(timerId);
+        }
+      };
+
+      let data = null;
+      let legacyFallback = null;
+      // Probe in small parallel waves (4 at a time) so offline/503 nodes never stall startup sequentially
+      for (let i = 0; i < uniqueCandidates.length && !data; i += 4) {
+        const wave = uniqueCandidates.slice(i, i + 4);
+        const results = await Promise.all(wave.map(probeConfigNode));
+        for (const payload of results) {
+          if (!payload) continue;
+          if (payload.apiVersion || typeof payload.cpuThreshold === 'number') {
+            data = payload;
+            break;
+          }
+          if (!legacyFallback) legacyFallback = payload;
         }
       }
       if (!data) data = legacyFallback;
@@ -635,7 +646,7 @@ export const AuthProvider = ({ children }) => {
       axios.interceptors.request.eject(requestInterceptor);
       axios.interceptors.response.eject(responseInterceptor);
     };
-  }, [trafficConfig]);
+  }, []);
 
   // Check if user is logged in on mount
   useEffect(() => {
@@ -789,12 +800,16 @@ export const AuthProvider = ({ children }) => {
     }
   }, [selectedBatchId]);
 
+  const userRef = useRef(user);
+  userRef.current = user;
+
   const fetchGlobalBatches = useCallback(async () => {
-    if (!user) return;
+    const activeUser = userRef.current;
+    if (!activeUser) return;
     setIsLoadingBatches(true);
     try {
       let sortedBatches = [];
-      if (user?.role === 'student') {
+      if (activeUser?.role === 'student') {
         const { data } = await axios.get('/enrollments/my');
         if (Array.isArray(data)) {
           sortedBatches = data
@@ -804,8 +819,8 @@ export const AuthProvider = ({ children }) => {
       } else {
         const { data } = await axios.get('/batches');
         let rawBatches = Array.isArray(data) ? data : [];
-        if (user?.role === 'mentor') {
-          const uId = (user?._id || '').toString();
+        if (activeUser?.role === 'mentor') {
+          const uId = (activeUser?._id || '').toString();
           rawBatches = rawBatches.filter(b => {
             const mId = (b.mentorId?._id || b.mentorId)?.toString();
             const inMentors = Array.isArray(b.mentors) && b.mentors.some(m => (m?._id || m)?.toString() === uId);
@@ -816,7 +831,7 @@ export const AuthProvider = ({ children }) => {
       }
       setBatchesList(sortedBatches);
 
-      if (user?.role === 'admin' || user?.role === 'mentor') {
+      if (activeUser?.role === 'admin' || activeUser?.role === 'mentor') {
         const savedBatchId = localStorage.getItem('selectedBatchId');
         if (savedBatchId && savedBatchId !== 'all') {
           const matchedBatch = sortedBatches.find(b => b._id.toString() === savedBatchId.toString());
@@ -860,10 +875,10 @@ export const AuthProvider = ({ children }) => {
     } finally {
       setIsLoadingBatches(false);
     }
-  }, [user]);
+  }, [user?._id, user?.role]);
 
   useEffect(() => {
-    if (user) {
+    if (user?._id) {
       fetchGlobalBatches();
     }
   }, [user?._id, user?.role, fetchGlobalBatches]);

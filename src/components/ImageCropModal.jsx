@@ -53,7 +53,7 @@ const ImageCropModal = ({ imageSrc, onClose, onCropComplete }) => {
     if (!imageRef.current || !containerRef.current) return;
 
     const canvas = document.createElement('canvas');
-    const targetSize = 500; // 1:1 ratio 500x500 canvas
+    const targetSize = 256; // 1:1 crisp avatar canvas (cuts payload ~75% vs 500px)
     canvas.width = targetSize;
     canvas.height = targetSize;
     const ctx = canvas.getContext('2d');
@@ -85,7 +85,7 @@ const ImageCropModal = ({ imageSrc, onClose, onCropComplete }) => {
         const croppedFile = new File([blob], `profile_crop_${Date.now()}.jpg`, { type: 'image/jpeg' });
         onCropComplete(croppedFile);
       }
-    }, 'image/jpeg', 0.95);
+    }, 'image/jpeg', 0.82);
   };
 
   return (

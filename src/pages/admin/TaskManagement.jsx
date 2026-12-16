@@ -100,7 +100,7 @@ const TaskManagement = () => {
       const [tasksRes, clusterBRes, batchesRes, clustersRes] = await Promise.all([
         axios.get(`/tasks${queryParam}`),
         axios.get(`/tasks/cluster-b-loads${queryParam}`).catch(() => ({ data: { loads: [] } })),
-        axios.get('/batches'),
+        batchesList?.length > 0 ? Promise.resolve({ data: batchesList }) : axios.get('/batches'),
         activeClusterBatchId ? axios.get(`/clusters?batchId=${activeClusterBatchId}`).catch(() => ({ data: { clusters: [] } })) : Promise.resolve({ data: { clusters: [] } })
       ]);
       setTasks(tasksRes.data);

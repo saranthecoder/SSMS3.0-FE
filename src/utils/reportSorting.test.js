@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getNextSortConfig, sortStudentReports } from './reportSorting.js';
+import { filterValidTaskGrades, getGradeDisplayDate, getNextSortConfig, sortGradesLatestFirst, sortStudentReports } from './reportSorting.js';
 
 const sampleReports = [
   {
@@ -104,4 +104,25 @@ test('sortStudentReports sorts text, numeric, grade (with Not Eval), hours, leet
     sortStudentReports(sampleReports, { key: 'score', direction: 'desc' }).map(r => r._id),
     ['r2', 'r3', 'r1']
   );
+});
+
+test('sortGradesLatestFirst puts the newest task submission grade at the top', () => {
+  const ordered = sortGradesLatestFirst([
+    { _id: '1', createdAt: '2026-12-15T16:27:00.000Z', submissionId: { submittedAt: '2026-12-15T16:27:00.000Z' } },
+    { _id: '2', createdAt: '2026-12-15T16:35:00.000Z', submissionId: { submittedAt: '2026-12-15T16:35:00.000Z' } },
+    { _id: '3', createdAt: '2026-12-15T16:30:00.000Z', reviewedAt: '2026-12-15T16:40:00.000Z' }
+  ]);
+
+  assert.deepEqual(ordered.map((g) => g._id), ['3', '2', '1']);
+  assert.equal(getGradeDisplayDate(ordered[0]), '2026-12-15T16:40:00.000Z');
+  assert.equal(getGradeDisplayDate(ordered[1]), '2026-12-15T16:35:00.000Z');
+});
+
+test('filterValidTaskGrades drops orphaned grades whose task was deleted', () => {
+  const valid = filterValidTaskGrades([
+    { _id: 'keep', submissionId: { _id: 's1', taskId: { _id: 't1', title: 'Active Task' } } },
+    { _id: 'orphanTask', submissionId: { _id: 's2', taskId: null } },
+    { _id: 'orphanSub', submissionId: null }
+  ]);
+  assert.deepEqual(valid.map((g) => g._id), ['keep']);
 });

@@ -81,7 +81,6 @@ class RouteErrorBoundary extends Component {
 
 // Pages
 const Login = lazyWithRetry(() => import('./pages/Login'));
-const Register = lazyWithRetry(() => import('./pages/Register'));
 const Verification = lazyWithRetry(() => import('./pages/Verification'));
 const PublicResources = lazyWithRetry(() => import('./pages/PublicResources'));
 const Layout = lazyWithRetry(() => import('./components/Layout'));

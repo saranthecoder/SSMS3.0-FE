@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, lazy, Suspense } from 'react';
 import { Link, useOutletContext, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import Swal from 'sweetalert2';
@@ -13,7 +13,10 @@ import {
   X, Copy, Check, ExternalLink, GraduationCap, UserCheck, Share2, Wrench
 } from 'lucide-react';
 import SkeletonLoader from '../../components/SkeletonLoader';
-import { MagicDust } from '../../components/ui/magic-dust-shader';
+
+const MagicDust = lazy(() =>
+  import('../../components/ui/magic-dust-shader').then((m) => ({ default: m.MagicDust }))
+);
 
 const AdminDashboard = () => {
   const { user, customPanelName, customPanelSubheading, trafficConfig, maintenanceMode, setMaintenanceMode, refreshMaintenanceMode } = useAuth();
@@ -252,34 +255,6 @@ const AdminDashboard = () => {
     );
   };
 
-  const dockIcons = [
-    {
-      src: "https://cdn-icons-png.flaticon.com/512/9385/9385212.png",
-      alt: "Students",
-      onClick: () => navigate('/students'),
-    },
-    {
-      src: "https://cdn-icons-png.flaticon.com/512/2666/2666505.png",
-      alt: "Tasks",
-      onClick: () => navigate('/batch-tracker'),
-    },
-    {
-      src: "https://cdn-icons-png.flaticon.com/512/869/869636.png",
-      alt: "Shop",
-      onClick: () => navigate('/admin/gamification'),
-    },
-    {
-      src: "https://cdn-icons-png.flaticon.com/512/5968/5968779.png",
-      alt: "Chat",
-      onClick: () => navigate('/chat'),
-    },
-    {
-      src: "https://cdn-icons-png.flaticon.com/512/906/906334.png",
-      alt: "Logs",
-      onClick: () => navigate('/activity-logs'),
-    },
-  ];
-
   return (
     <div className="max-w-7xl mx-auto space-y-6 pb-12 transition-all">
       {/* Header */}
@@ -336,18 +311,20 @@ const AdminDashboard = () => {
         <div className="relative w-full h-[180px] bg-slate-950 rounded-3xl overflow-hidden border border-slate-800 flex flex-col items-center justify-center shadow-2xl group text-left">
           <div className="absolute inset-0 z-0 pointer-events-none bg-slate-950" />
           <div className="absolute inset-0 z-2 pointer-events-none">
-            <MagicDust 
-              particleCount={8500}
-              particleColor="#f59e0b"
-              particleSize={0.022}
-              holdDuration={2.2}
-              sequence={[
-                { type: 'text', text: customPanelName || 'SRSMS', offset: [0, 0, 0] },
-                { type: 'shape', shape: 'torus', offset: [0, 0, 0] },
-                { type: 'text', text: user?.role === 'mentor' ? 'MENTOR' : 'SYSTEMS', offset: [0, 0, 0] },
-                { type: 'shape', shape: 'sphere', offset: [0, 0, 0] }
-              ]}
-            />
+            <Suspense fallback={null}>
+              <MagicDust 
+                particleCount={8500}
+                particleColor="#f59e0b"
+                particleSize={0.022}
+                holdDuration={2.2}
+                sequence={[
+                  { type: 'text', text: customPanelName || 'SRSMS', offset: [0, 0, 0] },
+                  { type: 'shape', shape: 'torus', offset: [0, 0, 0] },
+                  { type: 'text', text: user?.role === 'mentor' ? 'MENTOR' : 'SYSTEMS', offset: [0, 0, 0] },
+                  { type: 'shape', shape: 'sphere', offset: [0, 0, 0] }
+                ]}
+              />
+            </Suspense>
           </div>
           
           <div className="relative z-10 pointer-events-none px-8 w-full flex flex-col md:flex-row md:items-center justify-between gap-2">

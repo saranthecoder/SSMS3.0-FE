@@ -375,6 +375,17 @@ const MyTasks = () => {
       const allocatedMarks = resData?.taskMarks || submittedTaskMarks;
       const responseLatePenalty = resData?.latePenalty || 0;
       const effectiveMarks = resData?.effectiveMarks ?? Math.max(0, allocatedMarks - responseLatePenalty);
+      const saruGrade = resData?.grade || resData?.saruReview || null;
+      const reviewText = saruGrade?.feedback || resData?.saruReview?.feedback || '';
+      const scoreBlockHtml = saruGrade
+        ? `<div class="p-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 text-left space-y-1.5">
+            <div class="flex items-center justify-between text-xs font-extrabold text-indigo-700 dark:text-indigo-300">
+              <span>SaRu AI Auto-Grade</span>
+              <span>${escapeHtml(saruGrade.marksObtained ?? effectiveMarks)} / ${escapeHtml(allocatedMarks)} Marks</span>
+            </div>
+            ${reviewText ? `<p class="text-[11px] text-slate-600 dark:text-slate-300 whitespace-pre-line leading-relaxed">${escapeHtml(reviewText)}</p>` : ''}
+          </div>`
+        : '';
 
       setActiveTask(null);
       setSelectedTaskForDetails(null);
@@ -391,7 +402,7 @@ const MyTasks = () => {
         } catch (_) {}
 
         Swal.fire({
-          title: responseLatePenalty > 0 ? '⏰ Submitted Late!' : '🎉 Task Submitted!',
+          title: responseLatePenalty > 0 ? '⏰ Submitted Late!' : '🎉 Graded by SaRu AI!',
           html: `
             <div class="space-y-3 py-2 text-center">
               <div class="flex justify-center animate-bounce">${getGoldCoinHtml(42)}</div>
@@ -399,10 +410,11 @@ const MyTasks = () => {
                 You earned <span class="text-amber-500 font-extrabold text-xl">+${coinsAwarded} Coins</span>
                 ${xpAwarded > 0 ? `<span class="text-slate-400">&amp;</span> <span class="text-violet-500 font-extrabold text-xl">+${xpAwarded} XP</span>` : ''}!
               </p>
+              ${scoreBlockHtml}
               <p class="text-xs text-slate-500 dark:text-slate-400">
                 ${responseLatePenalty > 0
-                  ? `Late penalty (-${responseLatePenalty} mark${responseLatePenalty > 1 ? 's' : ''}) reduced your rewards to ${effectiveMarks} remaining marks (10x Coins & 15x XP).`
-                  : `Awarded 10x Coins & 15x XP based on ${allocatedMarks} allocated task marks.`}
+                  ? `Late penalty (-${responseLatePenalty} mark${responseLatePenalty > 1 ? 's' : ''}) reduced your final score to ${effectiveMarks}/${allocatedMarks} marks.`
+                  : `Evaluated immediately by SaRu AI (${effectiveMarks}/${allocatedMarks} marks).`}
               </p>
             </div>
           `,
@@ -413,11 +425,15 @@ const MyTasks = () => {
       } else if (responseLatePenalty > 0) {
         Swal.fire({
           title: '⏰ Late Submission',
-          text: `Task submitted, but 0 coins & 0 XP were awarded because late penalty (-${responseLatePenalty} marks) exceeded the ${allocatedMarks} task marks.`,
+          html: `<div class="space-y-2 text-left"><p class="text-xs text-slate-600">Task submitted, but 0 coins &amp; 0 XP were awarded because late penalty (-${responseLatePenalty} marks) reduced your score to 0/${allocatedMarks}.</p>${scoreBlockHtml}</div>`,
           icon: 'warning'
         });
       } else {
-        Swal.fire({ title: 'Success', text: 'Task submitted successfully!', icon: 'success' });
+        Swal.fire({
+          title: 'Graded by SaRu AI',
+          html: scoreBlockHtml || '<p class="text-sm">Task submitted &amp; evaluated successfully!</p>',
+          icon: 'success'
+        });
       }
     } catch (error) {
       const reason = error.response?.data?.message || (error.response
@@ -469,7 +485,11 @@ const MyTasks = () => {
                 <div class="grade-score">Score: <strong>${escapeHtml(grade.marksObtained)}</strong> / ${maxMarks} Marks ${gradePct !== null ? `<span class="pct-pill">${gradePct}%</span>` : ''}</div>
               </div>
               <div class="grade-meta">
-                ${grade.reviewedBy?.name ? `<span>Reviewed by <strong>${escapeHtml(grade.reviewedBy.name)}</strong></span>` : ''}
+                ${(grade.evaluationSource === 'saru_ai' || grade.evaluatedByName === 'SaRu AI')
+                  ? '<span>Reviewed by <strong>SaRu AI</strong></span>'
+                  : (grade.evaluatedByName || grade.reviewedBy?.name)
+                    ? `<span>Reviewed by <strong>${escapeHtml(grade.evaluatedByName || grade.reviewedBy.name)}</strong></span>`
+                    : ''}
                 ${grade.reviewedAt ? `<span>${escapeHtml(formatDateTime(grade.reviewedAt))}</span>` : ''}
               </div>
             </div>

@@ -91,3 +91,44 @@ export const sortStudentReports = (reports = [], sortConfig = { key: '', directi
     return getStudentName(a).localeCompare(getStudentName(b), undefined, { numeric: true, sensitivity: 'base' });
   });
 };
+
+const toValidMs = (value) => {
+  if (!value) return 0;
+  const ms = new Date(value).getTime();
+  return Number.isFinite(ms) ? ms : 0;
+};
+
+export const filterValidTaskGrades = (grades = []) => {
+  if (!Array.isArray(grades)) return [];
+  return grades.filter((grade) => Boolean(grade?.submissionId && grade.submissionId.taskId));
+};
+
+/**
+ * Pick the effective graded/submitted date to show and sort by on student grade cards.
+ */
+export const getGradeDisplayDate = (grade) => (
+  grade?.reviewedAt || grade?.updatedAt || grade?.submissionId?.submittedAt || grade?.createdAt || ''
+);
+
+/**
+ * Sort student task submission grades with the latest submission/grade at the top.
+ */
+export const sortGradesLatestFirst = (grades = []) => {
+  if (!Array.isArray(grades)) return [];
+  return [...grades].sort((a, b) => {
+    const aMs = Math.max(
+      toValidMs(a?.submissionId?.submittedAt),
+      toValidMs(a?.reviewedAt),
+      toValidMs(a?.updatedAt),
+      toValidMs(a?.createdAt)
+    );
+    const bMs = Math.max(
+      toValidMs(b?.submissionId?.submittedAt),
+      toValidMs(b?.reviewedAt),
+      toValidMs(b?.updatedAt),
+      toValidMs(b?.createdAt)
+    );
+    if (bMs !== aMs) return bMs - aMs;
+    return String(b?._id || '').localeCompare(String(a?._id || ''));
+  });
+};

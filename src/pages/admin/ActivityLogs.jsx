@@ -26,14 +26,16 @@ const ActivityLogs = () => {
   useEffect(() => {
     fetchLogs();
     
-    // Auto-polling interval: 10 seconds for real-time live updates
+    // Auto-polling interval: 30s when visible, paused when tab is hidden
     const pollInterval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       fetchLogs(false);
-    }, 10000);
+    }, 30000);
 
     const clockInterval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       setCurrentTime(new Date());
-    }, 1000);
+    }, 5000);
 
     return () => {
       clearInterval(pollInterval);

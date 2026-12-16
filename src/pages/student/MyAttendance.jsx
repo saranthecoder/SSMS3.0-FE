@@ -5,7 +5,6 @@ import { Loader2, Calendar, Download, CheckCircle, AlertTriangle, XCircle } from
 import SkeletonLoader from '../../components/SkeletonLoader';
 import ClusterBadge from '../../components/ClusterBadge';
 import { useAuth } from '../../context/AuthContext';
-import * as XLSX from 'xlsx';
 
 const MyAttendance = () => {
   const { themeColor, activeTheme } = useOutletContext();
@@ -144,7 +143,8 @@ const MyAttendance = () => {
 
   const aggregatedLogs = getAggregatedData();
 
-  const handleExport = () => {
+  const handleExport = async () => {
+    const XLSX = await import('xlsx');
     const dataToExport = aggregatedLogs.map(log => {
       if (viewMode === 'Day') {
         return {

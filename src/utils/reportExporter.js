@@ -1,8 +1,8 @@
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
-import * as XLSX from 'xlsx';
-
-export const exportStudentReportPDF = (report) => {
+export const exportStudentReportPDF = async (report) => {
+  const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
+    import('jspdf'),
+    import('jspdf-autotable')
+  ]);
   const snap = report?.dataSnapshot || {};
   const student = snap.student || report.studentId || {};
   const batch = snap.batch || report.batchId || {};
@@ -168,7 +168,11 @@ export const exportStudentReportPDF = (report) => {
   doc.save(`SRSMS_Report_${safeName}_${period.reportType}_${period.endDate}.pdf`);
 };
 
-export const exportBatchSummaryPDF = (batchName, periodLabel, reports, batchAnalytics = {}) => {
+export const exportBatchSummaryPDF = async (batchName, periodLabel, reports, batchAnalytics = {}) => {
+  const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
+    import('jspdf'),
+    import('jspdf-autotable')
+  ]);
   const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
 
@@ -216,7 +220,8 @@ export const exportBatchSummaryPDF = (batchName, periodLabel, reports, batchAnal
   doc.save(`SRSMS_Batch_Report_${safeBatch}_${periodLabel}.pdf`);
 };
 
-export const exportBatchReportsExcel = (batchName, periodLabel, reports, format = 'xlsx') => {
+export const exportBatchReportsExcel = async (batchName, periodLabel, reports, format = 'xlsx') => {
+  const XLSX = await import('xlsx');
   const rows = reports.map((r, idx) => {
     const s = r.dataSnapshot || {};
     const md = s.mockDrives || {};

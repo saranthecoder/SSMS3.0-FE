@@ -29,6 +29,7 @@ const AdminLeetcode = () => {
     problemLink: '',
     batchId: '',
     clusterId: '',
+    optionalForClusterB: false,
     scheduledAt: '',
     rewardDeadline: ''
   });
@@ -60,7 +61,7 @@ const AdminLeetcode = () => {
           : (data[0]?._id || '');
 
         if (targetBatchId) {
-          setFormData(f => ({ ...f, batchId: targetBatchId, clusterId: '' }));
+          setFormData(f => ({ ...f, batchId: targetBatchId, clusterId: '', optionalForClusterB: false }));
           setClusterFilter('all');
           fetchBatchData(targetBatchId);
         }
@@ -92,11 +93,27 @@ const AdminLeetcode = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (formData.scheduledAt) {
+      const schedDate = new Date(formData.scheduledAt);
+      if (isNaN(schedDate.getTime()) || schedDate.getTime() <= Date.now()) {
+        Swal.fire(
+          'Invalid Schedule Time',
+          'Schedule Release time must be in the future (double-check the date and AM/PM, e.g. tomorrow morning instead of earlier today). Leave Schedule Release blank to release immediately.',
+          'warning'
+        );
+        return;
+      }
+    }
     setSubmitting(true);
     try {
+      const selectedCluster = clusters.find(c => c._id === formData.clusterId);
+      const isClusterAOnly = Boolean(
+        selectedCluster && selectedCluster.workloadType !== 'flexible' && /\bcluster[\s_-]*a\b/i.test(selectedCluster.name || '')
+      );
       const payload = {
         ...formData,
         clusterId: formData.clusterId || null,
+        optionalForClusterB: isClusterAOnly ? false : Boolean(formData.optionalForClusterB),
         scheduledAt: formData.scheduledAt ? new Date(formData.scheduledAt).toISOString() : null,
         rewardDeadline: formData.rewardDeadline ? new Date(formData.rewardDeadline).toISOString() : null
       };
@@ -109,7 +126,7 @@ const AdminLeetcode = () => {
           : 'LeetCode problem allocated successfully. 24-hour streak & submission window active.',
         'success'
       );
-      setFormData({ ...formData, title: '', problemLink: '', scheduledAt: '', rewardDeadline: '' });
+      setFormData({ ...formData, title: '', problemLink: '', optionalForClusterB: false, scheduledAt: '', rewardDeadline: '' });
       fetchBatchData(formData.batchId);
     } catch (error) {
       Swal.fire('Error', error.response?.data?.message || 'Could not allocate problem.', 'error');
@@ -156,6 +173,13 @@ const AdminLeetcode = () => {
             <label class="block text-xs font-bold text-slate-500 uppercase mb-1">Target Cluster</label>
             <select id="swal-cluster-id" class="swal2-input !m-0 !w-full !text-sm">${clusterOptionsHtml}</select>
           </div>
+          <label class="flex items-start gap-2.5 p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 cursor-pointer">
+            <input type="checkbox" id="swal-optional-cluster-b" class="mt-0.5 rounded" ${problem.optionalForClusterB ? 'checked' : ''} />
+            <span class="text-xs text-slate-700 leading-snug">
+              <strong class="block text-emerald-700">Optional for Cluster B (Streak Safe)</strong>
+              If missed, Cluster B students&apos; streak will NOT drop (Coins/XP still earned if solved).
+            </span>
+          </label>
           <div>
             <label class="block text-xs font-bold text-slate-500 uppercase mb-1">Release Schedule (Optional)</label>
             <input type="datetime-local" id="swal-scheduled-at" class="swal2-input !m-0 !w-full" value="${problem.scheduledAt ? formatLocalISO(problem.scheduledAt) : ''}">
@@ -174,6 +198,7 @@ const AdminLeetcode = () => {
       cancelButtonColor: '#64748b',
       preConfirm: () => ({
         clusterId: document.getElementById('swal-cluster-id').value,
+        optionalForClusterB: document.getElementById('swal-optional-cluster-b').checked,
         scheduledAt: document.getElementById('swal-scheduled-at').value,
         rewardDeadline: document.getElementById('swal-reward-deadline').value
       })
@@ -181,12 +206,28 @@ const AdminLeetcode = () => {
 
     if (formValues) {
       try {
+        const prevSchedLocal = problem.scheduledAt ? formatLocalISO(problem.scheduledAt) : '';
+        const schedChanged = (formValues.scheduledAt || '') !== prevSchedLocal;
+        if (schedChanged && formValues.scheduledAt) {
+          const nextSchedDate = new Date(formValues.scheduledAt);
+          if (isNaN(nextSchedDate.getTime()) || nextSchedDate.getTime() <= Date.now()) {
+            Swal.fire(
+              'Invalid Schedule Time',
+              'New Release Schedule must be in the future. Clear it to release immediately.',
+              'warning'
+            );
+            return;
+          }
+        }
         const updatePayload = {
           clusterId: formValues.clusterId || null,
+          optionalForClusterB: Boolean(formValues.optionalForClusterB),
           rewardDeadline: formValues.rewardDeadline ? new Date(formValues.rewardDeadline).toISOString() : null
         };
-        if (formValues.scheduledAt) {
-          updatePayload.scheduledAt = new Date(formValues.scheduledAt).toISOString();
+        if (schedChanged) {
+          updatePayload.scheduledAt = formValues.scheduledAt
+            ? new Date(formValues.scheduledAt).toISOString()
+            : null;
         }
         await axios.put(`/leetcode/${problem._id}`, updatePayload);
         fetchBatchData(formData.batchId);
@@ -265,7 +306,18 @@ const AdminLeetcode = () => {
                 <select
                   className="input-field py-2 px-3 rounded-xl text-sm font-semibold cursor-pointer"
                   value={formData.clusterId || ''}
-                  onChange={e => setFormData({ ...formData, clusterId: e.target.value })}
+                  onChange={e => {
+                    const nextVal = e.target.value;
+                    const chosen = clusters.find(c => c._id === nextVal);
+                    const isAOnly = Boolean(
+                      chosen && chosen.workloadType !== 'flexible' && /\bcluster[\s_-]*a\b/i.test(chosen.name || '')
+                    );
+                    setFormData({
+                      ...formData,
+                      clusterId: nextVal,
+                      optionalForClusterB: isAOnly ? false : formData.optionalForClusterB
+                    });
+                  }}
                 >
                   <option value="">Entire Batch (All Clusters)</option>
                   {clusters.map(c => (
@@ -275,6 +327,31 @@ const AdminLeetcode = () => {
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
                   Assign this daily problem to all students or one cluster.
                 </p>
+                {(() => {
+                  const chosen = clusters.find(c => c._id === formData.clusterId);
+                  const isAOnly = Boolean(
+                    chosen && chosen.workloadType !== 'flexible' && /\bcluster[\s_-]*a\b/i.test(chosen.name || '')
+                  );
+                  if (isAOnly) return null;
+                  return (
+                    <label className="mt-2.5 flex items-start gap-2.5 p-2.5 rounded-xl bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(formData.optionalForClusterB)}
+                        onChange={(e) => setFormData({ ...formData, optionalForClusterB: e.target.checked })}
+                        className="mt-0.5 rounded border-emerald-400 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                      />
+                      <span className="text-xs leading-snug text-slate-700 dark:text-slate-200">
+                        <span className="block font-bold text-emerald-700 dark:text-emerald-300">
+                          Optional for Cluster B (Streak Safe)
+                        </span>
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Cluster B students won&apos;t lose their coding streak if skipped (still earns Coins &amp; XP if solved).
+                        </span>
+                      </span>
+                    </label>
+                  );
+                })()}
               </div>
               <div>
                 <label className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">Problem Title</label>
@@ -407,6 +484,11 @@ const AdminLeetcode = () => {
                                     Entire Batch
                                   </span>
                                 )}
+                                {p.optionalForClusterB && (
+                                  <span className="bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300 text-[10px] px-2 py-0.5 rounded-full font-bold border border-emerald-200 dark:border-emerald-800/50">
+                                    Optional for Cluster B (Streak Safe)
+                                  </span>
+                                )}
                                 {isScheduled && <span className="bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400 text-[10px] px-2 py-0.5 rounded font-black uppercase tracking-wider border border-amber-200 dark:border-amber-800/50">Scheduled</span>}
                                 {isActive && <span className="bg-emerald-100 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-400 text-[10px] px-2 py-0.5 rounded font-black uppercase tracking-wider">Active</span>}
                               </h3>
@@ -449,6 +531,11 @@ const AdminLeetcode = () => {
                                       <p className="text-xs font-bold text-slate-700 dark:text-slate-300">
                                         {new Date(p.deadline).toLocaleString()}
                                       </p>
+                                      {p.scheduledAt && (
+                                        <p className="text-[10px] font-semibold text-slate-400 dark:text-slate-500">
+                                          Released: {new Date(p.scheduledAt).toLocaleString()}
+                                        </p>
+                                      )}
                                     </div>
                                   </>
                                 )}

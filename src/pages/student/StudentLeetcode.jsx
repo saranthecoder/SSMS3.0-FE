@@ -242,6 +242,11 @@ const StudentLeetcode = () => {
                             <span className="bg-orange-500/20 text-orange-400 text-[10px] px-2 py-0.5 rounded font-black uppercase tracking-wider border border-orange-500/30">
                               Active
                             </span>
+                            {problem.isOptionalForStudent && (
+                              <span className="bg-emerald-500/20 text-emerald-300 text-[10px] px-2 py-0.5 rounded font-black uppercase tracking-wider border border-emerald-500/30">
+                                Optional (Streak Safe)
+                              </span>
+                            )}
                             {hasSeparateRewardWindow && (
                               isRewardOpen ? (
                                 <span className="bg-amber-500/15 text-amber-300 text-[10px] px-2 py-0.5 rounded font-bold border border-amber-500/30">
@@ -349,9 +354,15 @@ const StudentLeetcode = () => {
                                 </span>
                               )}
                               {isExpired && !problem.isSubmitted && (
-                                <span className="bg-rose-100 text-rose-600 dark:bg-rose-900/30 dark:text-rose-400 text-[10px] px-2 py-0.5 rounded font-black uppercase tracking-wider">
-                                  Missed
-                                </span>
+                                problem.isOptionalForStudent ? (
+                                  <span className="bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300 text-[10px] px-2 py-0.5 rounded font-black uppercase tracking-wider">
+                                    Optional (Streak Safe)
+                                  </span>
+                                ) : (
+                                  <span className="bg-rose-100 text-rose-600 dark:bg-rose-900/30 dark:text-rose-400 text-[10px] px-2 py-0.5 rounded font-black uppercase tracking-wider">
+                                    Missed
+                                  </span>
+                                )
                               )}
                             </div>
                             {!problem.isLocked && (
