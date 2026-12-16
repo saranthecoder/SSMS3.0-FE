@@ -13,6 +13,7 @@ import {
   X, Copy, Check, ExternalLink, GraduationCap, UserCheck, Share2, Wrench
 } from 'lucide-react';
 import SkeletonLoader from '../../components/SkeletonLoader';
+import { resolveMediaUrl, handleMediaImgError } from '../../utils/mediaUrl';
 
 const MagicDust = lazy(() =>
   import('../../components/ui/magic-dust-shader').then((m) => ({ default: m.MagicDust }))
@@ -261,19 +262,21 @@ const AdminDashboard = () => {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-4">
         <div className="flex items-center gap-6">
           <div className="w-20 h-20 rounded-full border-4 border-white dark:border-slate-800 shadow-xl overflow-hidden shrink-0 flex items-center justify-center bg-gradient-to-tr from-primary-400 to-theme-accent text-white text-3xl font-bold">
-            {user?.equippedAvatar || user?.profileImage ? (
-              <img 
-                src={
-                  (user.equippedAvatar || user.profileImage).startsWith('/uploads')
-                    ? `${import.meta.env.VITE_API_URL || ''}${user.equippedAvatar || user.profileImage}`
-                    : (user.equippedAvatar || user.profileImage)
-                } 
-                alt="Profile" 
-                className="w-full h-full object-cover object-top" 
-              />
-            ) : (
-              user?.name.charAt(0)
-            )}
+            {(() => {
+              const rawPhoto = user?.equippedAvatar || user?.profileImage;
+              const resolvedPhoto = resolveMediaUrl(rawPhoto, { fallback: '' });
+              return resolvedPhoto ? (
+                <img
+                  key={resolvedPhoto}
+                  src={resolvedPhoto}
+                  alt="Profile"
+                  className="w-full h-full object-cover object-top"
+                  onError={(e) => handleMediaImgError(e, rawPhoto, '/logo.png')}
+                />
+              ) : (
+                user?.name?.charAt(0)
+              );
+            })()}
           </div>
           <div>
             <h1 className="text-2xl font-extrabold text-slate-800 dark:text-white">Hello, {user?.name.split(' ')[0]}!</h1>

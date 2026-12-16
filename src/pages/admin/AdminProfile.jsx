@@ -9,6 +9,7 @@ import {
 import { getISTDateStr, previewWeekAndDay } from '../../utils/taskSequence';
 
 import ImageCropModal from '../../components/ImageCropModal';
+import { resolveMediaUrl, handleMediaImgError } from '../../utils/mediaUrl';
 
 const AdminProfile = () => {
   const { user: authUser, updateUser } = useAuth();
@@ -197,15 +198,20 @@ const AdminProfile = () => {
       <div className="flex items-center gap-6">
         <div className="relative group/avatar shrink-0">
           <div className="w-20 h-20 rounded-full bg-primary-100 dark:bg-primary-900/50 text-primary-600 dark:text-primary-400 flex items-center justify-center border-4 border-white dark:border-white/10 shadow-lg overflow-hidden relative">
-            {profileImage ? (
-              <img 
-                src={profileImage.startsWith('/uploads') ? `${import.meta.env.VITE_API_URL || ''}${profileImage}` : profileImage} 
-                alt="Admin Avatar" 
-                className="w-full h-full object-cover object-top"
-              />
-            ) : (
-               <UserIcon size={36} />
-            )}
+            {(() => {
+              const resolvedPhoto = resolveMediaUrl(profileImage, { fallback: '' });
+              return resolvedPhoto ? (
+                <img
+                  key={resolvedPhoto}
+                  src={resolvedPhoto}
+                  alt="Admin Avatar"
+                  className="w-full h-full object-cover object-top"
+                  onError={(e) => handleMediaImgError(e, profileImage, '/logo.png')}
+                />
+              ) : (
+                <UserIcon size={36} />
+              );
+            })()}
             {uploading && (
               <div className="absolute inset-0 bg-black/50 flex items-center justify-center">
                 <Loader2 className="animate-spin text-white" size={20} />

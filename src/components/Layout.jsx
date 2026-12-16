@@ -23,6 +23,7 @@ import {
   getEffectRingClass,
   getTitleEffectClass
 } from '../utils/gamificationCosmetics';
+import { resolveMediaUrl, handleMediaImgError } from '../utils/mediaUrl';
 
 const themeDisplayNames = {
   Emerald: 'Emerald Classic',
@@ -1468,8 +1469,9 @@ const Layout = () => {
       const currentCleared = getPersistedClearedNotifs();
 
       if (user?.role === 'admin' || user?.role === 'mentor') {
+        const dashUrl = `/analytics/dashboard?timeframe=daily&batchId=${selectedBatchId || 'all'}`;
         const [dashboardRes, gamificationRes] = await Promise.all([
-          axios.get('/analytics/dashboard', { _skipOutagePopup: true }),
+          axios.get(dashUrl, { _skipOutagePopup: true }),
           axios.get('/gamification/status', { _skipOutagePopup: true }).catch(e => ({ data: {} }))
         ]);
         const data = dashboardRes.data;
@@ -3280,20 +3282,14 @@ const Layout = () => {
                 <div className="w-full h-full rounded-md sm:rounded-lg overflow-hidden flex items-center justify-center">
                   {(() => {
                     const avatarRaw = gamificationData?.equippedAvatar || user?.equippedAvatar || user?.profileImage;
-                    const resolvedSrc = (!avatarRaw || avatarRaw === 'default.jpg' || avatarRaw.includes('dicebear') || avatarRaw.includes('bottts'))
-                      ? '/logo.png'
-                      : (avatarRaw.startsWith('/uploads') ? `${import.meta.env.VITE_API_URL || ''}${avatarRaw}` : avatarRaw);
-                    const avatarSrc = failedAvatarSrcs[resolvedSrc] ? '/logo.png' : resolvedSrc;
+                    const resolvedSrc = resolveMediaUrl(avatarRaw, { fallback: '/logo.png' });
                     return (
-                      <img 
-                        src={avatarSrc} 
-                        alt="Profile" 
-                        className="w-full h-full object-cover object-top" 
-                        onError={() => {
-                          if (avatarSrc !== '/logo.png') {
-                            setFailedAvatarSrcs(prev => (prev[avatarSrc] ? prev : { ...prev, [avatarSrc]: true }));
-                          }
-                        }}
+                      <img
+                        key={resolvedSrc}
+                        src={resolvedSrc}
+                        alt="Profile"
+                        className="w-full h-full object-cover object-top"
+                        onError={(e) => handleMediaImgError(e, avatarRaw, '/logo.png')}
                       />
                     );
                   })()}

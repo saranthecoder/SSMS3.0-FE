@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import GoldCoinIcon from '../../components/GoldCoinIcon';
 import { useGlobalBatch } from '../../context/GlobalBatchContext';
+import { resolveMediaUrl } from '../../utils/mediaUrl';
 
 const CATEGORY_DETAILS = {
   avatar: { label: 'Avatars', icon: '👤', color: 'text-blue-500' },
@@ -40,10 +41,7 @@ const RARITY_GLOWS = {
 const resolveImageSrc = (value, imageUrl) => {
   const path = imageUrl || value || '';
   if (!path) return null;
-  if (path.startsWith('/uploads') || path.startsWith('/api')) {
-    return `${import.meta.env.VITE_API_URL || ''}${path}`;
-  }
-  return path;
+  return resolveMediaUrl(path, { fallback: '' }) || null;
 };
 
 const getThemeGradient = (themeName) => {

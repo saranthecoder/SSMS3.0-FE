@@ -8,6 +8,7 @@ import {
   UserX, Sparkles, Send, AlertCircle, Heart
 } from 'lucide-react';
 import Swal from 'sweetalert2';
+import { resolveMediaUrl, handleMediaImgError } from '../../utils/mediaUrl';
 
 const StudentConnections = () => {
   const { user, socket } = useAuth();
@@ -610,10 +611,10 @@ const StudentConnections = () => {
                         <div className="flex items-center gap-3 min-w-0">
                           <div className="w-10 h-10 rounded-xl bg-slate-200 dark:bg-slate-700 overflow-hidden shrink-0">
                             <img
-                              src={student.equippedAvatar || student.profileImage || '/logo.png'}
+                              src={resolveMediaUrl(student.equippedAvatar || student.profileImage, { fallback: '/logo.png' })}
                               alt={student.name}
                               className="w-full h-full object-cover"
-                              onError={(e) => { e.target.src = '/logo.png'; }}
+                              onError={(e) => handleMediaImgError(e, student.equippedAvatar || student.profileImage, '/logo.png')}
                             />
                           </div>
                           <div className="min-w-0">
@@ -685,10 +686,10 @@ const StudentConnections = () => {
                     <div className="flex items-center gap-3 min-w-0">
                       <div className="w-12 h-12 rounded-xl bg-slate-200 dark:bg-slate-700 overflow-hidden shrink-0">
                         <img
-                          src={peer.equippedAvatar || peer.profileImage || '/logo.png'}
+                          src={resolveMediaUrl(peer.equippedAvatar || peer.profileImage, { fallback: '/logo.png' })}
                           alt={peer.name}
                           className="w-full h-full object-cover"
-                          onError={(e) => { e.target.src = '/logo.png'; }}
+                          onError={(e) => handleMediaImgError(e, peer.equippedAvatar || peer.profileImage, '/logo.png')}
                         />
                       </div>
                       <div className="min-w-0">

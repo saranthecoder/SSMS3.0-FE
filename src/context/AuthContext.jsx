@@ -125,26 +125,47 @@ export const AuthProvider = ({ children }) => {
             url: normalizeUrl(s.url)
           }));
         const hasPrimary = mappedServers.some(s => s.url === normalizedPrimaryUrl);
-        return {
+        const initialConfig = {
           policy: parsed.policy || 'round-robin',
           manualSelectedServerId: parsed.manualSelectedServerId || null,
           cpuThreshold: parsed.cpuThreshold || 80,
-          servers: hasPrimary ? mappedServers : [primaryServer, ...mappedServers]
+          servers: hasPrimary ? mappedServers : [...mappedServers, primaryServer]
         };
+        const bootPick = selectBackendNode({
+          policy: initialConfig.policy,
+          servers: initialConfig.servers,
+          manualSelectedServerId: initialConfig.manualSelectedServerId,
+          cpuThreshold: initialConfig.cpuThreshold,
+          rrIndex: 0,
+          isOnWebDomain,
+          primaryUrl: primaryServer.url
+        });
+        if (bootPick.selectedUrl) {
+          axios.defaults.baseURL = `${bootPick.selectedUrl}/api`;
+        }
+        return initialConfig;
+      }
+      const seededServers = [...buildSeedBackupServers(normalizedPrimaryUrl), primaryServer];
+      if (seededServers[0]?.url) {
+        axios.defaults.baseURL = `${seededServers[0].url}/api`;
       }
       return {
         policy: 'round-robin',
         manualSelectedServerId: null,
         cpuThreshold: 80,
-        servers: [primaryServer, ...buildSeedBackupServers(normalizedPrimaryUrl)]
+        servers: seededServers
       };
     } catch (e) {
       const normalizedPrimaryUrl = normalizeUrl(primaryServer.url);
+      const seededServers = [...buildSeedBackupServers(normalizedPrimaryUrl), primaryServer];
+      if (seededServers[0]?.url) {
+        axios.defaults.baseURL = `${seededServers[0].url}/api`;
+      }
       return {
         policy: 'round-robin',
         manualSelectedServerId: null,
         cpuThreshold: 80,
-        servers: [primaryServer, ...buildSeedBackupServers(normalizedPrimaryUrl)]
+        servers: seededServers
       };
     }
   });
@@ -225,7 +246,7 @@ export const AuthProvider = ({ children }) => {
 
       const probeConfigNode = async (baseUrl) => {
         const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const timerId = controller ? setTimeout(() => controller.abort(), 4000) : null;
+        const timerId = controller ? setTimeout(() => controller.abort(), 2500) : null;
         try {
           const resp = await fetch(`${baseUrl}/api/traffic/public-config`, {
             method: 'GET',
@@ -256,22 +277,38 @@ export const AuthProvider = ({ children }) => {
         }
       };
 
+      const raceWaveForFirstConfig = (waveUrls = []) =>
+        new Promise((resolve) => {
+          let pending = waveUrls.length;
+          let resolved = false;
+          let fallbackPayload = null;
+          if (pending === 0) return resolve(null);
+
+          waveUrls.forEach((url) => {
+            probeConfigNode(url).then((payload) => {
+              if (resolved) return;
+              if (payload && (payload.apiVersion || typeof payload.cpuThreshold === 'number')) {
+                resolved = true;
+                resolve(payload);
+                return;
+              }
+              if (payload && !fallbackPayload) {
+                fallbackPayload = payload;
+              }
+              pending -= 1;
+              if (pending === 0 && !resolved) {
+                resolve(fallbackPayload);
+              }
+            });
+          });
+        });
+
       let data = null;
-      let legacyFallback = null;
-      // Probe in small parallel waves (4 at a time) so offline/503 nodes never stall startup sequentially
+      // Race waves of up to 4 candidates: resolves IMMEDIATELY as soon as the first healthy node replies (~150ms instead of waiting 4000ms for dead nodes)
       for (let i = 0; i < uniqueCandidates.length && !data; i += 4) {
         const wave = uniqueCandidates.slice(i, i + 4);
-        const results = await Promise.all(wave.map(probeConfigNode));
-        for (const payload of results) {
-          if (!payload) continue;
-          if (payload.apiVersion || typeof payload.cpuThreshold === 'number') {
-            data = payload;
-            break;
-          }
-          if (!legacyFallback) legacyFallback = payload;
-        }
+        data = await raceWaveForFirstConfig(wave);
       }
-      if (!data) data = legacyFallback;
 
       if (!data) return;
 
@@ -517,11 +554,14 @@ export const AuthProvider = ({ children }) => {
         const isTabHidden = typeof document !== 'undefined' && document.hidden;
         const isInWakeGrace = (now - lastResumeAt) < RESUME_GRACE_MS;
         const isNetworkCut = !error.response;
+        const isCompilerSandboxOnly = Boolean(error.response?.data?.isNetworkOrCompilerInfra);
         const isNodeOrEdgeFailure =
-          isNetworkCut ||
-          status >= 500 ||
-          status === 429 ||
-          (status === 403 && !error.response?.data?.isBlocked && !error.response?.data?.isSuspended);
+          !isCompilerSandboxOnly && (
+            isNetworkCut ||
+            status >= 500 ||
+            status === 429 ||
+            (status === 403 && !error.response?.data?.isBlocked && !error.response?.data?.isSuspended)
+          );
 
         if (originalRequest && originalRequest.baseURL && isNodeOrEdgeFailure && !isBrowserOffline && !isInWakeGrace) {
           recordNodeFailure(originalRequest.baseURL, error);

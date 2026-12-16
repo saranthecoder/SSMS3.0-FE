@@ -13,6 +13,7 @@ import {
 } from '../utils/reportExporter';
 import { sortStudentReports, getNextSortConfig } from '../utils/reportSorting';
 import { buildCombinedStudentMockRows } from '../utils/mockDriveGrouping';
+import { resolveMediaUrl, handleMediaImgError } from '../utils/mediaUrl';
 
 const PASSCODES = ['SA123', 'ETH123'];
 
@@ -3892,11 +3893,20 @@ const Verification = () => {
                 {/* Header */}
                 <div className="flex flex-col sm:flex-row items-center sm:items-start gap-6 border-b border-slate-800 pb-6 mb-6">
                   <div className="w-20 h-20 rounded-full bg-slate-800 border-4 border-slate-700 overflow-hidden shrink-0">
-                    {studentDetails.profile.profileImage && studentDetails.profile.profileImage !== 'default.jpg' ? (
-                      <img src={studentDetails.profile.profileImage} alt="" className="w-full h-full object-cover" />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center text-slate-500 font-bold text-3xl">{studentDetails.profile.name.charAt(0)}</div>
-                    )}
+                    {(() => {
+                      const rawPhoto = studentDetails.profile.equippedAvatar || studentDetails.profile.profileImage;
+                      const resolvedPhoto = resolveMediaUrl(rawPhoto, { fallback: '' });
+                      return resolvedPhoto ? (
+                        <img
+                          src={resolvedPhoto}
+                          alt=""
+                          className="w-full h-full object-cover"
+                          onError={(e) => handleMediaImgError(e, rawPhoto, '/logo.png')}
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-slate-500 font-bold text-3xl">{studentDetails.profile.name.charAt(0)}</div>
+                      );
+                    })()}
                   </div>
                   <div className="text-center sm:text-left flex-1">
                     <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 mb-1">

@@ -14,19 +14,10 @@ import {
 import Loader from '../components/Loader';
 import ImageCropModal from '../components/ImageCropModal';
 import { soundManager } from '../utils/soundManager';
+import { resolveMediaUrl as resolveHealthyMediaUrl } from '../utils/mediaUrl';
 
-// Resolve relative /uploads/... URLs cleanly against the active API server origin (including TrafficRouter nodes)
-const resolveMediaUrl = (url) => {
-  if (!url) return '';
-  if (/^https?:\/\//i.test(url) || url.startsWith('data:') || url.startsWith('blob:')) {
-    return url;
-  }
-  if (url.startsWith('/uploads')) {
-    const base = (axios.defaults.baseURL || import.meta.env.VITE_API_URL || '').replace(/\/api\/?$/, '');
-    return `${base}${url}`;
-  }
-  return url;
-};
+// Resolve relative /uploads/... URLs cleanly against an active healthy API server origin
+const resolveMediaUrl = (url) => resolveHealthyMediaUrl(url, { fallback: '' });
 
 const isImageAttachment = (msg) => {
   if (!msg) return false;
@@ -3264,7 +3255,7 @@ const BatchChat = () => {
                     <div key={f._id} className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200/80 dark:border-slate-700/60 flex items-center justify-between gap-3">
                       <div className="flex items-center gap-2.5 min-w-0">
                         <div className="w-9 h-9 rounded-xl bg-slate-200 dark:bg-slate-700 overflow-hidden shrink-0">
-                          <img src={f.profileImage || '/logo.png'} alt="Friend" className="w-full h-full object-cover" onError={(e) => { e.target.src = '/logo.png'; }} />
+                          <img src={resolveMediaUrl(f.equippedAvatar || f.profileImage) || '/logo.png'} alt="Friend" className="w-full h-full object-cover" onError={(e) => { e.target.src = '/logo.png'; }} />
                         </div>
                         <div className="min-w-0">
                           <p className="text-xs font-black text-slate-900 dark:text-white truncate">{f.name}</p>
@@ -3334,7 +3325,7 @@ const BatchChat = () => {
                           <div key={peer._id} className="p-2.5 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200/80 dark:border-slate-700/60 flex items-center justify-between gap-2">
                             <div className="flex items-center gap-2 min-w-0">
                               <div className="w-7 h-7 rounded-lg bg-slate-200 dark:bg-slate-700 overflow-hidden shrink-0">
-                                <img src={peer.profileImage || '/logo.png'} alt="Peer" className="w-full h-full object-cover" onError={(e) => { e.target.src = '/logo.png'; }} />
+                                <img src={resolveMediaUrl(peer.equippedAvatar || peer.profileImage) || '/logo.png'} alt="Peer" className="w-full h-full object-cover" onError={(e) => { e.target.src = '/logo.png'; }} />
                               </div>
                               <div className="min-w-0">
                                 <p className="text-xs font-bold text-slate-900 dark:text-white truncate">{peer.name}</p>

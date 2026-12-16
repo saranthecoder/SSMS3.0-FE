@@ -7,6 +7,7 @@ import { BookOpen, CheckCircle, CheckCircle2, Clock, Target, Play, Square, Bell,
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, AreaChart, Area, PieChart, Pie, Cell } from 'recharts';
 import SkeletonLoader from '../../components/SkeletonLoader';
 import ClusterBadge from '../../components/ClusterBadge';
+import { resolveMediaUrl, handleMediaImgError } from '../../utils/mediaUrl';
 
 const MagicDust = lazy(() =>
   import('../../components/ui/magic-dust-shader').then((m) => ({ default: m.MagicDust }))
@@ -420,19 +421,21 @@ const StudentDashboard = () => {
                   : 'border-2 border-slate-700 bg-slate-800 shadow-xl'
               } ${getEffectStyles(gamificationData?.equippedEffect || user?.equippedEffect)}`}>
                 <div className="w-full h-full rounded-full overflow-hidden flex items-center justify-center bg-slate-900">
-                  {gamificationData?.equippedAvatar ? (
-                    <img 
-                      src={
-                        gamificationData.equippedAvatar.startsWith('/uploads')
-                          ? `${import.meta.env.VITE_API_URL || ''}${gamificationData.equippedAvatar}`
-                          : gamificationData.equippedAvatar
-                      } 
-                      alt="Avatar" 
-                      className="w-full h-full object-cover object-top" 
-                    />
-                  ) : (
-                    <span className="text-3xl font-extrabold text-white">{user?.name.charAt(0)}</span>
-                  )}
+                  {(() => {
+                    const rawPhoto = gamificationData?.equippedAvatar || user?.equippedAvatar || user?.profileImage;
+                    const resolvedPhoto = resolveMediaUrl(rawPhoto, { fallback: '' });
+                    return resolvedPhoto ? (
+                      <img
+                        key={resolvedPhoto}
+                        src={resolvedPhoto}
+                        alt="Avatar"
+                        className="w-full h-full object-cover object-top"
+                        onError={(e) => handleMediaImgError(e, rawPhoto, '/logo.png')}
+                      />
+                    ) : (
+                      <span className="text-3xl font-extrabold text-white">{user?.name?.charAt(0)}</span>
+                    );
+                  })()}
                 </div>
               </div>
               {(gamificationData?.equippedPet || user?.equippedPet) && (

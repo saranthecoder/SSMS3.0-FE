@@ -11,6 +11,7 @@ import {
 
 import ImageCropModal from '../../components/ImageCropModal';
 import MyLearningClusterSection from '../../components/MyLearningClusterSection';
+import { resolveMediaUrl, handleMediaImgError } from '../../utils/mediaUrl';
 
 const getBorderPreviewClass = (value) => {
   const map = {
@@ -255,19 +256,21 @@ const UserProfile = () => {
             </div>
           )}
 
-          {gamificationData?.equippedAvatar ? (
-            <img 
-              src={
-                gamificationData.equippedAvatar.startsWith('/uploads')
-                  ? `${import.meta.env.VITE_API_URL || ''}${gamificationData.equippedAvatar}`
-                  : gamificationData.equippedAvatar
-              } 
-              alt="Profile" 
-              className="w-full h-full object-cover object-top rounded-full" 
-            />
-          ) : (
-            <UserIcon className="text-slate-400 dark:text-slate-500" size={32} />
-          )}
+          {(() => {
+            const rawPhoto = gamificationData?.equippedAvatar || authUser?.equippedAvatar || authUser?.profileImage;
+            const resolvedPhoto = resolveMediaUrl(rawPhoto, { fallback: '' });
+            return resolvedPhoto ? (
+              <img
+                key={resolvedPhoto}
+                src={resolvedPhoto}
+                alt="Profile"
+                className="w-full h-full object-cover object-top rounded-full"
+                onError={(e) => handleMediaImgError(e, rawPhoto, '/logo.png')}
+              />
+            ) : (
+              <UserIcon className="text-slate-400 dark:text-slate-500" size={32} />
+            );
+          })()}
         </div>
 
         {/* Hidden File Input */}

@@ -5,6 +5,7 @@ import Swal from 'sweetalert2';
 import { UserCheck, Plus, Search, Edit2, Trash2, Mail, Phone, BookOpen, Shield, MessageSquare, X, Eye } from 'lucide-react';
 
 import { useGlobalBatch } from '../../context/GlobalBatchContext';
+import { resolveMediaUrl, handleMediaImgError } from '../../utils/mediaUrl';
 
 export default function MentorManagement() {
   const navigate = useNavigate();
@@ -199,7 +200,7 @@ export default function MentorManagement() {
                     >
                       <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-indigo-600 to-purple-600 text-white font-extrabold text-lg flex items-center justify-center shadow-md overflow-hidden shrink-0 border border-slate-200 dark:border-slate-700">
                         {avatar ? (
-                          <img src={avatar.startsWith('/uploads') ? `${import.meta.env.VITE_API_URL || ''}${avatar}` : avatar} alt="Mentor Avatar" className="w-full h-full object-cover" />
+                          <img src={resolveMediaUrl(avatar, { fallback: '/logo.png' })} onError={(e) => handleMediaImgError(e, avatar, '/logo.png')} alt="Mentor Avatar" className="w-full h-full object-cover" />
                         ) : (
                           mentor.name.charAt(0).toUpperCase()
                         )}
@@ -301,14 +302,11 @@ export default function MentorManagement() {
             <div className="flex items-center gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
               <div className="w-16 h-16 rounded-full bg-indigo-600/20 border-2 border-indigo-500 text-indigo-500 font-black text-2xl flex items-center justify-center overflow-hidden shrink-0">
                 {viewingMentor.equippedAvatar || viewingMentor.profileImage ? (
-                  <img 
-                    src={
-                      (viewingMentor.equippedAvatar || viewingMentor.profileImage).startsWith('/uploads')
-                        ? `${import.meta.env.VITE_API_URL || ''}${viewingMentor.equippedAvatar || viewingMentor.profileImage}`
-                        : (viewingMentor.equippedAvatar || viewingMentor.profileImage)
-                    } 
-                    alt="Mentor Avatar" 
-                    className="w-full h-full object-cover" 
+                  <img
+                    src={resolveMediaUrl(viewingMentor.equippedAvatar || viewingMentor.profileImage, { fallback: '/logo.png' })}
+                    onError={(e) => handleMediaImgError(e, viewingMentor.equippedAvatar || viewingMentor.profileImage, '/logo.png')}
+                    alt="Mentor Avatar"
+                    className="w-full h-full object-cover"
                   />
                 ) : (
                   viewingMentor.name.charAt(0).toUpperCase()

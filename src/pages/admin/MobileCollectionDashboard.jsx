@@ -13,6 +13,7 @@ import Loader from '../../components/Loader';
 import ClusterBadge from '../../components/ClusterBadge';
 import { useAuth } from '../../context/AuthContext';
 import { buildMobileCycleEntries, formatMobileCyclesSummary } from '../../utils/mobileCollectionTimeline';
+import { resolveMediaUrl, handleMediaImgError } from '../../utils/mediaUrl';
 
 const STATUS_META = {
   deposited: {
@@ -1286,9 +1287,9 @@ const MobileCollectionDashboard = () => {
                         <td className="py-3 px-3 align-top">
                           <div className="flex items-start gap-2.5">
                             <img
-                              src={s.profileImage || '/logo.png'}
+                              src={resolveMediaUrl(s.equippedAvatar || s.profileImage, { fallback: '/logo.png' })}
                               alt={s.name}
-                              onError={(e) => { e.currentTarget.src = '/logo.png'; }}
+                              onError={(e) => handleMediaImgError(e, s.equippedAvatar || s.profileImage, '/logo.png')}
                               className="w-8 h-8 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
                             />
                             <div className="min-w-0">

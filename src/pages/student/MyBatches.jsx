@@ -5,6 +5,7 @@ import { Loader2, BookOpen, Clock, History, ShieldCheck, Layers, ArrowRightLeft,
 import Loader from '../../components/Loader';
 import ClusterBadge from '../../components/ClusterBadge';
 import { useAuth } from '../../context/AuthContext';
+import { resolveMediaUrl, handleMediaImgError } from '../../utils/mediaUrl';
 
 const CLUSTER_B_PERCENTS = [100, 75, 50, 25];
 const DEFAULT_CLUSTER_B_PREFS = {
@@ -189,19 +190,20 @@ const MyBatches = () => {
                 <div className="mb-4 bg-slate-50 dark:bg-slate-900/60 p-3 rounded-2xl border border-slate-100 dark:border-slate-700/60 flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
                     <div className="w-10 h-10 rounded-full bg-indigo-600 text-white flex items-center justify-center font-bold shrink-0 overflow-hidden shadow-sm">
-                      {enr.batchId.mentorId.profileImage || enr.batchId.mentorId.equippedAvatar ? (
-                        <img 
-                          src={
-                            (enr.batchId.mentorId.equippedAvatar || enr.batchId.mentorId.profileImage).startsWith('/uploads')
-                              ? `${import.meta.env.VITE_API_URL || ''}${enr.batchId.mentorId.equippedAvatar || enr.batchId.mentorId.profileImage}`
-                              : (enr.batchId.mentorId.equippedAvatar || enr.batchId.mentorId.profileImage)
-                          } 
-                          alt={enr.batchId.mentorId.name} 
-                          className="w-full h-full object-cover object-top"
-                        />
-                      ) : (
-                        enr.batchId.mentorId.name.charAt(0)
-                      )}
+                      {(() => {
+                        const rawPhoto = enr.batchId.mentorId.equippedAvatar || enr.batchId.mentorId.profileImage;
+                        const resolvedPhoto = resolveMediaUrl(rawPhoto, { fallback: '' });
+                        return resolvedPhoto ? (
+                          <img
+                            src={resolvedPhoto}
+                            alt={enr.batchId.mentorId.name}
+                            className="w-full h-full object-cover object-top"
+                            onError={(e) => handleMediaImgError(e, rawPhoto, '/logo.png')}
+                          />
+                        ) : (
+                          enr.batchId.mentorId.name.charAt(0)
+                        );
+                      })()}
                     </div>
                     <div className="flex-1 min-w-0">
                       <p className="text-[10px] font-black uppercase tracking-wider text-indigo-500">Assigned Mentor</p>

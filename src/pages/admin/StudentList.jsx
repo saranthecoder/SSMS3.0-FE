@@ -14,6 +14,7 @@ import IssueWarningModal from '../../components/IssueWarningModal';
 
 import { useAuth } from '../../context/AuthContext';
 import { useGlobalBatch } from '../../context/GlobalBatchContext';
+import { resolveMediaUrl, handleMediaImgError } from '../../utils/mediaUrl';
 
 const StudentList = () => {
   const { user } = useAuth();
@@ -649,11 +650,20 @@ const StudentList = () => {
               >
                 <div className="flex items-start gap-4 mb-4">
                   <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-indigo-500 to-teal-500 text-white flex items-center justify-center shrink-0 shadow-md shadow-indigo-500/20 overflow-hidden relative">
-                    {student.profileImage && student.profileImage !== 'default.jpg' ? (
-                      <img src={student.profileImage} alt={student.name} className="w-full h-full object-cover" />
-                    ) : (
-                      <span className="text-xl font-black">{student.name?.charAt(0) || 'S'}</span>
-                    )}
+                    {(() => {
+                      const rawPhoto = student.equippedAvatar || student.profileImage;
+                      const resolvedPhoto = resolveMediaUrl(rawPhoto, { fallback: '' });
+                      return resolvedPhoto ? (
+                        <img
+                          src={resolvedPhoto}
+                          alt={student.name}
+                          className="w-full h-full object-cover"
+                          onError={(e) => handleMediaImgError(e, rawPhoto, '/logo.png')}
+                        />
+                      ) : (
+                        <span className="text-xl font-black">{student.name?.charAt(0) || 'S'}</span>
+                      );
+                    })()}
 
                     {blocked && (
                       <div className="absolute inset-0 bg-red-950/80 backdrop-blur-[1px] flex items-center justify-center text-red-400">
