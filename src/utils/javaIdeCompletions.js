@@ -156,6 +156,24 @@ export const JAVA_EMMET_SNIPPETS = [
     insertText: 'int[] ${1:arr} = new int[${2:n}];'
   },
   {
+    label: 'arrin',
+    detail: 'Emmet: Read n and int[n] array from Scanner',
+    documentation: 'Reads size n then n integers into arr.',
+    insertText: 'int ${1:n} = sc.nextInt();\nint[] ${2:arr} = new int[${1:n}];\nfor (int i = 0; i < ${1:n}; i++) {\n\t${2:arr}[i] = sc.nextInt();\n}'
+  },
+  {
+    label: 'arrdyn',
+    detail: 'Emmet: Read dynamic integer array (no n required)',
+    documentation: 'Reads all integers from STDIN when array length n is omitted.',
+    insertText: 'List<Integer> ${1:list} = new ArrayList<>();\nwhile (sc.hasNextInt()) {\n\t${1:list}.add(sc.nextInt());\n}'
+  },
+  {
+    label: 'soutarr',
+    detail: 'Emmet: Print array elements space-separated',
+    documentation: 'Prints elements of an int[] or List separated by single spaces.',
+    insertText: 'for (int i = 0; i < ${1:arr}.length; i++) {\n\tSystem.out.print((i > 0 ? " " : "") + ${1:arr}[i]);\n}\nSystem.out.println();'
+  },
+  {
     label: 'arr2d',
     detail: 'Emmet: int[][] grid = new int[n][m];',
     documentation: 'Declare a 2D integer matrix.',

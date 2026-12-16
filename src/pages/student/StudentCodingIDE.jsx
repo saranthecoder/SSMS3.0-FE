@@ -68,27 +68,40 @@ const buildJavaGuideSnippet = (sampleCase) => {
   const rawIn = String(sampleCase?.input ?? '').trim();
   const rawOut = String(sampleCase?.expectedOutput ?? '').trim();
   const lines = rawIn ? rawIn.split(/\r?\n/).map((l) => l.trim()).filter(Boolean) : [];
-  const tokens = rawIn ? rawIn.split(/\s+/).filter(Boolean) : [];
+  const normalizedTokens = rawIn
+    ? rawIn
+        .replace(/\b[a-zA-Z_][a-zA-Z0-9_]*\s*=\s*/g, '')
+        .replace(/[\[\],]/g, ' ')
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean)
+    : [];
+  const isBracketArray = /^\s*\[[\s\S]*\]\s*$/.test(rawIn) || /\[[\s\S]*,[\s\S]*\]/.test(rawIn);
+  const is2DMatrix = /^\s*\[\s*\[[\s\S]*\]\s*\]\s*$/.test(rawIn);
+  const allNumericTokens = normalizedTokens.length > 0 && normalizedTokens.every((t) => /^-?\d+(?:\.\d+)?$/.test(t));
 
   let readExample = 'int a = sc.nextInt();\nint b = sc.nextInt();';
-  let printTarget = 'a * b';
+  let printTarget = 'ans';
 
-  if (lines.length === 1 && tokens.length === 1 && !/^-?\d+$/.test(tokens[0])) {
+  if (is2DMatrix) {
+    readExample =
+      'int r = sc.nextInt(), c = sc.nextInt();\n// Or read dynamically per row from STDIN\nList<Integer> nums = new ArrayList<>();\nwhile (sc.hasNextInt()) nums.add(sc.nextInt());';
+  } else if (lines.length === 1 && normalizedTokens.length === 1 && !/^-?\d+$/.test(normalizedTokens[0])) {
     readExample = 'String s = sc.next();';
-    printTarget = 'ans';
-  } else if (lines.length >= 2 && /^-?\d+$/.test(tokens[0]) && tokens.length > 2) {
+  } else if (isBracketArray || (lines.length === 1 && allNumericTokens && normalizedTokens.length >= 3)) {
+    readExample =
+      'List<Integer> list = new ArrayList<>();\nwhile (sc.hasNextInt()) list.add(sc.nextInt());\nint[] arr = list.stream().mapToInt(i -> i).toArray();';
+  } else if (lines.length >= 2 && /^-?\d+$/.test(normalizedTokens[0]) && normalizedTokens.length > 2) {
     readExample = 'int n = sc.nextInt();\nint[] nums = new int[n];\nfor (int i = 0; i < n; i++) nums[i] = sc.nextInt();';
-    printTarget = 'result';
-  } else if (tokens.length === 1 && /^-?\d+$/.test(tokens[0])) {
+  } else if (normalizedTokens.length === 1 && /^-?\d+$/.test(normalizedTokens[0])) {
     readExample = 'int n = sc.nextInt();';
-    printTarget = 'ans';
-  } else if (tokens.length === 2 && tokens.every((t) => /^-?\d+$/.test(t))) {
+  } else if (normalizedTokens.length === 2 && normalizedTokens.every((t) => /^-?\d+$/.test(t))) {
     readExample = 'int a = sc.nextInt();\nint b = sc.nextInt();';
-    printTarget = 'ans';
   }
 
   return {
     readExample,
+    hasArraySyntax: isBracketArray || (lines.length === 1 && allNumericTokens && normalizedTokens.length >= 3),
     printExample: rawOut ? `System.out.println(${printTarget}); // outputs e.g. ${rawOut.split(/\r?\n/)[0].slice(0, 24)}` : `System.out.println(${printTarget});`
   };
 };
@@ -443,7 +456,12 @@ const StudentCodingIDE = () => {
               setActiveFilename(activeJava);
               setLanguage('java');
               setKeystrokeCount(Number(saved.keystrokeCount) || 0);
-              if (saved.customSampleStdin !== undefined) setTerminalStdin(saved.customSampleStdin);
+              if (saved.customSampleStdin) {
+                setTerminalStdin(saved.customSampleStdin);
+              } else if (spec.testCases?.[0]?.input) {
+                setTerminalStdin(spec.testCases[0].input);
+                setShowStdinBox(true);
+              }
               return;
             }
           }
@@ -455,6 +473,7 @@ const StudentCodingIDE = () => {
         setActiveFilename(starter[0].filename);
         if (spec.testCases?.[0]?.input) {
           setTerminalStdin(spec.testCases[0].input);
+          setShowStdinBox(true);
         }
       } catch (err) {
         Swal.fire('Unable to Open Coding IDE', err.response?.data?.message || 'Task unavailable.', 'error');
@@ -1582,7 +1601,7 @@ const StudentCodingIDE = () => {
                           </div>
                         </div>
                         <p className={`text-[10.5px] ${isDarkIde ? 'text-slate-300' : ui.muted}`}>
-                          Tip: Print only the final answer (no <code className="font-mono">&quot;Enter a:&quot;</code> prompts), or helper methods must still have their result printed inside <code className="font-mono">main</code>.
+                          Tip: Print only the final answer (no <code className="font-mono">&quot;Enter a:&quot;</code> prompts). Bracketed/comma array inputs like <code className="font-mono">[1,2,3]</code> are automatically converted to space-separated tokens so <code className="font-mono">sc.nextInt()</code> / <code className="font-mono">while (sc.hasNextInt())</code> work directly.
                         </p>
                       </div>
                     )}
