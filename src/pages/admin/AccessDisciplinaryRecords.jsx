@@ -68,7 +68,6 @@ const AccessDisciplinaryRecords = () => {
   const [selectedBlockedIds, setSelectedBlockedIds] = useState([]);
   const [bulkUnblocking, setBulkUnblocking] = useState(false);
   const [bulkBankBusy, setBulkBankBusy] = useState(false);
-  const autoFreezeOnEntryRef = useRef(false);
 
   // Interactive Audit Absences modal state
   const [auditModalOpen, setAuditModalOpen] = useState(false);
@@ -143,20 +142,41 @@ const AccessDisciplinaryRecords = () => {
     fetchAllData();
   }, [fetchAllData]);
 
-  // Automatically freeze all eligible student SR Bank accounts once upon Admin/Mentor entering Disciplinary Panel
+  // Automatically freeze student SR Bank accounts ONLY while Admin/Mentor has Disciplinary Panel open; unfreeze on exit/close
   useEffect(() => {
     if (!user?._id || !['admin', 'mentor'].includes(user.role)) return;
-    if (autoFreezeOnEntryRef.current) return;
-    autoFreezeOnEntryRef.current = true;
 
     let cancelled = false;
+    let leftSent = false;
+    const sessionId = `disc_${user._id}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const autoReason = 'Auto-frozen on Disciplinary Panel entry';
 
+    const sendLeaveBeacon = () => {
+      if (leftSent) return;
+      leftSent = true;
+      const base = axios.defaults.baseURL || '';
+      const url = base ? `${base}/gamification/bank/disciplinary-presence` : '/api/gamification/bank/disciplinary-presence';
+      const payload = JSON.stringify({ action: 'leave', sessionId });
+      try {
+        fetch(url, {
+          method: 'POST',
+          keepalive: true,
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-user-id': user._id
+          },
+          body: payload
+        }).catch(() => {});
+      } catch {
+        axios.post('/gamification/bank/disciplinary-presence', { action: 'leave', sessionId }).catch(() => {});
+      }
+    };
+
     axios
-      .post('/gamification/bank/freeze', {
-        scope: 'all',
-        action: 'freeze',
-        reason: autoReason
+      .post('/gamification/bank/disciplinary-presence', {
+        action: 'enter',
+        sessionId
       })
       .then(async ({ data }) => {
         if (cancelled) return;
@@ -176,7 +196,7 @@ const AccessDisciplinaryRecords = () => {
             toast: true,
             position: 'top-end',
             icon: 'info',
-            title: `Auto-froze ${count} student SR Bank account(s)`,
+            title: `Auto-froze ${count} student SR Bank account(s) while Disciplinary Panel is open`,
             timer: 2600,
             showConfirmButton: false
           });
@@ -184,12 +204,23 @@ const AccessDisciplinaryRecords = () => {
       })
       .catch((err) => {
         if (!cancelled) {
-          console.error('Auto-freeze student SR Bank accounts failed:', err);
+          console.error('Disciplinary panel bank freeze failed:', err);
         }
       });
 
+    const heartbeatId = setInterval(() => {
+      if (!cancelled && !leftSent) {
+        axios.post('/gamification/bank/disciplinary-presence', { action: 'heartbeat', sessionId }).catch(() => {});
+      }
+    }, 18000);
+
+    window.addEventListener('pagehide', sendLeaveBeacon);
+
     return () => {
       cancelled = true;
+      clearInterval(heartbeatId);
+      window.removeEventListener('pagehide', sendLeaveBeacon);
+      sendLeaveBeacon();
     };
   }, [user?._id, user?.role]);
 

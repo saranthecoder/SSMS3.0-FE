@@ -45,9 +45,18 @@ const LEAGUE_ICONS = {
 };
 
 const GamificationShop = () => {
-  const { user: authUser } = useAuth();
+  const { user: authUser, socket } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const { userCoins, gamificationData, fetchCounts } = useOutletContext();
+
+  useEffect(() => {
+    if (!socket) return;
+    const onBankFreezeUpdated = () => {
+      if (fetchCounts) fetchCounts();
+    };
+    socket.on('bank-freeze-updated', onBankFreezeUpdated);
+    return () => socket.off('bank-freeze-updated', onBankFreezeUpdated);
+  }, [socket, fetchCounts]);
   const [catalog, setCatalog] = useState([]);
   const [loading, setLoading] = useState(true);
   const initialTab = searchParams.get('tab');

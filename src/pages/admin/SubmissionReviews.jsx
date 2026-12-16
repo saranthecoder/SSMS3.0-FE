@@ -259,8 +259,9 @@ const SubmissionReviews = () => {
       fullSub.latePenalty = latePenalty;
       setActiveReview(fullSub);
       
-      if (gradeRes && gradeRes.data) {
-        const data = gradeRes.data;
+      const resolvedGrade = gradeRes?.data || fullSub.grade || null;
+      if (resolvedGrade) {
+        const data = resolvedGrade;
         setGradeData({ marksObtained: data.marksObtained, feedback: data.feedback });
         setExistingGradeId(data._id);
         setExistingGradeMeta({
@@ -618,7 +619,7 @@ const SubmissionReviews = () => {
                       <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
                         <p className="text-[10px] font-bold text-slate-400 uppercase">Language &amp; Speed</p>
                         <p className="font-black text-slate-800 dark:text-white uppercase font-mono">
-                          {activeReview.codingResult?.language || 'python'} • {activeReview.codingResult?.runtimeMs || 0}ms
+                          {activeReview.codingResult?.language || 'java'} • {activeReview.codingResult?.runtimeMs || 0}ms
                         </p>
                       </div>
                       <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
@@ -648,7 +649,7 @@ const SubmissionReviews = () => {
                           <div className="px-3 py-1.5 bg-slate-900 border-b border-slate-800 text-[11px] font-mono font-bold text-slate-300">
                             {file.filename}
                           </div>
-                          <pre className="p-3 text-xs font-mono text-emerald-200 overflow-x-auto whitespace-pre">{file.content}</pre>
+                          <pre className="p-3 text-xs font-mono text-emerald-200 overflow-x-auto whitespace-pre">{file.content || '// Empty file'}</pre>
                         </div>
                       ))}
                     </div>

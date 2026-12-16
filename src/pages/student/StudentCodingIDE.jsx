@@ -29,7 +29,8 @@ import {
   ChevronDown,
   ChevronRight,
   Wifi,
-  WifiOff
+  WifiOff,
+  Maximize2
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import SaruAiAvatar from '../../components/SaruAiAvatar';
@@ -156,7 +157,7 @@ const StudentCodingIDE = () => {
   const [newFilename, setNewFilename] = useState('');
   const [leftTab, setLeftTab] = useState('problem'); // 'problem' | 'explorer'
   const [bottomTab, setBottomTab] = useState('testcases'); // 'testcases' | 'terminal' | 'saru'
-  const [showJavaGuide, setShowJavaGuide] = useState(true);
+  const [showJavaGuide, setShowJavaGuide] = useState(false);
   const [vsIdeTheme, setVsIdeTheme] = useState(() => {
     try {
       return localStorage.getItem('srsms_vscode_theme') === 'light' ? 'light' : 'dark';
@@ -209,9 +210,151 @@ const StudentCodingIDE = () => {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const termEndRef = useRef(null);
   const lastRunMetaRef = useRef({ apiBase: '', execProofToken: '', workspaceKey: '' });
+  const [isFullscreen, setIsFullscreen] = useState(() => Boolean(typeof document !== 'undefined' && document.fullscreenElement));
+  const [fullscreenPromptNeeded, setFullscreenPromptNeeded] = useState(false);
+  const [exitingFullscreenWarning, setExitingFullscreenWarning] = useState(false);
+  const hasEnteredFullscreenRef = useRef(Boolean(typeof document !== 'undefined' && document.fullscreenElement));
+  const closingIdeRef = useRef(false);
+  const fullscreenExitSwalOpenRef = useRef(false);
 
   const storageKey = `srsms_ide_${user?._id || 'user'}_${taskId}`;
   const isLockedSubmitted = existingSubmission && existingSubmission.status !== 'resubmit';
+
+  const returnToStudentPanel = useCallback(async () => {
+    closingIdeRef.current = true;
+    try {
+      if (typeof document !== 'undefined' && document.fullscreenElement && document.exitFullscreen) {
+        await document.exitFullscreen().catch(() => {});
+      }
+    } catch {}
+    const hasOpener = Boolean(window.opener && !window.opener.closed);
+    if (hasOpener) {
+      try {
+        window.opener.focus();
+      } catch {}
+    }
+    window.close();
+    if (!hasOpener) {
+      setTimeout(() => {
+        if (!window.closed) {
+          navigate(location.state?.from || '/student/tasks', { replace: true });
+        }
+      }, 150);
+    } else {
+      setTimeout(() => {
+        if (!window.closed) {
+          navigate(location.state?.from || '/student/tasks', { replace: true });
+        }
+      }, 300);
+    }
+  }, [navigate, location.state]);
+
+  const enterFullscreenMode = useCallback(async () => {
+    if (typeof document === 'undefined') return false;
+    const el = document.documentElement;
+    if (!el) return false;
+    if (document.fullscreenElement) {
+      hasEnteredFullscreenRef.current = true;
+      setIsFullscreen(true);
+      setFullscreenPromptNeeded(false);
+      setExitingFullscreenWarning(false);
+      return true;
+    }
+    const reqFn = el.requestFullscreen || el.webkitRequestFullscreen || el.mozRequestFullScreen || el.msRequestFullscreen;
+    if (typeof reqFn !== 'function') {
+      setFullscreenPromptNeeded(false);
+      return false;
+    }
+    try {
+      await reqFn.call(el);
+      hasEnteredFullscreenRef.current = true;
+      setIsFullscreen(true);
+      setFullscreenPromptNeeded(false);
+      setExitingFullscreenWarning(false);
+      return true;
+    } catch {
+      setIsFullscreen(false);
+      setFullscreenPromptNeeded(true);
+      return false;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (loading || !task || isLockedSubmitted || user?.role !== 'student') return undefined;
+    if (typeof document === 'undefined' || document.fullscreenEnabled === false) return undefined;
+
+    if (!document.fullscreenElement) {
+      enterFullscreenMode();
+    } else {
+      hasEnteredFullscreenRef.current = true;
+      setIsFullscreen(true);
+      setFullscreenPromptNeeded(false);
+    }
+
+    const onFullscreenChange = async () => {
+      const nowFull = Boolean(document.fullscreenElement);
+      setIsFullscreen(nowFull);
+      if (nowFull) {
+        hasEnteredFullscreenRef.current = true;
+        setFullscreenPromptNeeded(false);
+        setExitingFullscreenWarning(false);
+        if (fullscreenExitSwalOpenRef.current) {
+          fullscreenExitSwalOpenRef.current = false;
+          Swal.close();
+        }
+        return;
+      }
+
+      if (!hasEnteredFullscreenRef.current || closingIdeRef.current || isLockedSubmitted || fullscreenExitSwalOpenRef.current) {
+        return;
+      }
+
+      fullscreenExitSwalOpenRef.current = true;
+      setExitingFullscreenWarning(true);
+      let secsLeft = 6;
+      let timerInterval = null;
+      const result = await Swal.fire({
+        icon: 'warning',
+        title: 'Exiting Full-Screen Will Close Your IDE',
+        html: `<div class="text-left text-xs space-y-2">
+          <p><b>Warning:</b> You left full-screen mode. Exiting full-screen will close your Coding IDE and return you to the normal Student Panel.</p>
+          <p class="font-semibold text-rose-600">Closing IDE &amp; returning to Student Panel in <span id="fs-exit-countdown">${secsLeft}</span>s...</p>
+          <p class="text-slate-500">Your typed code is auto-saved locally in this browser.</p>
+        </div>`,
+        allowOutsideClick: false,
+        allowEscapeKey: false,
+        showCancelButton: true,
+        confirmButtonText: 'Return to Student Panel Now',
+        cancelButtonText: 'Stay & Re-Enter Full-Screen',
+        confirmButtonColor: '#ef4444',
+        cancelButtonColor: '#007acc',
+        timer: 6000,
+        timerProgressBar: true,
+        didOpen: () => {
+          const span = document.getElementById('fs-exit-countdown');
+          timerInterval = setInterval(() => {
+            secsLeft = Math.max(0, secsLeft - 1);
+            if (span) span.textContent = String(secsLeft);
+          }, 1000);
+        },
+        willClose: () => {
+          if (timerInterval) clearInterval(timerInterval);
+        }
+      });
+      fullscreenExitSwalOpenRef.current = false;
+
+      if (result.dismiss === Swal.DismissReason.cancel) {
+        await enterFullscreenMode();
+      } else {
+        await returnToStudentPanel();
+      }
+    };
+
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+    };
+  }, [loading, task?._id, isLockedSubmitted, user?.role, enterFullscreenMode, returnToStudentPanel]);
 
   useEffect(() => {
     const goOnline = () => {
@@ -898,7 +1041,13 @@ const StudentCodingIDE = () => {
         confirmButtonColor: '#10b981'
       });
 
-      // Signal the Student Panel tab to refresh submissions silently and focus it
+      // Exit full-screen & signal Student Panel tab cleanly without firing exit-fullscreen warning
+      closingIdeRef.current = true;
+      try {
+        if (typeof document !== 'undefined' && document.fullscreenElement && document.exitFullscreen) {
+          await document.exitFullscreen().catch(() => {});
+        }
+      } catch {}
       const hasOpener = Boolean(window.opener && !window.opener.closed);
       try {
         localStorage.setItem('ssms_coding_submitted_at', `${taskId}:${Date.now()}`);
@@ -1072,6 +1221,44 @@ const StudentCodingIDE = () => {
         }
       }}
     >
+      {/* Proctored Full-Screen Entry / Exit Guard Overlay for Active Students */}
+      {!isLockedSubmitted && user?.role === 'student' && (fullscreenPromptNeeded || exitingFullscreenWarning) && !isFullscreen && (
+        <div className={`fixed inset-0 z-[70] flex items-center justify-center p-6 backdrop-blur-md ${
+          isDarkIde ? 'bg-slate-950/92 text-white' : 'bg-slate-900/85 text-white'
+        }`}>
+          <div className="max-w-md w-full rounded-2xl border border-[#007acc]/50 bg-[#1e1e1e] p-6 shadow-2xl space-y-4 text-center">
+            <div className="mx-auto w-12 h-12 rounded-xl bg-[#007acc]/20 border border-[#007acc]/40 flex items-center justify-center text-[#38bdf8]">
+              <Maximize2 size={24} />
+            </div>
+            <div className="space-y-1.5">
+              <h2 className="text-lg font-extrabold text-white">Full-Screen Proctored Coding IDE</h2>
+              <p className="text-xs text-slate-200 leading-relaxed">
+                This coding IDE opens in <span className="font-bold text-white">Full-Screen Mode</span> by default.
+              </p>
+              <div className="mt-2 px-3 py-2 rounded-lg bg-amber-500/15 border border-amber-400/40 text-amber-200 text-xs font-semibold">
+                Warning: Exiting full-screen mode will warn you and close your IDE back to the normal Student Panel.
+              </div>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={enterFullscreenMode}
+                className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#007acc] hover:bg-[#0062a3] text-white text-xs font-bold cursor-pointer shadow-lg"
+              >
+                <Maximize2 size={14} /> Enter Full-Screen &amp; Code
+              </button>
+              <button
+                type="button"
+                onClick={returnToStudentPanel}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-600 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold cursor-pointer"
+              >
+                <ArrowLeft size={13} /> Back to Panel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Anti-Paste Live Toast */}
       {pasteAlert && (
         <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg bg-rose-600 text-white text-xs font-bold shadow-2xl border border-rose-400 flex items-center gap-2 animate-bounce">
@@ -1085,9 +1272,23 @@ const StudentCodingIDE = () => {
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
-            onClick={() => navigate(location.state?.from || '/student/tasks')}
+            onClick={async () => {
+              if (!isLockedSubmitted && user?.role === 'student' && isFullscreen) {
+                const res = await Swal.fire({
+                  icon: 'warning',
+                  title: 'Close Coding IDE?',
+                  text: 'Exiting full-screen will close your IDE and return you to the normal Student Panel. Your code draft is saved locally.',
+                  showCancelButton: true,
+                  confirmButtonText: 'Close IDE & Return',
+                  cancelButtonText: 'Stay in IDE',
+                  confirmButtonColor: '#ef4444'
+                });
+                if (!res.isConfirmed) return;
+              }
+              returnToStudentPanel();
+            }}
             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs font-semibold transition-colors cursor-pointer shrink-0 ${ui.titleSubBtn}`}
-            title="Back to My Tasks"
+            title="Exit full-screen & return to Student Panel"
           >
             <ArrowLeft size={13} /> Tasks
           </button>
@@ -1266,32 +1467,67 @@ const StudentCodingIDE = () => {
           </div>
 
           {leftTab === 'problem' ? (
-            <div className="flex-1 overflow-y-auto p-4 space-y-4 text-[13px] select-text">
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 text-sm sm:text-[15px] select-text">
               <div>
-                <h2 className={`text-base font-bold leading-snug ${ui.heading}`}>{task?.title}</h2>
+                <h2 className={`text-lg sm:text-xl font-extrabold leading-snug tracking-tight ${ui.heading}`}>{task?.title}</h2>
                 {task?.dueDate && (
-                  <p className={`text-[11px] mt-1 flex items-center gap-1 ${ui.muted}`}>
-                    <Clock size={12} className="text-[#007acc]" />
+                  <p className={`text-xs mt-1.5 flex items-center gap-1.5 font-medium ${isDarkIde ? 'text-slate-300' : ui.muted}`}>
+                    <Clock size={13} className="text-[#38bdf8]" />
                     Due: {new Date(task.dueDate).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}
                   </p>
                 )}
               </div>
 
               <div
-                className={`prose prose-sm max-w-none leading-relaxed ${ui.proseMode}`}
+                className={`prose max-w-none text-[15px] sm:text-base leading-relaxed font-medium ${
+                  isDarkIde
+                    ? 'prose-invert text-white [&_p]:text-white [&_li]:text-white [&_span]:text-white [&_strong]:text-white [&_code]:text-[#9cdcfe] [&_code]:bg-[#141414] [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:rounded [&_pre]:bg-[#141414] [&_pre]:text-slate-100'
+                    : 'text-slate-900 [&_p]:text-slate-900 [&_li]:text-slate-900 [&_strong]:text-slate-950'
+                }`}
                 dangerouslySetInnerHTML={{ __html: sanitizeTaskHtml(task?.description || '<p>Solve the coding task below.</p>') }}
               />
 
               {codingSpec.constraints && (
-                <div className={`p-3 rounded-lg border space-y-1 ${ui.card}`}>
-                  <p className={`text-[11px] font-bold uppercase tracking-wider ${ui.muted}`}>Constraints</p>
-                  <pre className={`font-mono text-xs whitespace-pre-wrap ${isDarkIde ? 'text-amber-300' : 'text-amber-700'}`}>
+                <div className={`p-3.5 rounded-lg border space-y-1.5 ${ui.card}`}>
+                  <p className={`text-xs font-bold uppercase tracking-wider ${isDarkIde ? 'text-slate-300' : ui.muted}`}>Constraints</p>
+                  <pre className={`font-mono text-[13.5px] font-semibold whitespace-pre-wrap ${isDarkIde ? 'text-amber-200' : 'text-amber-800'}`}>
                     {codingSpec.constraints}
                   </pre>
                 </div>
               )}
 
-              {/* Student Guide: Print (STDOUT) vs Return */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <p className={`text-xs font-bold uppercase tracking-wider ${isDarkIde ? 'text-slate-300' : ui.muted}`}>
+                    Sample Test Cases ({sampleCases.length})
+                  </p>
+                  {hiddenCount > 0 && (
+                    <span className="text-[11px] font-semibold text-[#38bdf8] bg-[#007acc]/15 px-2.5 py-0.5 rounded border border-[#007acc]/35">
+                      +{hiddenCount} Hidden Cases
+                    </span>
+                  )}
+                </div>
+                {sampleCases.map((tc, i) => (
+                  <div key={i} className={`p-3.5 rounded-lg border space-y-2.5 font-mono text-[13px] ${ui.card}`}>
+                    <p className={`font-sans text-sm font-bold ${ui.heading}`}>Example {i + 1}</p>
+                    <div>
+                      <span className={`font-sans text-xs font-semibold ${isDarkIde ? 'text-slate-300' : ui.muted}`}>Input</span>
+                      <pre className={`mt-1 p-2.5 rounded border whitespace-pre-wrap font-semibold ${ui.preBox} ${isDarkIde ? 'text-white' : 'text-slate-900'}`}>
+                        {tc.input || '(empty)'}
+                      </pre>
+                    </div>
+                    <div>
+                      <span className={`font-sans text-xs font-semibold ${isDarkIde ? 'text-slate-300' : ui.muted}`}>Expected Output</span>
+                      <pre className={`mt-1 p-2.5 rounded border whitespace-pre-wrap font-semibold ${ui.preBox} ${isDarkIde ? 'text-emerald-200' : 'text-emerald-800'}`}>
+                        {tc.expectedOutput}
+                      </pre>
+                    </div>
+                    {tc.explanation && <p className={`font-sans text-xs sm:text-[13px] pt-0.5 ${isDarkIde ? 'text-slate-200' : ui.muted}`}>{tc.explanation}</p>}
+                  </div>
+                ))}
+              </div>
+
+              {/* Student Guide: Print (STDOUT) vs Return — Closed by default at bottom */}
               {(() => {
                 const guide = buildJavaGuideSnippet(sampleCases[0]);
                 return (
@@ -1313,7 +1549,7 @@ const StudentCodingIDE = () => {
                     </button>
                     {showJavaGuide && (
                       <div className={`px-3 pb-3 pt-1 space-y-2 text-[11px] leading-relaxed border-t ${
-                        isDarkIde ? 'border-[#007acc]/25 text-[#cccccc]' : 'border-sky-200 text-slate-700'
+                        isDarkIde ? 'border-[#007acc]/25 text-slate-200' : 'border-sky-200 text-slate-700'
                       }`}>
                         <p>
                           Keep <code className="font-mono font-semibold text-[#007acc]">public static void main(String[] args)</code>. SRSMS grades whatever your program{' '}
@@ -1335,7 +1571,7 @@ const StudentCodingIDE = () => {
                             </span>
                           </div>
                         </div>
-                        <p className={`text-[10.5px] ${ui.muted}`}>
+                        <p className={`text-[10.5px] ${isDarkIde ? 'text-slate-300' : ui.muted}`}>
                           Tip: Print only the final answer (no <code className="font-mono">&quot;Enter a:&quot;</code> prompts), or helper methods must still have their result printed inside <code className="font-mono">main</code>.
                         </p>
                       </div>
@@ -1343,37 +1579,6 @@ const StudentCodingIDE = () => {
                   </div>
                 );
               })()}
-
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <p className={`text-[11px] font-bold uppercase tracking-wider ${ui.muted}`}>
-                    Sample Test Cases ({sampleCases.length})
-                  </p>
-                  {hiddenCount > 0 && (
-                    <span className="text-[10px] font-semibold text-[#007acc] bg-[#007acc]/10 px-2 py-0.5 rounded border border-[#007acc]/25">
-                      +{hiddenCount} Hidden Cases
-                    </span>
-                  )}
-                </div>
-                {sampleCases.map((tc, i) => (
-                  <div key={i} className={`p-3 rounded-lg border space-y-2 font-mono text-xs ${ui.card}`}>
-                    <p className={`font-sans text-xs font-bold ${ui.heading}`}>Example {i + 1}</p>
-                    <div>
-                      <span className={`font-sans text-[11px] font-semibold ${ui.muted}`}>Input</span>
-                      <pre className={`mt-1 p-2 rounded border whitespace-pre-wrap ${ui.preBox} ${ui.bodyText}`}>
-                        {tc.input || '(empty)'}
-                      </pre>
-                    </div>
-                    <div>
-                      <span className={`font-sans text-[11px] font-semibold ${ui.muted}`}>Expected Output</span>
-                      <pre className={`mt-1 p-2 rounded border whitespace-pre-wrap ${ui.preBox} ${isDarkIde ? 'text-emerald-300' : 'text-emerald-700 font-semibold'}`}>
-                        {tc.expectedOutput}
-                      </pre>
-                    </div>
-                    {tc.explanation && <p className={`font-sans text-xs pt-0.5 ${ui.muted}`}>{tc.explanation}</p>}
-                  </div>
-                ))}
-              </div>
             </div>
           ) : (
             <div className="flex-1 overflow-y-auto p-3 space-y-2">
