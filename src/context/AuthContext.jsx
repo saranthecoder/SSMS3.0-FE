@@ -127,6 +127,7 @@ export const AuthProvider = ({ children }) => {
       return '';
     }
   });
+  const [studentSessionCheckedIn, setStudentSessionCheckedIn] = useState(false);
   const [returnStaffSession, setReturnStaffSession] = useState(() => {
     try {
       const saved = localStorage.getItem('ssms_test_return_session');
@@ -182,24 +183,34 @@ export const AuthProvider = ({ children }) => {
           .filter(s => s && s.url)
           .map(s => ({
             ...s,
-            url: normalizeUrl(s.url)
+            url: normalizeUrl(s.url),
+            // Clear stale cached timestamps across reloads until fresh health sync resolves
+            lastHealthCheck: null,
+            isStale: false
           }));
-        const hasPrimary = mappedServers.some(s => s.url === normalizedPrimaryUrl);
+        const seedBackups = buildSeedBackupServers(normalizedPrimaryUrl);
+        const existingUrlSet = new Set(mappedServers.map(s => s.url));
+        const mergedCached = [
+          ...mappedServers,
+          ...seedBackups.filter(b => !existingUrlSet.has(b.url))
+        ];
+        const hasPrimary = mergedCached.some(s => s.url === normalizedPrimaryUrl);
         const initialConfig = {
           policy: parsed.policy || 'round-robin',
           manualSelectedServerId: parsed.manualSelectedServerId || null,
           cpuThreshold: parsed.cpuThreshold || 80,
-          servers: hasPrimary ? mappedServers : [...mappedServers, primaryServer]
+          servers: hasPrimary ? mergedCached : [...mergedCached, primaryServer]
         };
         const bootPick = selectBackendNode({
           policy: initialConfig.policy,
           servers: initialConfig.servers,
           manualSelectedServerId: initialConfig.manualSelectedServerId,
           cpuThreshold: initialConfig.cpuThreshold,
-          rrIndex: 0,
+          rrIndex,
           isOnWebDomain,
-          primaryUrl: primaryServer.url
+          primaryUrl: PRODUCTION_BOOTSTRAP_BACKUPS[0] || primaryServer.url
         });
+        rrIndex = bootPick.nextRrIndex;
         if (bootPick.selectedUrl) {
           axios.defaults.baseURL = `${bootPick.selectedUrl}/api`;
         }
@@ -593,7 +604,7 @@ export const AuthProvider = ({ children }) => {
       const primaryServer = getPrimaryEnvServer();
 
       // Deterministically select backend node based on active routing policy
-      const { selectedUrl, nextRrIndex, allNodesUnavailable } = selectBackendNode({
+      const { selectedUrl: pickedUrl, nextRrIndex, allNodesUnavailable } = selectBackendNode({
         policy: currentConfig.policy,
         servers: currentConfig.servers,
         manualSelectedServerId: currentConfig.manualSelectedServerId,
@@ -603,8 +614,16 @@ export const AuthProvider = ({ children }) => {
         primaryUrl: primaryServer.url
       });
 
+      let selectedUrl = pickedUrl;
+      if (allNodesUnavailable && isOnWebDomain && PRODUCTION_BOOTSTRAP_BACKUPS.length > 0) {
+        const primaryEntry = (currentConfig.servers || []).find(s => normalizeUrl(s.url) === normalizeUrl(primaryServer.url));
+        if (!primaryEntry || primaryEntry.status === 'offline') {
+          selectedUrl = PRODUCTION_BOOTSTRAP_BACKUPS[Math.abs(rrIndex) % PRODUCTION_BOOTSTRAP_BACKUPS.length];
+        }
+      }
+
       if (allNodesUnavailable) {
-        console.warn('[TrafficRouter] All registered backend nodes are currently unavailable or in cooldown. Defaulting to primary endpoint.');
+        console.warn('[TrafficRouter] All registered backend nodes are currently unavailable or in cooldown. Defaulting to live bootstrap endpoint.');
       }
 
       rrIndex = nextRrIndex;
@@ -664,11 +683,27 @@ export const AuthProvider = ({ children }) => {
             originalRequest._triedUrls.push(currentBaseURL);
           }
 
-          const fallbackServer = getFallbackServer(currentConfig.servers, currentBaseURL, {
+          let fallbackServer = getFallbackServer(currentConfig.servers, currentBaseURL, {
             isOnWebDomain,
             rrIndex,
             excludeUrls: originalRequest._triedUrls
           });
+
+          // If cached trafficConfig nodes were all stale/offline, fail over across live bootstrap backups
+          if (!fallbackServer && !isLocalDevTarget) {
+            const triedNorm = new Set(
+              [currentBaseURL, ...originalRequest._triedUrls]
+                .filter(Boolean)
+                .map(u => normalizeUrl(u).replace(/\/api$/, ''))
+            );
+            const bootstrapCandidates = [...getConfiguredEnvBackupUrls(), ...PRODUCTION_BOOTSTRAP_BACKUPS]
+              .map(u => normalizeUrl(u))
+              .filter(u => u && !triedNorm.has(u));
+            if (bootstrapCandidates.length > 0) {
+              const pickUrl = bootstrapCandidates[Math.abs(rrIndex) % bootstrapCandidates.length];
+              fallbackServer = { name: 'Bootstrap Backup', url: pickUrl };
+            }
+          }
 
           if (fallbackServer) {
             rrIndex = rrIndex + 1;
@@ -970,7 +1005,10 @@ export const AuthProvider = ({ children }) => {
         if (Array.isArray(data)) {
           sortedBatches = data
             .filter(e => e.status === 'approved' && e.batchId)
-            .map(e => e.batchId);
+            .map(e => ({
+              ...e.batchId,
+              studentFocusOverride: e.focusModeOverride || ''
+            }));
         }
       } else {
         const { data } = await axios.get('/batches');
@@ -1025,11 +1063,25 @@ export const AuthProvider = ({ children }) => {
         setSelectedBatch(active);
         setSelectedBatchIdState(active._id);
         setSelectedBatchNameState(active.batchName || '');
+        localStorage.setItem('selectedBatchId', active._id);
+        localStorage.setItem('selectedBatchName', active.batchName || '');
+      } else if (activeUser?.role === 'student') {
+        setSelectedBatch(null);
+        setSelectedBatchIdState('');
+        setSelectedBatchNameState('');
+        localStorage.removeItem('selectedBatchId');
+        localStorage.removeItem('selectedBatchName');
       }
     } catch (err) {
       console.error('Error fetching global batches:', err);
     } finally {
       setIsLoadingBatches(false);
+    }
+  }, [user?._id, user?.role]);
+
+  useEffect(() => {
+    if (!user?._id || user?.role !== 'student') {
+      setStudentSessionCheckedIn(false);
     }
   }, [user?._id, user?.role]);
 
@@ -1040,27 +1092,51 @@ export const AuthProvider = ({ children }) => {
   }, [user?._id, user?.role, fetchGlobalBatches]);
 
   const activeBatch = selectedBatch || batchesList.find(b => b._id.toString() === selectedBatchId?.toString()) || batchesList[0] || null;
+  const isEffectiveStudentFocusBatch = (b) => {
+    if (!b) return false;
+    const override = String(b.studentFocusOverride || '');
+    if (b.focusModeEnabled) {
+      return override !== 'released';
+    }
+    return override === 'included';
+  };
   const activeFocusBatch =
     user?.role === 'student'
-      ? (batchesList.find((b) => Boolean(b?.focusModeEnabled)) || null)
+      ? (batchesList.find(isEffectiveStudentFocusBatch) || null)
       : (activeBatch?.focusModeEnabled ? activeBatch : null);
-  const focusModeEnabled = Boolean(activeFocusBatch?.focusModeEnabled);
+  const focusModeEnabled = Boolean(
+    user?.role === 'student'
+      ? activeFocusBatch
+      : activeFocusBatch?.focusModeEnabled
+  );
 
-  const updateBatchFocusModeState = useCallback(({ batchId, focusModeEnabled: nextEnabled, focusModeStartedAt = null } = {}) => {
+  const updateBatchFocusModeState = useCallback(({
+    batchId,
+    focusModeEnabled: nextEnabled,
+    focusModeStartedAt = null,
+    studentOverride,
+    clearStudentOverrides = false
+  } = {}) => {
     if (!batchId) return;
     const bIdStr = String(batchId);
-    setBatchesList((prev) =>
-      prev.map((b) =>
-        String(b._id) === bIdStr
-          ? { ...b, focusModeEnabled: Boolean(nextEnabled), focusModeStartedAt: focusModeStartedAt || null }
-          : b
-      )
-    );
-    setSelectedBatch((prev) =>
-      prev && String(prev._id) === bIdStr
-        ? { ...prev, focusModeEnabled: Boolean(nextEnabled), focusModeStartedAt: focusModeStartedAt || null }
-        : prev
-    );
+    const applyPatch = (b) => {
+      if (!b || String(b._id) !== bIdStr) return b;
+      const patched = { ...b };
+      if (nextEnabled !== undefined) {
+        patched.focusModeEnabled = Boolean(nextEnabled);
+      }
+      if (focusModeStartedAt !== undefined) {
+        patched.focusModeStartedAt = focusModeStartedAt || null;
+      }
+      if (clearStudentOverrides) {
+        patched.studentFocusOverride = '';
+      } else if (studentOverride !== undefined) {
+        patched.studentFocusOverride = String(studentOverride || '');
+      }
+      return patched;
+    };
+    setBatchesList((prev) => prev.map(applyPatch));
+    setSelectedBatch((prev) => (prev && String(prev._id) === bIdStr ? applyPatch(prev) : prev));
   }, []);
   focusModeUpdaterRef.current = updateBatchFocusModeState;
   const isBatchClosed = activeBatch 
@@ -1180,14 +1256,17 @@ export const AuthProvider = ({ children }) => {
     return returnRoute;
   }, [returnStaffSession]);
 
-  const updateUser = (userData) => {
+  const updateUser = useCallback((userData) => {
     setUser(userData);
     persistActiveUserToStorage(userData);
-  };
+  }, []);
+
+  const userIdRefForRefresh = useRef(user?._id || '');
+  userIdRefForRefresh.current = user?._id || '';
 
   const refreshUser = useCallback(async () => {
     const storedUser = getActiveStoredUserRaw();
-    const targetId = user?._id || (() => {
+    const targetId = userIdRefForRefresh.current || (() => {
       try { return JSON.parse(storedUser || '{}')?._id; } catch { return null; }
     })();
     if (!targetId) return null;
@@ -1206,7 +1285,7 @@ export const AuthProvider = ({ children }) => {
       }
       return null;
     }
-  }, [user?._id]);
+  }, []);
 
   return (
     <AuthContext.Provider value={{ 
@@ -1226,6 +1305,8 @@ export const AuthProvider = ({ children }) => {
       exitTestStudentPanel,
       activeFocusBatch,
       focusModeEnabled,
+      studentSessionCheckedIn,
+      setStudentSessionCheckedIn,
       updateBatchFocusModeState,
       socket, 
       trafficConfig, 

@@ -140,10 +140,12 @@ const MyTasks = () => {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const hasLoadedOnceRef = useRef(false);
-  const { socket } = useAuth();
+  const { socket, focusModeEnabled } = useAuth();
   const [isEnrolled, setIsEnrolled] = useState(true); // default to true until checked
   const [activeTask, setActiveTask] = useState(null);
   const [selectedTaskForDetails, setSelectedTaskForDetails] = useState(null);
+  const [selectedSubmissionForDetails, setSelectedSubmissionForDetails] = useState(null);
+  const [loadingSubmissionModal, setLoadingSubmissionModal] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [copiedInstructions, setCopiedInstructions] = useState(false);
   const [studentSubmittedLinks, setStudentSubmittedLinks] = useState([]);
@@ -503,6 +505,21 @@ const MyTasks = () => {
   };
 
   const handleViewSubmission = async (sub) => {
+    if (focusModeEnabled) {
+      try {
+        setLoadingSubmissionModal(true);
+        setSelectedSubmissionForDetails({ _id: sub._id, taskId: sub.taskId, status: sub.status });
+        const { data: fullSub } = await axios.get(`/submissions/${sub._id}`);
+        setSelectedSubmissionForDetails(fullSub);
+      } catch (error) {
+        setSelectedSubmissionForDetails(null);
+        Swal.fire('Error', error.response?.data?.message || 'Could not fetch submission details.', 'error');
+      } finally {
+        setLoadingSubmissionModal(false);
+      }
+      return;
+    }
+
     const newWin = window.open('about:blank', '_blank');
     if (!newWin) {
       Swal.fire('Popup Blocked', 'Please allow popups for this site to view submitted work in a new tab.', 'warning');
@@ -866,6 +883,10 @@ const MyTasks = () => {
   };
 
   const handleViewTaskText = (task) => {
+    if (focusModeEnabled) {
+      setSelectedTaskForDetails(task);
+      return;
+    }
     const newWin = window.open('about:blank', '_blank');
     if (!newWin) {
       // Fallback to modal only if the browser blocked window.open
@@ -2193,6 +2214,82 @@ const MyTasks = () => {
                   </button>
                 );
               })()}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* In-App Submission Details Modal (used in Focus Mode so viewing past work stays locked inside Focus) */}
+      {selectedSubmissionForDetails && (
+        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl w-full max-w-2xl max-h-[85vh] flex flex-col border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50 dark:bg-slate-800/60">
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                  {selectedSubmissionForDetails.taskId?.title || 'Submission Details'}
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Submitted: {formatDateTime(selectedSubmissionForDetails.submittedAt || selectedSubmissionForDetails.createdAt) || '—'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedSubmissionForDetails(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="p-5 overflow-y-auto space-y-4 text-sm text-slate-700 dark:text-slate-200">
+              {loadingSubmissionModal ? (
+                <div className="py-10 flex items-center justify-center">
+                  <Loader2 size={24} className="animate-spin text-primary-500" />
+                </div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-3 gap-3 text-xs">
+                    <div className="p-3 rounded-xl bg-slate-100 dark:bg-slate-800">
+                      <p className="text-slate-500 dark:text-slate-400 font-bold uppercase text-[10px]">Status</p>
+                      <p className="font-extrabold capitalize mt-0.5">{selectedSubmissionForDetails.status || 'submitted'}</p>
+                    </div>
+                    <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30">
+                      <p className="text-emerald-700 dark:text-emerald-300 font-bold uppercase text-[10px]">Marks</p>
+                      <p className="font-extrabold mt-0.5">
+                        {selectedSubmissionForDetails.grade
+                          ? `${selectedSubmissionForDetails.grade.marksObtained} / ${selectedSubmissionForDetails.taskId?.maxMarks ?? 10}`
+                          : 'Pending Review'}
+                      </p>
+                    </div>
+                    <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30">
+                      <p className="text-amber-700 dark:text-amber-300 font-bold uppercase text-[10px]">Rewards</p>
+                      <p className="font-extrabold mt-0.5">
+                        +{selectedSubmissionForDetails.coinsAwarded ?? 0} Coins
+                      </p>
+                    </div>
+                  </div>
+                  {selectedSubmissionForDetails.grade?.feedback && (
+                    <div className="p-3.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800/50 text-xs">
+                      <p className="font-bold text-indigo-700 dark:text-indigo-300 mb-1">Reviewer Feedback</p>
+                      <p>{selectedSubmissionForDetails.grade.feedback}</p>
+                    </div>
+                  )}
+                  {selectedSubmissionForDetails.textContent && (
+                    <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700">
+                      <p className="text-[11px] font-bold uppercase text-slate-500 mb-1.5">Submitted Text</p>
+                      <div
+                        className="prose dark:prose-invert max-w-none text-xs"
+                        dangerouslySetInnerHTML={{ __html: sanitizeTaskHtml(selectedSubmissionForDetails.textContent) }}
+                      />
+                    </div>
+                  )}
+                  {selectedSubmissionForDetails.linkUrl && (
+                    <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-xs">
+                      <p className="font-bold text-slate-500 mb-1">Submitted Link</p>
+                      <p className="font-mono break-all text-primary-600 dark:text-primary-400">{selectedSubmissionForDetails.linkUrl}</p>
+                    </div>
+                  )}
+                </>
+              )}
             </div>
           </div>
         </div>

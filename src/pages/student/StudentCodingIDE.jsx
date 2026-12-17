@@ -222,7 +222,11 @@ const StudentCodingIDE = () => {
   const { taskId } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const { user, socket, focusModeEnabled } = useAuth();
+  const { user, socket, focusModeEnabled, isLoadingBatches } = useAuth();
+  const focusModeEnabledRef = useRef(focusModeEnabled);
+  focusModeEnabledRef.current = focusModeEnabled;
+  const isLoadingBatchesRef = useRef(isLoadingBatches);
+  isLoadingBatchesRef.current = isLoadingBatches;
 
   const [loading, setLoading] = useState(true);
   const [task, setTask] = useState(null);
@@ -312,7 +316,13 @@ const StudentCodingIDE = () => {
   const returnToStudentPanel = useCallback(async ({ notifyOpenerSubmitted = false } = {}) => {
     closingIdeRef.current = true;
     try {
-      if (!focusModeEnabled && typeof document !== 'undefined' && document.fullscreenElement && document.exitFullscreen) {
+      if (
+        !focusModeEnabledRef.current &&
+        !isLoadingBatchesRef.current &&
+        typeof document !== 'undefined' &&
+        document.fullscreenElement &&
+        document.exitFullscreen
+      ) {
         await document.exitFullscreen().catch(() => {});
       }
     } catch {}
@@ -394,7 +404,13 @@ const StudentCodingIDE = () => {
         return;
       }
 
-      if (focusModeEnabled || !hasEnteredFullscreenRef.current || closingIdeRef.current || isLockedSubmitted || fullscreenExitSwalOpenRef.current) {
+      if (
+        focusModeEnabledRef.current ||
+        !hasEnteredFullscreenRef.current ||
+        closingIdeRef.current ||
+        isLockedSubmitted ||
+        fullscreenExitSwalOpenRef.current
+      ) {
         return;
       }
 

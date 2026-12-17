@@ -1,34 +1,148 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import axios from 'axios';
-import { Maximize2, ShieldAlert, AlertTriangle, Coins, Clock } from 'lucide-react';
+import {
+  Maximize2,
+  ShieldAlert,
+  AlertTriangle,
+  Coins,
+  Clock,
+  ShieldCheck,
+  X,
+  Lock
+} from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import SaruAiAvatar from './SaruAiAvatar';
 
+const EXIT_GRACE_SECONDS = 5;
+const RECURRING_PENALTY_SECONDS = 10;
+
+const VIOLATION_TITLES = {
+  exit: 'Full-Screen Exited — Return Within 5s',
+  app_switch: 'App / Windows Key Switch Detected',
+  tab_switch: 'Tab / Desktop Shift Detected',
+  window_blur: 'Application Focus Lost',
+  interval_10s: 'Stayed Outside Focus Mode (>10s)'
+};
+
+const PENALTY_ACTIVE_TITLES = {
+  exit: 'Full-Screen Exited — Coins Deducted',
+  app_switch: 'App / Windows Key Switch — Coins Deducted',
+  tab_switch: 'Tab / Desktop Shift — Coins Deducted',
+  window_blur: 'Application Focus Lost — Coins Deducted',
+  interval_10s: 'Stayed Outside Focus Mode (>10s) — Coins Deducted'
+};
+
+const isInternalFilePickerActive = (filePickerOpenedAt) =>
+  Boolean(filePickerOpenedAt && Date.now() - filePickerOpenedAt < 20000);
+
+const isFocusInsideIframe = () =>
+  typeof document !== 'undefined' && document.activeElement?.tagName === 'IFRAME';
+
 const FocusModeGuard = () => {
-  const { user, activeFocusBatch, focusModeEnabled, updateUser, refreshUser, socket } = useAuth();
+  const {
+    user,
+    activeFocusBatch,
+    focusModeEnabled,
+    studentSessionCheckedIn,
+    setStudentSessionCheckedIn,
+    updateUser,
+    refreshUser,
+    socket
+  } = useAuth();
+
+  const [verifiedCheckInActive, setVerifiedCheckInActive] = useState(false);
+
+  useEffect(() => {
+    if (user?.role !== 'student' || !focusModeEnabled) {
+      setVerifiedCheckInActive(false);
+      return undefined;
+    }
+    if (studentSessionCheckedIn) {
+      setVerifiedCheckInActive(true);
+      return undefined;
+    }
+    let cancelled = false;
+    const verifyCheckIn = async () => {
+      try {
+        const { data } = await axios.get(`/attendance/my-summary?_t=${Date.now()}`, {
+          _skipOutagePopup: true,
+          timeout: 6000
+        });
+        if (cancelled) return;
+        const todayKey = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+        const hasActiveToday = (Array.isArray(data) ? data : []).some((r) => {
+          const rDate = r.date || (r.firstCheckIn ? new Date(r.firstCheckIn).toISOString().split('T')[0] : '');
+          return rDate === todayKey && Boolean(r.isActive);
+        });
+        setVerifiedCheckInActive(hasActiveToday);
+        if (hasActiveToday) {
+          setStudentSessionCheckedIn?.(true);
+        }
+      } catch {
+        // Keep current check-in state on transient error
+      }
+    };
+    verifyCheckIn();
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.role, user?._id, focusModeEnabled, studentSessionCheckedIn, setStudentSessionCheckedIn]);
+
   const [isFullscreen, setIsFullscreen] = useState(() =>
     Boolean(typeof document !== 'undefined' && document.fullscreenElement)
   );
+  const [penaltyMachineArmed, setPenaltyMachineArmed] = useState(false);
   const [awaitingEntry, setAwaitingEntry] = useState(false);
+  const [graceWarningActive, setGraceWarningActive] = useState(false);
+  const [graceSecondsLeft, setGraceSecondsLeft] = useState(EXIT_GRACE_SECONDS);
   const [violationActive, setViolationActive] = useState(false);
-  const [secondsToNextStrike, setSecondsToNextStrike] = useState(10);
-  const [graceSecondsLeft, setGraceSecondsLeft] = useState(10);
+  const [violationReasonKey, setViolationReasonKey] = useState('exit');
+  const [secondsToNextStrike, setSecondsToNextStrike] = useState(RECURRING_PENALTY_SECONDS);
   const [lastPenalty, setLastPenalty] = useState(null);
+  const [deductionPopup, setDeductionPopup] = useState(null);
   const [applyingPenalty, setApplyingPenalty] = useState(false);
 
-  const hasEnteredFullscreenRef = useRef(Boolean(typeof document !== 'undefined' && document.fullscreenElement));
+  const penaltyMachineArmedRef = useRef(false);
+  const graceWarningActiveRef = useRef(false);
+  const violationActiveRef = useRef(false);
   const penaltyInFlightRef = useRef(false);
+  const isUnloadingRef = useRef(false);
+  const filePickerOpenedAtRef = useRef(0);
+  const graceTimeoutRef = useRef(null);
+  const graceTickRef = useRef(null);
   const intervalIdRef = useRef(null);
   const countdownIdRef = useRef(null);
-  const graceTimerRef = useRef(null);
-  const graceIntervalRef = useRef(null);
+  const blurCheckTimerRef = useRef(null);
+  const watchdogIdRef = useRef(null);
+  const heartbeatIntervalRef = useRef(null);
+  const popupTimerRef = useRef(null);
+
   const userRef = useRef(user);
   userRef.current = user;
+  const updateUserRef = useRef(updateUser);
+  updateUserRef.current = updateUser;
+  const refreshUserRef = useRef(refreshUser);
+  refreshUserRef.current = refreshUser;
 
-  const isStudentFocusActive = Boolean(user?.role === 'student' && focusModeEnabled && activeFocusBatch?._id);
+  const isStudentFocusActive = Boolean(
+    user?.role === 'student' &&
+    focusModeEnabled &&
+    activeFocusBatch?._id &&
+    (studentSessionCheckedIn || verifiedCheckInActive)
+  );
   const batchId = activeFocusBatch?._id || '';
+  const batchIdRef = useRef(batchId);
+  batchIdRef.current = batchId;
 
   const clearPenaltyTimers = useCallback(() => {
+    if (graceTimeoutRef.current) {
+      clearTimeout(graceTimeoutRef.current);
+      graceTimeoutRef.current = null;
+    }
+    if (graceTickRef.current) {
+      clearInterval(graceTickRef.current);
+      graceTickRef.current = null;
+    }
     if (intervalIdRef.current) {
       clearInterval(intervalIdRef.current);
       intervalIdRef.current = null;
@@ -37,65 +151,181 @@ const FocusModeGuard = () => {
       clearInterval(countdownIdRef.current);
       countdownIdRef.current = null;
     }
-    if (graceTimerRef.current) {
-      clearTimeout(graceTimerRef.current);
-      graceTimerRef.current = null;
-    }
-    if (graceIntervalRef.current) {
-      clearInterval(graceIntervalRef.current);
-      graceIntervalRef.current = null;
+    if (blurCheckTimerRef.current) {
+      clearTimeout(blurCheckTimerRef.current);
+      blurCheckTimerRef.current = null;
     }
   }, []);
 
-  const triggerServerPenalty = useCallback(
-    async (violationType = 'exit') => {
-      if (!batchId || !userRef.current || userRef.current.role !== 'student') return null;
-      if (penaltyInFlightRef.current) return null;
-      try {
-        penaltyInFlightRef.current = true;
-        setApplyingPenalty(true);
-        const { data } = await axios.post(
-          `/batches/${batchId}/focus-mode/penalty`,
-          { violationType },
-          { _skipOutagePopup: true, timeout: 10000 }
-        );
-        if (data?.applied) {
-          setLastPenalty(data);
-          if (typeof data.remainingCoins === 'number' && userRef.current) {
-            updateUser({
-              ...userRef.current,
-              coins: data.remainingCoins,
-              ...(data.warningCardIssued && typeof data.activeWarningCount === 'number'
-                ? { activeWarningCount: data.activeWarningCount }
-                : {}),
-              ...(data.triggeredBlock ? { isBlocked: true } : {})
-            });
-          }
-          if (data.triggeredBlock) {
-            refreshUser?.();
-          }
+  const showDeductionPopup = useCallback((payload) => {
+    if (!payload) return;
+    setDeductionPopup({ ...payload, shownAt: Date.now() });
+    if (popupTimerRef.current) clearTimeout(popupTimerRef.current);
+    popupTimerRef.current = setTimeout(() => {
+      setDeductionPopup(null);
+    }, 11000);
+  }, []);
+
+  const sendPresenceHeartbeat = useCallback(async (state, { violationType = '', notifyStaff = false } = {}) => {
+    const targetBatchId = batchIdRef.current;
+    if (isUnloadingRef.current || !targetBatchId || !userRef.current || userRef.current.role !== 'student') return;
+    try {
+      await axios.post(
+        `/batches/${targetBatchId}/focus-mode/heartbeat`,
+        { state, violationType, notifyStaff },
+        { _skipOutagePopup: true, timeout: 6000 }
+      );
+    } catch {
+      // Non-fatal telemetry heartbeat
+    }
+  }, []);
+
+  const triggerServerPenalty = useCallback(async (violationType = 'exit') => {
+    const targetBatchId = batchIdRef.current;
+    if (isUnloadingRef.current || !targetBatchId || !userRef.current || userRef.current.role !== 'student') return null;
+    if (penaltyInFlightRef.current) return null;
+    try {
+      penaltyInFlightRef.current = true;
+      setApplyingPenalty(true);
+      const { data } = await axios.post(
+        `/batches/${targetBatchId}/focus-mode/penalty`,
+        { violationType },
+        { _skipOutagePopup: true, timeout: 10000 }
+      );
+      if (data?.applied) {
+        setLastPenalty(data);
+        showDeductionPopup(data);
+        if (typeof data.remainingCoins === 'number' && userRef.current) {
+          updateUserRef.current?.({
+            ...userRef.current,
+            coins: data.remainingCoins,
+            ...(data.warningCardIssued && typeof data.activeWarningCount === 'number'
+              ? { activeWarningCount: data.activeWarningCount }
+              : {}),
+            ...(data.triggeredBlock ? { isBlocked: true } : {})
+          });
         }
-        return data;
-      } catch {
-        return null;
-      } finally {
-        penaltyInFlightRef.current = false;
-        setApplyingPenalty(false);
+        if (data.triggeredBlock) {
+          refreshUserRef.current?.();
+        }
       }
+      return data;
+    } catch {
+      return null;
+    } finally {
+      penaltyInFlightRef.current = false;
+      setApplyingPenalty(false);
+    }
+  }, [showDeductionPopup]);
+
+  const startRecurring10sPenalties = useCallback(() => {
+    if (intervalIdRef.current) clearInterval(intervalIdRef.current);
+    if (countdownIdRef.current) clearInterval(countdownIdRef.current);
+    setSecondsToNextStrike(RECURRING_PENALTY_SECONDS);
+
+    countdownIdRef.current = setInterval(() => {
+      setSecondsToNextStrike((prev) => (prev <= 1 ? RECURRING_PENALTY_SECONDS : prev - 1));
+    }, 1000);
+
+    intervalIdRef.current = setInterval(() => {
+      if (typeof document === 'undefined' || isUnloadingRef.current) return;
+      const stillOutsideFocus =
+        Boolean(document.hidden) ||
+        (!document.hasFocus() && !isFocusInsideIframe()) ||
+        !document.fullscreenElement;
+
+      if (violationActiveRef.current && (stillOutsideFocus || !document.fullscreenElement)) {
+        setSecondsToNextStrike(RECURRING_PENALTY_SECONDS);
+        triggerServerPenalty('interval_10s');
+      } else if (!violationActiveRef.current) {
+        clearPenaltyTimers();
+      }
+    }, RECURRING_PENALTY_SECONDS * 1000);
+  }, [clearPenaltyTimers, triggerServerPenalty]);
+
+  const handleViolationDetected = useCallback(
+    (violationType = 'exit') => {
+      if (isUnloadingRef.current || !penaltyMachineArmedRef.current) return;
+      if (!batchIdRef.current || userRef.current?.role !== 'student') return;
+      if (graceWarningActiveRef.current || violationActiveRef.current) return;
+
+      // Step 1: Start 5-second accidental exit/switch recovery grace countdown (NO immediate deduction)
+      graceWarningActiveRef.current = true;
+      setAwaitingEntry(false);
+      setGraceWarningActive(true);
+      setGraceSecondsLeft(EXIT_GRACE_SECONDS);
+      setViolationReasonKey(violationType);
+
+      if (graceTickRef.current) clearInterval(graceTickRef.current);
+      if (graceTimeoutRef.current) clearTimeout(graceTimeoutRef.current);
+
+      graceTickRef.current = setInterval(() => {
+        setGraceSecondsLeft((prev) => Math.max(0, prev - 1));
+      }, 1000);
+
+      graceTimeoutRef.current = setTimeout(async () => {
+        if (graceTickRef.current) {
+          clearInterval(graceTickRef.current);
+          graceTickRef.current = null;
+        }
+        graceTimeoutRef.current = null;
+
+        if (isUnloadingRef.current || !penaltyMachineArmedRef.current) {
+          graceWarningActiveRef.current = false;
+          setGraceWarningActive(false);
+          return;
+        }
+
+        // Check if student successfully returned to full-screen + focused inside this window during the 5s grace
+        const backInsideFocus = Boolean(
+          typeof document !== 'undefined' &&
+          document.fullscreenElement &&
+          !document.hidden &&
+          (document.hasFocus() || isFocusInsideIframe())
+        );
+
+        graceWarningActiveRef.current = false;
+        setGraceWarningActive(false);
+
+        if (backInsideFocus) {
+          sendPresenceHeartbeat('in_focus');
+          return;
+        }
+
+        // Step 2: 5s expired outside Focus Mode -> deduct -10% penalty now, then deduct -10% every 10s
+        violationActiveRef.current = true;
+        setViolationActive(true);
+        sendPresenceHeartbeat('violated', { violationType, notifyStaff: true });
+        await triggerServerPenalty(violationType);
+
+        if (violationActiveRef.current && !isUnloadingRef.current) {
+          startRecurring10sPenalties();
+        }
+      }, EXIT_GRACE_SECONDS * 1000);
     },
-    [batchId, updateUser, refreshUser]
+    [sendPresenceHeartbeat, startRecurring10sPenalties, triggerServerPenalty]
   );
+
+  const armPenaltyMachine = useCallback(() => {
+    penaltyMachineArmedRef.current = true;
+    graceWarningActiveRef.current = false;
+    violationActiveRef.current = false;
+    setPenaltyMachineArmed(true);
+    setAwaitingEntry(false);
+    setGraceWarningActive(false);
+    setGraceSecondsLeft(EXIT_GRACE_SECONDS);
+    setViolationActive(false);
+    clearPenaltyTimers();
+    sendPresenceHeartbeat('in_focus', { notifyStaff: true });
+  }, [clearPenaltyTimers, sendPresenceHeartbeat]);
 
   const requestFullScreenNow = useCallback(async () => {
     if (typeof document === 'undefined') return false;
     const el = document.documentElement;
     if (!el) return false;
     if (document.fullscreenElement) {
-      hasEnteredFullscreenRef.current = true;
       setIsFullscreen(true);
-      setAwaitingEntry(false);
-      setViolationActive(false);
-      clearPenaltyTimers();
+      armPenaltyMachine();
       return true;
     }
     const reqFn =
@@ -106,213 +336,403 @@ const FocusModeGuard = () => {
     if (typeof reqFn !== 'function') return false;
     try {
       await reqFn.call(el);
-      hasEnteredFullscreenRef.current = true;
       setIsFullscreen(true);
-      setAwaitingEntry(false);
-      setViolationActive(false);
-      clearPenaltyTimers();
+      armPenaltyMachine();
       return true;
     } catch {
       setIsFullscreen(false);
       return false;
     }
-  }, [clearPenaltyTimers]);
+  }, [armPenaltyMachine]);
 
-  const startRecurring10sPenalties = useCallback(
-    (initialType = 'interval_10s') => {
-      clearPenaltyTimers();
-      setSecondsToNextStrike(10);
+  const triggerViolationRef = useRef(handleViolationDetected);
+  triggerViolationRef.current = handleViolationDetected;
+  const armMachineRef = useRef(armPenaltyMachine);
+  armMachineRef.current = armPenaltyMachine;
+  const heartbeatRef = useRef(sendPresenceHeartbeat);
+  heartbeatRef.current = sendPresenceHeartbeat;
+  const requestFsRef = useRef(requestFullScreenNow);
+  requestFsRef.current = requestFullScreenNow;
 
-      countdownIdRef.current = setInterval(() => {
-        setSecondsToNextStrike((prev) => (prev <= 1 ? 10 : prev - 1));
-      }, 1000);
-
-      intervalIdRef.current = setInterval(() => {
-        if (typeof document !== 'undefined' && !document.fullscreenElement) {
-          setSecondsToNextStrike(10);
-          triggerServerPenalty(initialType);
-        } else {
-          clearPenaltyTimers();
-        }
-      }, 10000);
-    },
-    [clearPenaltyTimers, triggerServerPenalty]
-  );
-
+  // Main Focus Mode Lifecycle — strictly keyed on effective Focus Mode + batchId
   useEffect(() => {
+    isUnloadingRef.current = false;
+
     if (!isStudentFocusActive) {
       clearPenaltyTimers();
+      if (watchdogIdRef.current) clearInterval(watchdogIdRef.current);
+      if (heartbeatIntervalRef.current) clearInterval(heartbeatIntervalRef.current);
+      watchdogIdRef.current = null;
+      heartbeatIntervalRef.current = null;
+      penaltyMachineArmedRef.current = false;
+      graceWarningActiveRef.current = false;
+      violationActiveRef.current = false;
+      setPenaltyMachineArmed(false);
       setAwaitingEntry(false);
+      setGraceWarningActive(false);
       setViolationActive(false);
       setLastPenalty(null);
-      hasEnteredFullscreenRef.current = false;
+
+      // If student was just released by mentor while in fullscreen outside IDE/Quiz, exit fullscreen cleanly
+      if (typeof document !== 'undefined' && document.fullscreenElement && document.exitFullscreen) {
+        const p = typeof window !== 'undefined' ? window.location.pathname : '';
+        if (!p.includes('/coding-ide') && !p.includes('/quizzes/')) {
+          document.exitFullscreen().catch(() => {});
+        }
+      }
       return undefined;
     }
 
     let cancelled = false;
 
-    const initFocusMode = async () => {
+    const initFocusEntry = async () => {
       if (typeof document === 'undefined') return;
       if (document.fullscreenElement) {
-        hasEnteredFullscreenRef.current = true;
         setIsFullscreen(true);
-        setAwaitingEntry(false);
-        setViolationActive(false);
+        armMachineRef.current();
         return;
       }
 
-      const entered = await requestFullScreenNow();
-      if (cancelled || entered) return;
-
-      // Browsers block requestFullscreen() from non-gesture async events: show gate + 10s grace countdown
+      // On fresh reload / activation without fullscreen: show clean Entry Gate without any coin penalty
+      penaltyMachineArmedRef.current = false;
+      graceWarningActiveRef.current = false;
+      violationActiveRef.current = false;
+      setPenaltyMachineArmed(false);
+      setGraceWarningActive(false);
+      setViolationActive(false);
       setAwaitingEntry(true);
-      setGraceSecondsLeft(10);
-      graceIntervalRef.current = setInterval(() => {
-        setGraceSecondsLeft((prev) => Math.max(0, prev - 1));
-      }, 1000);
-      graceTimerRef.current = setTimeout(async () => {
-        if (cancelled) return;
-        if (typeof document !== 'undefined' && !document.fullscreenElement) {
-          setAwaitingEntry(false);
-          setViolationActive(true);
-          hasEnteredFullscreenRef.current = true;
-          await triggerServerPenalty('initial_grace_expired');
-          if (!cancelled && typeof document !== 'undefined' && !document.fullscreenElement) {
-            startRecurring10sPenalties('interval_10s');
-          }
-        }
-      }, 10000);
+      heartbeatRef.current('awaiting_entry', { notifyStaff: true });
     };
 
-    initFocusMode();
+    initFocusEntry();
 
-    const handleFullscreenChange = async () => {
+    // Prevent page reloads / closing tab from ever firing a Focus penalty during browser teardown
+    const handleUnloadTeardown = () => {
+      isUnloadingRef.current = true;
+      penaltyMachineArmedRef.current = false;
+      graceWarningActiveRef.current = false;
+      violationActiveRef.current = false;
+      clearPenaltyTimers();
+    };
+
+    const onFullscreenChange = () => {
+      if (cancelled || isUnloadingRef.current) return;
       const nowFull = Boolean(document.fullscreenElement);
       setIsFullscreen(nowFull);
       if (nowFull) {
-        hasEnteredFullscreenRef.current = true;
-        setAwaitingEntry(false);
-        setViolationActive(false);
-        clearPenaltyTimers();
+        if (!penaltyMachineArmedRef.current || graceWarningActiveRef.current) {
+          // Returned inside 5s grace window or freshly entered -> cancel any pending penalty cleanly!
+          armMachineRef.current();
+        } else if (!violationActiveRef.current) {
+          setAwaitingEntry(false);
+        }
         return;
       }
 
-      if (!hasEnteredFullscreenRef.current) return;
-      setAwaitingEntry(false);
-      setViolationActive(true);
-      // Immediate automatic SaRu AI -10% coin deduction + start every-10s recurring penalties
-      await triggerServerPenalty('exit');
-      if (!cancelled && typeof document !== 'undefined' && !document.fullscreenElement) {
-        startRecurring10sPenalties('interval_10s');
+      if (!penaltyMachineArmedRef.current) return;
+      triggerViolationRef.current('exit');
+    };
+
+    const onVisibilityChange = () => {
+      if (cancelled || isUnloadingRef.current || !penaltyMachineArmedRef.current) return;
+      if (document.hidden) {
+        if (isInternalFilePickerActive(filePickerOpenedAtRef.current)) return;
+        triggerViolationRef.current('tab_switch');
+      } else if (
+        graceWarningActiveRef.current &&
+        document.fullscreenElement &&
+        (document.hasFocus() || isFocusInsideIframe())
+      ) {
+        armMachineRef.current();
       }
     };
 
-    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    const onWindowBlur = () => {
+      if (cancelled || isUnloadingRef.current || !penaltyMachineArmedRef.current) return;
+      if (blurCheckTimerRef.current) clearTimeout(blurCheckTimerRef.current);
+      blurCheckTimerRef.current = setTimeout(() => {
+        if (cancelled || isUnloadingRef.current || !penaltyMachineArmedRef.current) return;
+        if (isInternalFilePickerActive(filePickerOpenedAtRef.current)) {
+          filePickerOpenedAtRef.current = 0;
+          return;
+        }
+        if (isFocusInsideIframe()) return;
+        const lostFocus = Boolean(document.hidden || !document.hasFocus() || !document.fullscreenElement);
+        if (lostFocus) {
+          triggerViolationRef.current(document.hidden ? 'tab_switch' : 'app_switch');
+        }
+      }, 220);
+    };
+
+    const onFileInputInteraction = (ev) => {
+      const target = ev?.target;
+      if (target && (target.type === 'file' || target.closest?.('input[type="file"]'))) {
+        filePickerOpenedAtRef.current = Date.now();
+      }
+    };
+
+    const onWindowFocus = () => {
+      if (blurCheckTimerRef.current) {
+        clearTimeout(blurCheckTimerRef.current);
+        blurCheckTimerRef.current = null;
+      }
+      filePickerOpenedAtRef.current = 0;
+      if (
+        !cancelled &&
+        !isUnloadingRef.current &&
+        graceWarningActiveRef.current &&
+        typeof document !== 'undefined' &&
+        document.fullscreenElement &&
+        !document.hidden
+      ) {
+        // Returned within 5s grace window -> cancel pending penalty cleanly
+        armMachineRef.current();
+      }
+    };
+
+    watchdogIdRef.current = setInterval(() => {
+      if (
+        cancelled ||
+        isUnloadingRef.current ||
+        !penaltyMachineArmedRef.current ||
+        graceWarningActiveRef.current ||
+        violationActiveRef.current
+      ) {
+        return;
+      }
+      if (isInternalFilePickerActive(filePickerOpenedAtRef.current) || isFocusInsideIframe()) return;
+      if (document.hidden) {
+        triggerViolationRef.current('tab_switch');
+      } else if (!document.hasFocus()) {
+        triggerViolationRef.current('app_switch');
+      } else if (!document.fullscreenElement) {
+        triggerViolationRef.current('exit');
+      }
+    }, 800);
+
+    heartbeatIntervalRef.current = setInterval(() => {
+      if (cancelled || isUnloadingRef.current) return;
+      if (violationActiveRef.current) {
+        heartbeatRef.current('violated');
+      } else if (penaltyMachineArmedRef.current && document.fullscreenElement) {
+        heartbeatRef.current('in_focus');
+      } else {
+        heartbeatRef.current('awaiting_entry');
+      }
+    }, 45000);
+
+    window.addEventListener('beforeunload', handleUnloadTeardown);
+    window.addEventListener('pagehide', handleUnloadTeardown);
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    document.addEventListener('click', onFileInputInteraction, true);
+    window.addEventListener('blur', onWindowBlur);
+    window.addEventListener('focus', onWindowFocus);
+
     return () => {
       cancelled = true;
       clearPenaltyTimers();
-      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      if (watchdogIdRef.current) clearInterval(watchdogIdRef.current);
+      if (heartbeatIntervalRef.current) clearInterval(heartbeatIntervalRef.current);
+      watchdogIdRef.current = null;
+      heartbeatIntervalRef.current = null;
+      window.removeEventListener('beforeunload', handleUnloadTeardown);
+      window.removeEventListener('pagehide', handleUnloadTeardown);
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      document.removeEventListener('click', onFileInputInteraction, true);
+      window.removeEventListener('blur', onWindowBlur);
+      window.removeEventListener('focus', onWindowFocus);
     };
-  }, [
-    isStudentFocusActive,
-    batchId,
-    requestFullScreenNow,
-    clearPenaltyTimers,
-    triggerServerPenalty,
-    startRecurring10sPenalties
-  ]);
+  }, [isStudentFocusActive, batchId, clearPenaltyTimers]);
+
+  useEffect(() => {
+    return () => {
+      if (popupTimerRef.current) clearTimeout(popupTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!socket || !isStudentFocusActive) return undefined;
     const onPenaltySync = (payload) => {
       if (payload && typeof payload.remainingCoins === 'number') {
         setLastPenalty(payload);
+        showDeductionPopup(payload);
       }
     };
     socket.on('focus-mode-penalty-applied', onPenaltySync);
     return () => socket.off('focus-mode-penalty-applied', onPenaltySync);
-  }, [socket, isStudentFocusActive]);
+  }, [socket, isStudentFocusActive, showDeductionPopup]);
 
-  if (!isStudentFocusActive || isFullscreen || (!awaitingEntry && !violationActive)) {
+  const showGateOverlay =
+    isStudentFocusActive &&
+    (violationActive || graceWarningActive || awaitingEntry || !isFullscreen || !penaltyMachineArmed);
+
+  if (!isStudentFocusActive && !deductionPopup) {
     return null;
   }
 
   return (
-    <div className="fixed inset-0 z-[9995] bg-slate-950/92 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 select-none">
-      <div className="max-w-lg w-full rounded-3xl bg-slate-900 border border-indigo-500/40 shadow-2xl p-6 sm:p-7 text-center space-y-5 text-white">
-        <div className="flex items-center justify-center gap-3">
-          <div className="w-14 h-14 rounded-2xl bg-rose-500/15 border border-rose-500/35 flex items-center justify-center text-rose-400">
-            {violationActive ? <ShieldAlert size={28} /> : <Maximize2 size={28} className="text-indigo-400" />}
-          </div>
-        </div>
-
-        <div className="space-y-1.5">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/15 border border-indigo-500/30 text-[11px] font-black uppercase tracking-wider text-indigo-300">
-            <SaruAiAvatar size={16} />
-            SaRu AI Focus Mode — {activeFocusBatch?.batchName}
-          </div>
-          <h2 className="text-xl sm:text-2xl font-black text-white pt-1">
-            {violationActive ? 'Full-Screen Exited — Focus Penalty Active' : 'Enter Focus Full-Screen Mode'}
-          </h2>
-          <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-            {violationActive
-              ? 'Your mentor enabled Focus Mode. Leaving full-screen immediately deducts 10% of your coins and continues deducting 10% every 10 seconds until you re-enter full-screen.'
-              : 'Your mentor enabled Focus Mode for your batch. Click below to lock your panel into full-screen mode and stay focused without distractions.'}
-          </p>
-        </div>
-
-        {lastPenalty && (
-          <div className={`p-3.5 rounded-2xl border text-left space-y-1.5 ${
-            lastPenalty.warningCardIssued
-              ? 'bg-rose-950/75 border-rose-500/60 text-rose-100'
-              : 'bg-amber-950/50 border-amber-500/40 text-amber-100'
-          }`}>
-            <div className="flex items-center justify-between gap-2 text-xs font-extrabold">
-              <span className="flex items-center gap-1.5">
-                <Coins size={14} className="text-amber-400" />
-                SaRu AI Automatic Deduction: -{lastPenalty.totalDeductedCoins ?? lastPenalty.deductedCoins ?? 0} Coins
-              </span>
-              <span className="font-mono text-[11px] opacity-90">
-                Balance: {lastPenalty.remainingCoins ?? user?.coins ?? 0}
-              </span>
+    <>
+      {/* Live Floating Coin-Deduction Warning Popup (only after 5s grace expires and real deduction happens) */}
+      {deductionPopup && (
+        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[10000] w-[calc(100%-2rem)] max-w-md pointer-events-auto animate-in fade-in slide-in-from-top-3 duration-200">
+          <div className="rounded-2xl bg-gradient-to-r from-rose-950 via-red-950 to-slate-950 border-2 border-rose-500/80 shadow-2xl p-4 text-white backdrop-blur-md">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-xl bg-rose-500/25 border border-rose-400/50 flex items-center justify-center shrink-0">
+                  <Coins size={20} className="text-amber-300" />
+                </div>
+                <div>
+                  <p className="text-xs font-black uppercase tracking-wider text-rose-300">
+                    SaRu AI Coin Penalty Applied
+                  </p>
+                  <p className="text-base font-black text-amber-300">
+                    -{deductionPopup.totalDeductedCoins ?? deductionPopup.deductedCoins ?? 0} Coins Deducted
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeductionPopup(null)}
+                className="p-1 rounded-lg text-rose-200/70 hover:text-white cursor-pointer"
+                title="Dismiss popup"
+              >
+                <X size={16} />
+              </button>
             </div>
-            <p className="text-[11px] opacity-90">
-              Daily Full-Screen Exits: <b>{lastPenalty.dailyExitCount || 0} / {lastPenalty.warningThreshold || 5}</b>
-              {' '}— 5 exits in one day automatically raises a <b>SaRu AI Warning Card (50% coin penalty)</b>.
+            <p className="mt-2 text-xs text-rose-100/95 leading-snug">
+              {deductionPopup.reason || 'Focus Mode violation detected after 5s grace window.'}
             </p>
-            {lastPenalty.warningCardIssued && (
-              <div className="mt-1.5 p-2 rounded-xl bg-rose-600/30 border border-rose-400/50 text-xs font-bold flex items-center gap-2 text-white">
-                <AlertTriangle size={15} className="text-amber-300 shrink-0" />
-                <span>
-                  SaRu AI Warning Card #{lastPenalty.warningCardNumber} Issued (-50%: -{lastPenalty.warningCoinsDeducted} Coins)!
-                  {lastPenalty.triggeredBlock ? ' Warning limit reached — panel blocked.' : ''}
-                </span>
+            <div className="mt-2.5 flex items-center justify-between text-[11px] font-bold bg-black/35 rounded-xl px-3 py-1.5 border border-rose-500/30">
+              <span>New Balance: <b className="text-amber-300 font-mono">{deductionPopup.remainingCoins ?? user?.coins ?? 0} Coins</b></span>
+              <span>Violations Today: <b className="text-rose-300">{deductionPopup.dailyExitCount || 0} / {deductionPopup.warningThreshold || 5}</b></span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Subtle Active Penalty-Armed Status Indicator inside Focus Mode */}
+      {isStudentFocusActive && !showGateOverlay && penaltyMachineArmed && (
+        <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-[9990] pointer-events-none hidden sm:flex items-center gap-2 px-3 py-1 rounded-full bg-slate-950/75 border border-emerald-500/40 text-[10px] font-bold text-emerald-300 shadow-lg backdrop-blur-sm">
+          <Lock size={11} className="text-emerald-400" />
+          <span>Focus Lock Active — Stay inside app (5s grace on accidental exit, then -10% every 10s)</span>
+        </div>
+      )}
+
+      {/* Blocking Entry Gate / 5s Mistake Grace Warning / Focus Violation Overlay */}
+      {showGateOverlay && (
+        <div className="fixed inset-0 z-[9995] bg-slate-950/94 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 select-none">
+          <div className="max-w-lg w-full rounded-3xl bg-slate-900 border border-indigo-500/40 shadow-2xl p-6 sm:p-7 text-center space-y-5 text-white">
+            <div className="flex items-center justify-center gap-3">
+              <div className={`w-14 h-14 rounded-2xl flex items-center justify-center border ${
+                violationActive
+                  ? 'bg-rose-500/20 border-rose-500/45 text-rose-400'
+                  : graceWarningActive
+                    ? 'bg-amber-500/20 border-amber-500/45 text-amber-400'
+                    : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400'
+              }`}>
+                {violationActive ? <ShieldAlert size={28} /> : graceWarningActive ? <AlertTriangle size={28} /> : <ShieldCheck size={28} />}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/15 border border-indigo-500/30 text-[11px] font-black uppercase tracking-wider text-indigo-300">
+                <SaruAiAvatar size={16} />
+                SaRu AI Focus Mode — {activeFocusBatch?.batchName}
+              </div>
+              <h2 className="text-xl sm:text-2xl font-black text-white pt-1">
+                {violationActive
+                  ? (PENALTY_ACTIVE_TITLES[violationReasonKey] || PENALTY_ACTIVE_TITLES.exit)
+                  : graceWarningActive
+                    ? (VIOLATION_TITLES[violationReasonKey] || VIOLATION_TITLES.exit)
+                    : 'Focus Mode Active — Enter Focus to Start'}
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                {violationActive
+                  ? 'You stayed outside Focus Mode past the 5s grace window. Click below to resume full-screen immediately and stop recurring 10% penalties.'
+                  : graceWarningActive
+                    ? 'Left full-screen or switched window by mistake? Re-enter Focus Full-Screen within 5 seconds to cancel the penalty (0 coins lost).'
+                    : 'Your mentor placed you in Focus Mode. Click below to enter full-screen and arm the Focus Lock. Page reloads will not charge penalties.'}
+              </p>
+            </div>
+
+            {lastPenalty && violationActive && (
+              <div className={`p-3.5 rounded-2xl border text-left space-y-1.5 ${
+                lastPenalty.warningCardIssued
+                  ? 'bg-rose-950/80 border-rose-500/60 text-rose-100'
+                  : 'bg-amber-950/60 border-amber-500/50 text-amber-100'
+              }`}>
+                <div className="flex items-center justify-between gap-2 text-xs font-extrabold">
+                  <span className="flex items-center gap-1.5">
+                    <Coins size={14} className="text-amber-400" />
+                    SaRu AI Automatic Deduction: -{lastPenalty.totalDeductedCoins ?? lastPenalty.deductedCoins ?? 0} Coins
+                  </span>
+                  <span className="font-mono text-[11px] opacity-90">
+                    Balance: {lastPenalty.remainingCoins ?? user?.coins ?? 0}
+                  </span>
+                </div>
+                <p className="text-[11px] opacity-90">
+                  Daily Focus Violations: <b>{lastPenalty.dailyExitCount || 0} / {lastPenalty.warningThreshold || 5}</b>
+                  {' '}— 5 violations in one day automatically raises a <b>SaRu AI Warning Card (50% coin penalty)</b>.
+                </p>
+                {lastPenalty.warningCardIssued && (
+                  <div className="mt-1.5 p-2 rounded-xl bg-rose-600/35 border border-rose-400/50 text-xs font-bold flex items-center gap-2 text-white">
+                    <AlertTriangle size={15} className="text-amber-300 shrink-0" />
+                    <span>
+                      SaRu AI Warning Card #{lastPenalty.warningCardNumber} Issued (-50%: -{lastPenalty.warningCoinsDeducted} Coins)!
+                      {lastPenalty.triggeredBlock ? ' Warning limit reached — panel blocked.' : ''}
+                    </span>
+                  </div>
+                )}
               </div>
             )}
+
+            {graceWarningActive ? (
+              <div className="flex items-center justify-center gap-2 text-xs sm:text-sm font-mono font-black text-amber-300 bg-amber-500/15 border border-amber-500/45 rounded-xl py-3 px-4 animate-pulse">
+                <Clock size={16} />
+                <span>
+                  Return to Full-Screen within {graceSecondsLeft}s — No penalty if you return now!
+                </span>
+              </div>
+            ) : violationActive ? (
+              <div className="flex items-center justify-center gap-2 text-xs font-mono font-bold text-rose-300 bg-rose-500/15 border border-rose-500/35 rounded-xl py-2.5 px-3">
+                <Clock size={14} className="animate-pulse" />
+                <span>
+                  Next automatic -10% coin deduction in {secondsToNextStrike}s{applyingPenalty ? ' (applying...)' : ''}
+                </span>
+              </div>
+            ) : (
+              <div className="p-3 rounded-2xl bg-indigo-500/10 border border-indigo-500/30 text-left text-xs text-indigo-100 space-y-1">
+                <p className="font-bold text-indigo-300">Focus Mode Rules:</p>
+                <p>• Clicking <b>Enter Focus Full-Screen Mode</b> locks your screen and arms the monitor.</p>
+                <p>• Accidental exits give a <b>5-second grace warning</b>; staying outside deducts <b>10% coins every 10s</b>.</p>
+                <p>• Only your mentor can release you or turn Focus Mode OFF.</p>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={requestFullScreenNow}
+              className={`w-full py-3.5 px-5 rounded-2xl text-white font-black text-sm shadow-xl flex items-center justify-center gap-2 cursor-pointer transition-all ${
+                violationActive
+                  ? 'bg-gradient-to-r from-rose-600 to-amber-600 hover:from-rose-500 hover:to-amber-500'
+                  : graceWarningActive
+                    ? 'bg-gradient-to-r from-amber-500 to-emerald-600 hover:from-amber-400 hover:to-emerald-500'
+                    : 'bg-gradient-to-r from-indigo-600 to-emerald-600 hover:from-indigo-500 hover:to-emerald-500'
+              }`}
+            >
+              <Maximize2 size={16} />
+              {graceWarningActive
+                ? 'Re-Enter Full-Screen Now (0 Penalty)'
+                : violationActive
+                  ? 'Acknowledge Warning & Resume Focus Full-Screen'
+                  : 'Enter Focus Full-Screen Mode'}
+            </button>
           </div>
-        )}
-
-        <div className="flex items-center justify-center gap-2 text-xs font-mono font-bold text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-xl py-2 px-3">
-          <Clock size={14} className="animate-pulse" />
-          {violationActive ? (
-            <span>
-              Next automatic SaRu AI -10% deduction in {secondsToNextStrike}s{applyingPenalty ? ' (applying...)' : ''}
-            </span>
-          ) : (
-            <span>Enter full-screen within {graceSecondsLeft}s to avoid -10% coin deduction</span>
-          )}
         </div>
-
-        <button
-          type="button"
-          onClick={requestFullScreenNow}
-          className="w-full py-3.5 px-5 rounded-2xl bg-gradient-to-r from-indigo-600 to-emerald-600 hover:from-indigo-500 hover:to-emerald-500 text-white font-black text-sm shadow-xl flex items-center justify-center gap-2 cursor-pointer transition-all"
-        >
-          <Maximize2 size={16} />
-          {violationActive ? 'Re-Enter Focus Full-Screen Now' : 'Enter Focus Full-Screen'}
-        </button>
-      </div>
-    </div>
+      )}
+    </>
   );
 };
 

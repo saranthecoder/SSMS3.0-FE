@@ -180,11 +180,12 @@ const ChatMessageSkeleton = () => (
 
 const BatchChat = () => {
   const { user, socket } = useAuth();
-  const { selectedBatchId, selectedBatchName, batchesList } = useGlobalBatch();
+  const { selectedBatchId, selectedBatchName, batchesList, isLoadingBatches } = useGlobalBatch();
   
   // Navigation & Data States
   const [batches, setBatches] = useState([]);
   const [customGroups, setCustomGroups] = useState([]);
+  const [groupsLoadError, setGroupsLoadError] = useState(false);
   const [directContacts, setDirectContacts] = useState([]);
   const [announcements, setAnnouncements] = useState([]);
   const [unreadAnnouncementCount, setUnreadAnnouncementCount] = useState(0);
@@ -291,8 +292,26 @@ const BatchChat = () => {
 
   // ─── 1. Load Primary Chat Data (Optimized Parallel Requests) ───
   const loadChatData = useCallback(async () => {
+    if (user.role === 'student' && isLoadingBatches) return;
+    setIsSidebarLoading(true);
+    setGroupsLoadError(false);
     try {
-      const batchParam = (selectedBatchId && selectedBatchId !== 'all') ? { params: { batchId: selectedBatchId } } : {};
+      const validStudentBatchId =
+        user.role === 'student'
+          ? (batchesList.some(b => b._id?.toString() === selectedBatchId?.toString())
+              ? selectedBatchId
+              : (batchesList[0]?._id || ''))
+          : selectedBatchId;
+
+      const batchParam = (validStudentBatchId && validStudentBatchId !== 'all')
+        ? { params: { batchId: validStudentBatchId } }
+        : {};
+
+      // Students fetch all their groups cleanly if batch selection is still empty or single-batch
+      const groupsQueryParam =
+        user.role === 'student' && batchesList.length <= 1
+          ? {}
+          : batchParam;
 
       // Fetch batches, groups, contacts, announcements, and friends in parallel
       const batchesReq = (user.role === 'admin' || user.role === 'mentor')
@@ -302,7 +321,23 @@ const BatchChat = () => {
             return approved.map(e => e.batchId).filter(Boolean);
           }).catch(() => []);
 
-      const groupsReq = axios.get('/chat/groups', batchParam).then(res => Array.isArray(res.data) ? res.data : []).catch(() => []);
+      const groupsReq = axios.get('/chat/groups', groupsQueryParam)
+        .then(async (res) => {
+          const rows = Array.isArray(res.data) ? res.data : [];
+          if (rows.length === 0 && Object.keys(groupsQueryParam).length > 0 && user.role === 'student') {
+            const fallbackRes = await axios.get('/chat/groups');
+            return { rows: Array.isArray(fallbackRes.data) ? fallbackRes.data : [], error: false };
+          }
+          return { rows, error: false };
+        })
+        .catch(async () => {
+          try {
+            const retryRes = await axios.get('/chat/groups');
+            return { rows: Array.isArray(retryRes.data) ? retryRes.data : [], error: false };
+          } catch {
+            return { rows: null, error: true };
+          }
+        });
       const contactsReq = axios.get('/chat/contacts', batchParam).then(res => Array.isArray(res.data) ? res.data : []).catch(() => []);
       const announcementsReq = Promise.all([
         axios.get('/announcements').catch(() => ({ data: [] })),
@@ -330,7 +365,14 @@ const BatchChat = () => {
         setBatches(batchRes.value);
       }
       if (groupsRes.status === 'fulfilled' && groupsRes.value) {
-        setCustomGroups(groupsRes.value);
+        if (groupsRes.value.error || !Array.isArray(groupsRes.value.rows)) {
+          setGroupsLoadError(true);
+        } else {
+          setCustomGroups(groupsRes.value.rows);
+          setGroupsLoadError(false);
+        }
+      } else {
+        setGroupsLoadError(true);
       }
       if (contactsRes.status === 'fulfilled' && contactsRes.value) {
         setDirectContacts(contactsRes.value);
@@ -349,7 +391,7 @@ const BatchChat = () => {
       setLoading(false);
       setIsSidebarLoading(false);
     }
-  }, [user.role, selectedBatchId]);
+  }, [user.role, selectedBatchId, batchesList, isLoadingBatches]);
 
   const fetchFriendsData = useCallback(async () => {
     if (user.role !== 'student') return;
@@ -406,9 +448,23 @@ const BatchChat = () => {
     }
   };
 
+  const autoRetryDoneRef = useRef(false);
+
   useEffect(() => {
     loadChatData();
   }, [loadChatData, selectedBatchId]);
+
+  // Recover automatically once if initial parallel chat fetch ran before healthy traffic nodes hydrated
+  useEffect(() => {
+    if (isSidebarLoading || autoRetryDoneRef.current) return;
+    if (batches.length === 0 && customGroups.length === 0 && directContacts.length === 0) {
+      autoRetryDoneRef.current = true;
+      const timer = setTimeout(() => {
+        loadChatData();
+      }, 1200);
+      return () => clearTimeout(timer);
+    }
+  }, [isSidebarLoading, batches.length, customGroups.length, directContacts.length, loadChatData]);
 
   const location = useLocation();
   const navigate = useNavigate();
@@ -435,21 +491,35 @@ const BatchChat = () => {
     }
   }, [location.search, directContacts]);
 
-  // Set initial default active chat if none selected
+  // Set initial default active chat if none selected (or upgrade legacy batch channel once official classroom group arrives)
   useEffect(() => {
     const searchParams = new URLSearchParams(location.search);
     if (searchParams.get('userId')) return; // Prioritize explicit userId in URL
+    if (isSidebarLoading) return;
 
-    if (!activeChat && !loading) {
-      // 1. Prioritize official classroom group of the selected/active batch
-      const officialGroup = customGroups.find(g => 
-        g.isBatchCommon && (
-          !selectedBatchId || 
-          selectedBatchId === 'all' || 
-          (g.batchId?._id || g.batchId)?.toString() === selectedBatchId?.toString()
-        )
-      ) || customGroups.find(g => g.isBatchCommon);
+    // 1. Prioritize official classroom group of the selected/active batch
+    const officialGroup = customGroups.find(g =>
+      g.isBatchCommon && (
+        !selectedBatchId ||
+        selectedBatchId === 'all' ||
+        (g.batchId?._id || g.batchId)?.toString() === selectedBatchId?.toString()
+      )
+    ) || customGroups.find(g => g.isBatchCommon);
 
+    if (officialGroup && activeChat?.type === 'batch') {
+      setActiveChat({
+        id: officialGroup._id,
+        type: 'group',
+        name: officialGroup.name,
+        subheading: `${officialGroup.memberCount || 0} members • Official Classroom Group`,
+        avatar: officialGroup.avatar,
+        role: 'OFFICIAL GROUP',
+        isBatchCommon: true
+      });
+      return;
+    }
+
+    if (!activeChat) {
       if (officialGroup) {
         setActiveChat({
           id: officialGroup._id,
@@ -461,7 +531,7 @@ const BatchChat = () => {
           isBatchCommon: true
         });
       } else if (batches.length > 0) {
-        const b = batches[0];
+        const b = batches.find(item => item._id?.toString() === selectedBatchId?.toString()) || batches[0];
         setActiveChat({
           id: b._id,
           type: 'batch',
@@ -494,7 +564,7 @@ const BatchChat = () => {
         });
       }
     }
-  }, [batches, customGroups, directContacts, activeChat, loading, selectedBatchId, location.search]);
+  }, [batches, customGroups, directContacts, activeChat, isSidebarLoading, selectedBatchId, location.search]);
 
   // ─── 2. Real-Time Online Status & Group Events ───
   useEffect(() => {
@@ -1645,6 +1715,21 @@ const BatchChat = () => {
           {isSidebarLoading && directContacts.length === 0 && customGroups.length === 0 && batches.length === 0 ? (
             <ChatSidebarSkeleton />
           ) : null}
+
+          {groupsLoadError && officialBatchGroups.length === 0 && (
+            <div className="m-3 p-3 rounded-2xl border border-amber-200 dark:border-amber-800/60 bg-amber-50/80 dark:bg-amber-950/30 flex items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-amber-800 dark:text-amber-300">
+                Could not load batch groups cleanly.
+              </span>
+              <button
+                type="button"
+                onClick={loadChatData}
+                className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-bold text-[11px] cursor-pointer shrink-0"
+              >
+                Retry
+              </button>
+            </div>
+          )}
 
           {/* ─── GROUPS (BATCHES & CUSTOM GROUPS) ─── */}
           {(activeTab === 'all' || activeTab === 'groups') && (

@@ -17,6 +17,7 @@ import StudentMobileBlocker from './StudentMobileBlocker';
 import GoldCoinIcon, { getGoldCoinHtml } from './GoldCoinIcon';
 import ClusterBadge from './ClusterBadge';
 import SaruAiAvatar from './SaruAiAvatar';
+import FocusModeMonitorPanel from './FocusModeMonitorPanel';
 import {
   PET_EMOJIS,
   getBorderPreviewClass,
@@ -89,13 +90,12 @@ const Layout = () => {
     setMaintenanceMode,
     refreshMaintenanceMode,
     customPanelName: authPanelName,
-    customPanelSubheading: authPanelSubheading
+    customPanelSubheading: authPanelSubheading,
+    setStudentSessionCheckedIn
   } = useAuth();
   const [launchingTestStudent, setLaunchingTestStudent] = useState(false);
   const [togglingFocusMode, setTogglingFocusMode] = useState(false);
   const [focusModalOpen, setFocusModalOpen] = useState(false);
-  const [loadingFocusLogs, setLoadingFocusLogs] = useState(false);
-  const [focusLogsData, setFocusLogsData] = useState(null);
   const [maintenanceNowMs, setMaintenanceNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -161,19 +161,6 @@ const Layout = () => {
     navigate(returnRoute || '/', { replace: true });
   };
 
-  const fetchFocusModeLogs = useCallback(async (targetBatchId = activeBatch?._id) => {
-    if (!targetBatchId) return;
-    try {
-      setLoadingFocusLogs(true);
-      const { data } = await axios.get(`/batches/${targetBatchId}/focus-mode/logs`);
-      setFocusLogsData(data);
-    } catch {
-      // Non-blocking logs refresh
-    } finally {
-      setLoadingFocusLogs(false);
-    }
-  }, [activeBatch?._id]);
-
   const handleToggleFocusMode = async (nextState = null) => {
     const targetBatch = activeBatch;
     if (!targetBatch?._id || togglingFocusMode) return;
@@ -184,10 +171,9 @@ const Layout = () => {
         icon: 'warning',
         title: `Enable Focus Mode for ${targetBatch.batchName}?`,
         html: `<div class="text-left text-xs space-y-1.5">
-          <p><b>All students</b> in this batch will be locked into Full-Screen Mode immediately.</p>
-          <p>• Exiting full-screen immediately deducts <b>10% of coins</b> by <b>SaRu AI</b>.</p>
-          <p>• Staying outside full-screen deducts <b>10% every 10 seconds</b>.</p>
-          <p>• <b>5 full-screen exits in a day</b> automatically raises a <b>SaRu AI Warning Card (50% penalty)</b>.</p>
+          <p>Students will be prompted to enter <b>Focus Full-Screen Mode</b> cleanly (no penalty until entered).</p>
+          <p>• Once entered, exiting full-screen, pressing <b>Windows key</b>, <b>Alt+Tab</b>, or shifting desktops deducts <b>10% coins</b> immediately + every <b>10 seconds</b> outside.</p>
+          <p>• <b>5 violations in a day</b> automatically raises a <b>SaRu AI Warning Card (50% coin penalty)</b>.</p>
         </div>`,
         showCancelButton: true,
         confirmButtonText: 'Enable Focus Mode',
@@ -204,9 +190,6 @@ const Layout = () => {
         focusModeEnabled: Boolean(data.focusModeEnabled),
         focusModeStartedAt: data.focusModeStartedAt || null
       });
-      if (focusModalOpen) {
-        fetchFocusModeLogs(targetBatch._id);
-      }
     } catch (err) {
       Swal.fire('Focus Mode Error', err.response?.data?.message || 'Unable to update Focus Mode.', 'error');
     } finally {
@@ -779,6 +762,10 @@ const Layout = () => {
       return false;
     }
   });
+
+  useEffect(() => {
+    setStudentSessionCheckedIn(Boolean(user?.role === 'student' && sessionActive));
+  }, [user?.role, sessionActive, setStudentSessionCheckedIn]);
   const [attendanceId, setAttendanceId] = useState(() => {
     try {
       return localStorage.getItem('attendanceId') || null;
@@ -866,6 +853,22 @@ const Layout = () => {
     }
   });
   const [gamificationData, setGamificationData] = useState(null);
+  useEffect(() => {
+    try {
+      const cached = user?._id ? sessionStorage.getItem(`ssms_coins_${user._id}`) : null;
+      if (cached !== null) {
+        setUserCoins(Number(cached) || 0);
+        setCoinsLoaded(true);
+      } else {
+        setUserCoins(0);
+        setCoinsLoaded(false);
+      }
+    } catch {
+      setUserCoins(0);
+      setCoinsLoaded(false);
+    }
+    setGamificationData(null);
+  }, [user?._id]);
   const sessionSecondsRef = useRef(0);
   useEffect(() => { sessionSecondsRef.current = sessionSeconds; }, [sessionSeconds]);
   const attendanceIdRef = useRef(null);
@@ -2307,22 +2310,14 @@ const Layout = () => {
       }
       fetchCounts?.();
     };
-    const handleFocusLogAdded = (payload) => {
-      if (!focusModalOpen) return;
-      if (payload?.batchId && activeBatch?._id && String(payload.batchId) === String(activeBatch._id)) {
-        fetchFocusModeLogs(activeBatch._id);
-      }
-    };
     socket.on('cluster_request_created', handleClusterRequestSync);
     socket.on('cluster_request_resolved', handleClusterRequestSync);
     socket.on('focus-mode-penalty-applied', handleFocusPenaltyApplied);
-    socket.on('focus-mode-log-added', handleFocusLogAdded);
 
     return () => {
       socket.off('cluster_request_created', handleClusterRequestSync);
       socket.off('cluster_request_resolved', handleClusterRequestSync);
       socket.off('focus-mode-penalty-applied', handleFocusPenaltyApplied);
-      socket.off('focus-mode-log-added', handleFocusLogAdded);
       socket.off('new-direct-message-notification', handleDirectMessageNotif);
       socket.off('new-group-message-notification', handleGroupMessageNotif);
       socket.off('new-batch-message-notification', handleBatchMessageNotif);
@@ -2508,6 +2503,7 @@ const Layout = () => {
         { name: 'Classroom Attendance', path: '/classroom-attendance', icon: <Users size={20} /> },
         { name: 'Check-In Permissions', path: '/checkin-permissions', icon: <ShieldCheck size={20} /> },
         { name: 'Mobile Collection', path: '/mobile-collection', icon: <Smartphone size={20} /> },
+        { name: 'Focus Mode Monitor', path: '/focus-mode', icon: <Maximize2 size={20} /> },
         { name: 'Attendance Tracker', path: '/attendance-tracker', icon: <Clock size={20} /> },
         { name: 'Performance Reports', path: '/performance-reports', icon: <BarChart3 size={20} /> },
         { name: 'Cluster Applications', path: '/cluster-applications', icon: <Layers size={20} />, badge: getBadge('clusterRequests', clusterRequestsCount) },
@@ -2568,6 +2564,7 @@ const Layout = () => {
         { name: 'Classroom Attendance', path: '/classroom-attendance', icon: <Users size={20} /> },
         { name: 'Check-In Permissions', path: '/checkin-permissions', icon: <ShieldCheck size={20} /> },
         { name: 'Mobile Collection', path: '/mobile-collection', icon: <Smartphone size={20} /> },
+        { name: 'Focus Mode Monitor', path: '/focus-mode', icon: <Maximize2 size={20} /> },
         { name: 'Attendance Tracker', path: '/attendance-tracker', icon: <Clock size={20} /> },
         { name: 'Performance Reports', path: '/performance-reports', icon: <BarChart3 size={20} /> },
         { name: 'Cluster Applications', path: '/cluster-applications', icon: <Layers size={20} />, badge: getBadge('clusterRequests', clusterRequestsCount) },
@@ -3449,7 +3446,6 @@ const Layout = () => {
                           onClick={() => {
                             if (activeBatch.focusModeEnabled) {
                               setFocusModalOpen(true);
-                              fetchFocusModeLogs(activeBatch._id);
                             } else {
                               handleToggleFocusMode(true);
                             }
@@ -4149,10 +4145,10 @@ const Layout = () => {
         </div>
       )}
 
-      {/* Focus Mode Mentor Control & Violation Audit Modal */}
+      {/* Focus Mode Mentor Control & Live Student Monitor Modal */}
       {focusModalOpen && (user?.role === 'admin' || user?.role === 'mentor') && activeBatch?._id && (
         <div className="fixed inset-0 z-[1000] bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-2xl rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden flex flex-col max-h-[85vh]">
+          <div className="w-full max-w-4xl rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
             <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 bg-slate-50 dark:bg-slate-800/60">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className={`p-2 rounded-xl ${activeBatch.focusModeEnabled ? 'bg-rose-500/15 text-rose-500' : 'bg-indigo-500/15 text-indigo-500'}`}>
@@ -4160,100 +4156,39 @@ const Layout = () => {
                 </div>
                 <div className="min-w-0">
                   <h3 className="text-sm font-black text-slate-900 dark:text-white truncate">
-                    Focus Mode Monitor — {activeBatch.batchName}
+                    Focus Mode Live Monitor — {activeBatch.batchName}
                   </h3>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    SaRu AI deducts 10% coins on immediate exit, 10% every 10s, and issues a 50% Warning Card on 5 exits/day.
+                    Live view of students inside Focus Mode, Windows-key/app switches, and SaRu AI penalties.
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setFocusModalOpen(false)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="p-5 space-y-4 overflow-y-auto flex-1">
-              <div className="grid grid-cols-3 gap-3">
-                <div className="p-3 rounded-2xl bg-slate-100 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700">
-                  <p className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400">Exits Today</p>
-                  <p className="text-lg font-black text-slate-900 dark:text-white">{focusLogsData?.summary?.totalExits ?? 0}</p>
-                </div>
-                <div className="p-3 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50">
-                  <p className="text-[10px] font-bold uppercase text-amber-700 dark:text-amber-300">Coins Deducted</p>
-                  <p className="text-lg font-black text-amber-700 dark:text-amber-300">{focusLogsData?.summary?.totalCoinsDeducted ?? 0}</p>
-                </div>
-                <div className="p-3 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/50">
-                  <p className="text-[10px] font-bold uppercase text-rose-700 dark:text-rose-300">5-Exit Warnings</p>
-                  <p className="text-lg font-black text-rose-700 dark:text-rose-300">{focusLogsData?.summary?.warningCardsTriggered ?? 0}</p>
-                </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFocusModalOpen(false);
+                    navigate('/focus-mode');
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 text-[11px] font-bold cursor-pointer hover:bg-indigo-500/25"
+                >
+                  Open Full View
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFocusModalOpen(false)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                >
+                  <X size={18} />
+                </button>
               </div>
-
-              {loadingFocusLogs ? (
-                <div className="py-8 flex items-center justify-center">
-                  <Loader2 size={20} className="animate-spin text-indigo-500" />
-                </div>
-              ) : (focusLogsData?.logs || []).length === 0 ? (
-                <div className="py-8 text-center text-xs text-slate-500 dark:text-slate-400 border border-dashed border-slate-200 dark:border-slate-700 rounded-2xl">
-                  No Focus Mode exits recorded today. All students are staying inside full-screen!
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  {(focusLogsData?.logs || []).map((log) => (
-                    <div
-                      key={log._id}
-                      className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/60 text-xs"
-                    >
-                      <div className="min-w-0">
-                        <p className="font-bold text-slate-900 dark:text-white truncate">
-                          {log.studentName || 'Student'}{' '}
-                          {log.studentRollNumber ? <span className="font-mono text-[11px] text-indigo-500">({log.studentRollNumber})</span> : ''}
-                        </p>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                          {log.violationType === 'interval_10s' ? '>10s Outside Full-Screen' : `Exited Full-Screen (#${log.dailyExitCount} today)`}
-                          {' • '}{new Date(log.createdAt).toLocaleTimeString('en-IN', { timeStyle: 'short' })}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        {log.warningCardTriggered && (
-                          <span className="px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-600 dark:text-rose-300 border border-rose-500/30 text-[10px] font-black">
-                            50% Warning Card
-                          </span>
-                        )}
-                        <span className="px-2.5 py-1 rounded-lg bg-amber-500/15 text-amber-700 dark:text-amber-300 font-mono font-bold text-[11px]">
-                          -{log.coinsDeducted} Coins
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
             </div>
 
-            <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 bg-slate-50 dark:bg-slate-800/40">
-              <button
-                type="button"
-                onClick={() => fetchFocusModeLogs(activeBatch._id)}
-                className="px-3 py-1.5 rounded-xl bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
-              >
-                Refresh Logs
-              </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  await handleToggleFocusMode(!activeBatch.focusModeEnabled);
-                  if (activeBatch.focusModeEnabled) setFocusModalOpen(false);
-                }}
-                disabled={togglingFocusMode}
-                className={`px-4 py-2 rounded-xl text-white text-xs font-black cursor-pointer disabled:opacity-60 ${
-                  activeBatch.focusModeEnabled ? 'bg-rose-600 hover:bg-rose-500' : 'bg-emerald-600 hover:bg-emerald-500'
-                }`}
-              >
-                {activeBatch.focusModeEnabled ? 'Turn OFF Focus Mode' : 'Turn ON Focus Mode'}
-              </button>
+            <div className="p-5 overflow-y-auto flex-1">
+              <FocusModeMonitorPanel
+                compactModal
+                onCloseModal={() => setFocusModalOpen(false)}
+              />
             </div>
           </div>
         </div>
