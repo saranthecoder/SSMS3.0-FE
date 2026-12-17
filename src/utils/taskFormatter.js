@@ -144,3 +144,76 @@ export const partitionStudentTasks = (tasks = [], submissions = []) => {
     submissionByTaskId
   };
 };
+
+export const getISTDateStr = (date = new Date()) => {
+  const istTime = new Date(date.toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
+  const y = istTime.getFullYear();
+  const m = String(istTime.getMonth() + 1).padStart(2, '0');
+  const d = String(istTime.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
+
+export const isTaskFromTodayIST = (task, todayIST = getISTDateStr()) => {
+  if (!task) return false;
+  const effectiveRelease = task.allocationMeta?.scheduledAt || task.scheduledAt || task.createdAt;
+  if (!effectiveRelease) return false;
+  const parsed = new Date(effectiveRelease);
+  if (Number.isNaN(parsed.getTime())) return false;
+  return getISTDateStr(parsed) === todayIST;
+};
+
+/**
+ * Summarizes today's unlocked tasks (Cluster A and Cluster B) by workloadCategory
+ * and completion status (`allocated`, `completed`, `pending`).
+ */
+export const summarizeTodayTasksByCategory = (activeTasks = [], submissionByTaskId = null, todayIST = getISTDateStr()) => {
+  const categoryCounts = {
+    regular_classroom: { allocated: 0, completed: 0, pending: 0 },
+    daily_wfh: { allocated: 0, completed: 0, pending: 0 },
+    sunday_workload: { allocated: 0, completed: 0, pending: 0 },
+    festival_holiday: { allocated: 0, completed: 0, pending: 0 }
+  };
+
+  let allocated = 0;
+  let completed = 0;
+  let pending = 0;
+  let detectedClusterA = null;
+
+  for (const task of activeTasks || []) {
+    if (!task || task.isLocked) continue;
+    if (!detectedClusterA && !task.allocationMeta && (task.clusterId?.name || task.clusterNameSnapshot)) {
+      const rawName = String(task.clusterId?.name || task.clusterNameSnapshot || '');
+      if (/cluster\s*a/i.test(rawName)) {
+        detectedClusterA = { name: rawName, color: task.clusterId?.color || 'emerald' };
+      }
+    }
+
+    if (!isTaskFromTodayIST(task, todayIST)) continue;
+
+    const catKey = task.allocationMeta?.workloadCategory || task.workloadCategory || 'regular_classroom';
+    const bucket = categoryCounts[catKey] || categoryCounts.regular_classroom;
+    const sub = submissionByTaskId instanceof Map ? submissionByTaskId.get(String(task._id)) : null;
+    const isDone = Boolean(sub && sub.status !== 'resubmit');
+
+    allocated += 1;
+    bucket.allocated += 1;
+    if (isDone) {
+      completed += 1;
+      bucket.completed += 1;
+    } else {
+      pending += 1;
+      bucket.pending += 1;
+    }
+  }
+
+  return {
+    cluster: detectedClusterA || { name: 'Cluster A', color: 'emerald' },
+    categoryCounts,
+    totals: {
+      allocated,
+      completed,
+      pending,
+      completionPercentage: allocated > 0 ? Math.round((completed / allocated) * 100) : 0
+    }
+  };
+};

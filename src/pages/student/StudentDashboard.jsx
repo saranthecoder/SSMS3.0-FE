@@ -184,11 +184,12 @@ const StudentDashboard = () => {
       const analyticsUrl = bypassCache
         ? `/analytics/student/${userId}?refresh=1`
         : `/analytics/student/${userId}`;
+      const reqCfg = bypassCache ? { _forceRefresh: true } : undefined;
       const [analyticsSettled, leetcodeSettled, accessSettled, mockSettled] = await Promise.allSettled([
-        axios.get(analyticsUrl),
-        axios.get('/leetcode/active'),
+        axios.get(analyticsUrl, reqCfg),
+        axios.get('/leetcode/active', reqCfg),
         axios.get('/checkin-access/my-status'),
-        axios.get(`/mock-drives/student/${userId}`)
+        axios.get(`/mock-drives/student/${userId}`, reqCfg)
       ]);
       if (!isMountedRef.current) return;
 

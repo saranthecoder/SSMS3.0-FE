@@ -2,7 +2,7 @@ import React from 'react';
 
 const Loader = ({ fullScreen = false, text = "Loading..." }) => {
   const loaderContent = (
-    <div className="flex flex-col items-center justify-center gap-4 p-8">
+    <div data-internal-loading="true" className="flex flex-col items-center justify-center gap-4 p-8">
       <div className="relative">
         {/* Pulsing ring behind the logo */}
         <div className="absolute inset-0 bg-primary-500 rounded-full animate-ping opacity-20"></div>

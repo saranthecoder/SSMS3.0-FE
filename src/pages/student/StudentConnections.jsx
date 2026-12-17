@@ -32,10 +32,10 @@ const StudentConnections = () => {
   const [searchResults, setSearchResults] = useState([]);
 
   // Fetch Friends Data from Centralised API
-  const fetchConnectionsData = useCallback(async (isSilent = false) => {
+  const fetchConnectionsData = useCallback(async (isSilent = false, forceRefresh = false) => {
     if (!isSilent) setRefreshing(true);
     try {
-      const { data } = await axios.get('/gamification/friends');
+      const { data } = await axios.get('/gamification/friends', forceRefresh ? { _forceRefresh: true } : undefined);
       setFriends(data.friends || []);
       setPendingIncoming(data.pendingIncoming || []);
       setPendingOutgoing(data.pendingOutgoing || []);
@@ -261,7 +261,7 @@ const StudentConnections = () => {
 
             {/* Refresh Button */}
             <button
-              onClick={() => fetchConnectionsData(false)}
+              onClick={() => fetchConnectionsData(false, true)}
               disabled={refreshing}
               className="p-3 bg-white/80 dark:bg-slate-800/80 hover:bg-slate-50 dark:hover:bg-slate-700/80 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-white/10 rounded-2xl shadow-xs transition-all cursor-pointer"
               title="Refresh Connections Data"

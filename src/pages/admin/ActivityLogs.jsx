@@ -12,7 +12,7 @@ const ActivityLogs = () => {
   const fetchLogs = async (isManual = false) => {
     if (isManual) setRefreshing(true);
     try {
-      const { data } = await axios.get('/analytics/activity-logs');
+      const { data } = await axios.get('/analytics/activity-logs', isManual ? { _forceRefresh: true } : undefined);
       setLogs(data);
       if (isManual) setCurrentTime(new Date());
     } catch (error) {

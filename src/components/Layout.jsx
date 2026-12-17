@@ -6,7 +6,7 @@ import {
   LayoutDashboard, Users, BookOpen, FileText, CheckCircle,
   LogOut, Menu, X, User as UserIcon, Sun, Moon, Clock, Gamepad2, MessageCircle, Bell, BellOff, Code, Trophy, Calendar, Monitor,
   Briefcase, ChevronDown, ChevronRight, Palette, Network, ShieldCheck, ShieldAlert, Activity, Lock, UserCheck, ArrowLeftRight,
-  AlertTriangle, Share2, Building2, BarChart3, Volume2, Play, RotateCcw, Layers, Scale, ClipboardCheck, Landmark, Wrench, Smartphone, Maximize2, Loader2
+  AlertTriangle, Share2, Building2, BarChart3, Volume2, Play, RotateCcw, Layers, Scale, ClipboardCheck, Landmark, Wrench, Smartphone, Maximize2, Loader2, Sliders, Star, RefreshCw
 } from 'lucide-react';
 import Swal from 'sweetalert2';
 import { soundManager, SOUND_PRESETS, NOTIFICATION_EVENT_TYPES } from '../utils/soundManager';
@@ -18,6 +18,17 @@ import GoldCoinIcon, { getGoldCoinHtml } from './GoldCoinIcon';
 import ClusterBadge from './ClusterBadge';
 import SaruAiAvatar from './SaruAiAvatar';
 import FocusModeMonitorPanel from './FocusModeMonitorPanel';
+import SidebarEditorModal from './SidebarEditorModal';
+import {
+  applySidebarCustomization,
+  loadLocalSidebarPreferences,
+  saveLocalSidebarPreferences
+} from '../utils/sidebarCustomization';
+import {
+  invalidateCacheForRoute,
+  invalidateCacheForSocketEvent
+} from '../utils/clientApiCache';
+import { triggerInternalPageReload } from '../utils/useInternalReload';
 import {
   PET_EMOJIS,
   getBorderPreviewClass,
@@ -76,6 +87,7 @@ const formatNotifTime = (time) => {
 const Layout = () => {
   const {
     user,
+    updateUser,
     logout,
     refreshUser,
     returnStaffSession,
@@ -105,6 +117,13 @@ const Layout = () => {
   });
   const [togglingFocusMode, setTogglingFocusMode] = useState(false);
   const [focusModalOpen, setFocusModalOpen] = useState(false);
+  const [sidebarEditorOpen, setSidebarEditorOpen] = useState(false);
+  const [reloadingInternal, setReloadingInternal] = useState(false);
+  const [internalReloadNonce, setInternalReloadNonce] = useState(0);
+  const [localSidebarPrefs, setLocalSidebarPrefs] = useState(() => loadLocalSidebarPreferences(user));
+  useEffect(() => {
+    setLocalSidebarPrefs(user?.sidebarPreferences ?? loadLocalSidebarPreferences(user));
+  }, [user?._id, user?.role, user?.sidebarPreferences]);
   const [maintenanceNowMs, setMaintenanceNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -174,7 +193,7 @@ const Layout = () => {
     const nextOpen = !testClusterOpen;
     setTestClusterOpen(nextOpen);
     if (!nextOpen) return;
-    const activeBatchId = activeBatch?._id || user?.testBatchId || '';
+    const activeBatchId = activeBatch?._id || user?.testBatchId || checkInAccess?.batchId || '';
     try {
       const { data } = await axios.get(
         `/clusters/student/available${activeBatchId ? `?batchId=${activeBatchId}` : ''}`,
@@ -201,7 +220,7 @@ const Layout = () => {
   };
 
   const handleApplyTestClusterSwitch = async () => {
-    const targetBatchId = activeBatch?._id || user?.testBatchId || selectedBatchId;
+    const targetBatchId = activeBatch?._id || user?.testBatchId || checkInAccess?.batchId || selectedBatchId;
     if (!targetBatchId || switchingTestCluster) return;
     try {
       setSwitchingTestCluster(true);
@@ -211,6 +230,7 @@ const Layout = () => {
         preferences: testClusterTier === 'B' ? testClusterPrefs : undefined
       });
       setTestClusterOpen(false);
+      invalidateCacheForSocketEvent('clusters_updated', user?._id);
       await Promise.all([syncAttendanceSession?.(), fetchCounts?.()]);
       window.dispatchEvent(new CustomEvent('ssms_test_cluster_updated', { detail: data }));
     } catch (err) {
@@ -1845,6 +1865,49 @@ const Layout = () => {
     }
   }, [user?._id, user?.role, selectedBatchId, getPersistedClearedNotifs]);
 
+  const handleInternalPageReload = useCallback(async () => {
+    if (reloadingInternal) return;
+    setReloadingInternal(true);
+    try {
+      invalidateCacheForRoute(pathnameRef.current, user?._id);
+      triggerInternalPageReload(pathnameRef.current);
+      setInternalReloadNonce(prev => prev + 1);
+      await fetchCounts?.();
+    } finally {
+      setTimeout(() => setReloadingInternal(false), 600);
+    }
+  }, [reloadingInternal, user?._id, fetchCounts]);
+
+  // Automatically invalidate cached GET views when real-time server events arrive
+  useEffect(() => {
+    if (!socket || !user?._id) return;
+    const eventsToEvict = [
+      'new-task-assigned',
+      'daily-workload-updated',
+      'weekly_workload_published',
+      'task-graded',
+      'submission-created',
+      'submission-updated',
+      'clusters_updated',
+      'cluster_request_resolved',
+      'coins-updated',
+      'gamification-updated',
+      'leaderboard-updated',
+      'leetcode-updated',
+      'quiz-updated',
+      'leave-updated',
+      'disciplinary-updated'
+    ];
+    const listeners = eventsToEvict.map((ev) => {
+      const fn = () => invalidateCacheForSocketEvent(ev, user?._id);
+      socket.on(ev, fn);
+      return [ev, fn];
+    });
+    return () => {
+      listeners.forEach(([ev, fn]) => socket.off(ev, fn));
+    };
+  }, [socket, user?._id]);
+
   useEffect(() => {
     if (user?._id) {
       fetchCounts();
@@ -2373,14 +2436,33 @@ const Layout = () => {
       }
       fetchCounts?.();
     };
+    const handleFocusRefundApplied = (payload) => {
+      if (typeof payload?.remainingCoins === 'number') {
+        setUserCoins(payload.remainingCoins);
+      }
+      if (Number(payload?.refundedCoins) > 0) {
+        showNotificationPopup({
+          id: `focus-refund-${Date.now()}`,
+          title: 'Focus Mode Coins Resent',
+          subtitle: payload.batchName || 'SaRu AI Refund',
+          text: `+${payload.refundedCoins} Coins returned to your account${payload.refundedByName ? ` by ${payload.refundedByName}` : ''}.`,
+          iconLetter: '🪙',
+          gradient: 'linear-gradient(135deg, #10b981, #059669)',
+          route: '/student/bank'
+        });
+      }
+      fetchCounts?.();
+    };
     socket.on('cluster_request_created', handleClusterRequestSync);
     socket.on('cluster_request_resolved', handleClusterRequestSync);
     socket.on('focus-mode-penalty-applied', handleFocusPenaltyApplied);
+    socket.on('focus-mode-refund-applied', handleFocusRefundApplied);
 
     return () => {
       socket.off('cluster_request_created', handleClusterRequestSync);
       socket.off('cluster_request_resolved', handleClusterRequestSync);
       socket.off('focus-mode-penalty-applied', handleFocusPenaltyApplied);
+      socket.off('focus-mode-refund-applied', handleFocusRefundApplied);
       socket.off('new-direct-message-notification', handleDirectMessageNotif);
       socket.off('new-group-message-notification', handleGroupMessageNotif);
       socket.off('new-batch-message-notification', handleBatchMessageNotif);
@@ -2696,7 +2778,35 @@ const Layout = () => {
     }
   ];
 
-  const sections = user?.role === 'admin' ? adminSections : (user?.role === 'mentor' ? mentorSections : studentSections);
+  const canCustomizeSidebar = user?.role === 'mentor' || user?.role === 'student';
+  const rawRoleSections = user?.role === 'admin' ? adminSections : (user?.role === 'mentor' ? mentorSections : studentSections);
+  const activeSidebarPrefs = canCustomizeSidebar ? (user?.sidebarPreferences ?? localSidebarPrefs ?? null) : null;
+  const sections = canCustomizeSidebar
+    ? applySidebarCustomization(rawRoleSections, activeSidebarPrefs)
+    : rawRoleSections;
+
+  const handleSaveSidebarPreferences = useCallback(async (nextPrefs) => {
+    saveLocalSidebarPreferences(user, nextPrefs);
+    setLocalSidebarPrefs(nextPrefs);
+    if (user && updateUser) {
+      updateUser({ ...user, sidebarPreferences: nextPrefs });
+    }
+    try {
+      const res = await axios.put('/auth/sidebar-preferences', {
+        sidebarPreferences: nextPrefs,
+        reset: !nextPrefs
+      });
+      const persisted = res.data?.sidebarPreferences ?? nextPrefs;
+      saveLocalSidebarPreferences(user, persisted);
+      setLocalSidebarPrefs(persisted);
+      if (user && updateUser) {
+        updateUser({ ...user, sidebarPreferences: persisted });
+      }
+    } catch {
+      // Keep local customization active even if offline/transiently unreachable
+    }
+  }, [user, updateUser]);
+
   const sectionsRef = useRef(sections);
   sectionsRef.current = sections;
 
@@ -3043,7 +3153,34 @@ const Layout = () => {
         </div>
 
         <div className="flex-1 overflow-y-auto py-3 px-3 custom-scrollbar pr-2">
+          {canCustomizeSidebar && (
+            <div className="mb-2.5 px-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setSidebarEditorOpen(true);
+                  setSidebarOpen(false);
+                }}
+                className="w-full flex items-center justify-between px-3 py-2 rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/80 dark:bg-white/5 hover:bg-theme-primary/10 hover:border-theme-primary/40 text-slate-600 dark:text-slate-300 hover:text-theme-primary text-[11px] font-bold transition-all cursor-pointer"
+                title="Customize sidebar buttons: pin, reorder, rename, or hide tabs"
+              >
+                <span className="flex items-center gap-2">
+                  <Sliders size={13} className="text-theme-primary" />
+                  <span>Edit Sidebar Buttons</span>
+                </span>
+                {activeSidebarPrefs && (
+                  <span className="px-1.5 py-0.5 rounded-md bg-theme-primary/15 text-theme-primary text-[9px] font-black uppercase">
+                    Custom
+                  </span>
+                )}
+              </button>
+            </div>
+          )}
+
           {sections.map((section, sIdx) => {
+            const isSectionExpanded = section.isPinnedSection
+              ? expandedSections[section.label] !== false
+              : Boolean(expandedSections[section.label]);
             return (
               <div key={section.label} className="mb-2">
                 {sIdx > 0 && (
@@ -3053,10 +3190,17 @@ const Layout = () => {
                 {/* Collapsible Section Header */}
                 <button
                   onClick={() => toggleSection(section.label)}
-                  className="w-full flex items-center justify-between px-3 py-2 text-[10px] font-black uppercase tracking-[0.15em] text-slate-400 dark:text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 transition-colors cursor-pointer border-l-[3px] border-transparent"
+                  className={`w-full flex items-center justify-between px-3 py-2 text-[10px] font-black uppercase tracking-[0.15em] transition-colors cursor-pointer border-l-[3px] border-transparent ${
+                    section.isPinnedSection
+                      ? 'text-amber-600 dark:text-amber-400 hover:text-amber-700'
+                      : 'text-slate-400 dark:text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                  }`}
                 >
-                  <span>{section.label}</span>
-                  {expandedSections[section.label] ? (
+                  <span className="flex items-center gap-1.5">
+                    {section.isPinnedSection && <Star size={11} className="fill-amber-500 text-amber-500" />}
+                    <span>{section.label}</span>
+                  </span>
+                  {isSectionExpanded ? (
                     <ChevronDown size={12} className="text-slate-400 dark:text-slate-500" />
                   ) : (
                     <ChevronRight size={12} className="text-slate-400 dark:text-slate-500" />
@@ -3064,7 +3208,7 @@ const Layout = () => {
                 </button>
 
                 {/* Section Links */}
-                {expandedSections[section.label] && (
+                {isSectionExpanded && (
                   <div className="space-y-1 mt-1 animate-in slide-in-from-top-1 duration-150">
                     {section.links.map((link) => {
                       const [linkPathname, linkSearch] = link.path.split('?');
@@ -3076,7 +3220,7 @@ const Layout = () => {
                           ));
                       return (
                         <Link
-                          key={link.name}
+                          key={`${section.label}-${link.path}`}
                           to={link.path}
                           className={`flex items-center justify-between px-3 py-2 rounded-xl transition-all duration-200 text-[13px] border-l-4 ${
                             isActive
@@ -3131,6 +3275,15 @@ const Layout = () => {
               <span className="hidden sm:inline font-black text-xs tracking-tight text-slate-800 dark:text-white uppercase truncate max-w-[120px]">
                 {user?.role === 'admin' ? 'SRAC 2.0' : 'SRSMS'}
               </span>
+              <button
+                type="button"
+                onClick={handleInternalPageReload}
+                disabled={reloadingInternal}
+                className="lg:hidden p-1.5 rounded-lg border border-slate-200/80 dark:border-slate-700/80 bg-white/80 dark:bg-slate-800/80 text-slate-500 hover:text-theme-primary cursor-pointer shrink-0"
+                title="Reload current view data from server"
+              >
+                <RefreshCw size={12} className={reloadingInternal ? 'animate-spin text-theme-primary' : ''} />
+              </button>
             </div>
 
             {/* Desktop Active Page Title & Custom Panel Name Badge */}
@@ -3138,6 +3291,15 @@ const Layout = () => {
               <h1 className="text-lg font-black text-slate-900 dark:text-white capitalize tracking-tight truncate">
                 {activePageTitle}
               </h1>
+              <button
+                type="button"
+                onClick={handleInternalPageReload}
+                disabled={reloadingInternal}
+                className="p-1.5 rounded-lg border border-slate-200/80 dark:border-slate-700/80 bg-white/80 dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 hover:text-theme-primary transition-colors cursor-pointer shrink-0"
+                title="Reload current view data from server"
+              >
+                <RefreshCw size={13} className={reloadingInternal ? 'animate-spin text-theme-primary' : ''} />
+              </button>
               {user?.role !== 'mentor' && customPanelName && (
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-theme-primary/10 text-theme-primary border border-theme-primary/20 truncate max-w-[260px] shadow-2xs">
                   <Building2 size={12} className="shrink-0" />
@@ -3675,10 +3837,12 @@ const Layout = () => {
                 );
               })()}
               <Suspense fallback={<div className="min-h-[55vh] flex items-center justify-center"><Loader text="Loading view..." /></div>}>
-                <Outlet context={{ 
+                <Outlet
+                  key={internalReloadNonce}
+                  context={{ 
                   sessionActive, startSession, endSession, sessionSeconds, onsiteSeconds, wfhSeconds, currentAccessType, checkInAccess, attendanceLimits, syncAttendanceSession, formatTime, isCheckingIn, activeLeaveStatus, isSyncing, attendanceSynced,
                   themeColor, activeTheme: themes.find(t => t.name === themeColor) || themes[0],
-                  userCoins, gamificationData, fetchCounts, showGlossyNotification
+                  userCoins, gamificationData, fetchCounts, showGlossyNotification, handleInternalPageReload
                 }} />
               </Suspense>
             </div>
@@ -3825,6 +3989,20 @@ const Layout = () => {
                   </div>
                 ))}
               </div>
+
+              {/* Edit Sidebar Buttons (Mobile More Drawer) */}
+              {canCustomizeSidebar && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMoreOpen(false);
+                    setSidebarEditorOpen(true);
+                  }}
+                  className="w-full mt-4 flex items-center justify-center gap-2 px-3 py-2.5 bg-theme-primary/15 text-theme-primary border border-theme-primary/30 rounded-xl font-bold text-xs active:scale-95 transition-all cursor-pointer"
+                >
+                  <Sliders size={15} /> Edit Sidebar Buttons
+                </button>
+              )}
 
               {/* Logout Button */}
               <button
@@ -4387,7 +4565,7 @@ const Layout = () => {
                 {tabTestBatchName || returnStaffSession?.batchName || activeBatch?.batchName || 'Student Panel'}
               </p>
             </div>
-            {user?.isTestStudent && (
+            {(user?.isTestStudent || isTestStudentTab || returnStaffSession?.user) && (
               <button
                 type="button"
                 onClick={openTestClusterSwitcher}
@@ -4411,6 +4589,17 @@ const Layout = () => {
             )}
           </div>
         </div>
+      )}
+
+      {canCustomizeSidebar && (
+        <SidebarEditorModal
+          isOpen={sidebarEditorOpen}
+          onClose={() => setSidebarEditorOpen(false)}
+          baseSections={rawRoleSections}
+          initialPreferences={activeSidebarPrefs}
+          roleLabel={user?.role === 'mentor' ? 'Mentor' : 'Student'}
+          onSave={handleSaveSidebarPreferences}
+        />
       )}
     </div>
   );

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
+import { useLocation } from 'react-router-dom';
 import axios from 'axios';
+import Swal from 'sweetalert2';
 import {
   Maximize2,
   ShieldAlert,
@@ -12,6 +14,11 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import SaruAiAvatar from './SaruAiAvatar';
+import {
+  shouldSuppressFocusViolation,
+  isInternalSafeDomState,
+  isTransientNetworkPenaltyError
+} from '../utils/focusModeSafety';
 
 const EXIT_GRACE_SECONDS = 5;
 const RECURRING_PENALTY_SECONDS = 10;
@@ -105,9 +112,14 @@ const FocusModeGuard = () => {
   const penaltyMachineArmedRef = useRef(false);
   const graceWarningActiveRef = useRef(false);
   const violationActiveRef = useRef(false);
+  const location = useLocation();
   const penaltyInFlightRef = useRef(false);
   const isUnloadingRef = useRef(false);
   const filePickerOpenedAtRef = useRef(0);
+  const lastRouteChangeAtRef = useRef(Date.now());
+  const lastInternalReloadAtRef = useRef(0);
+  const lastOnlineAtRef = useRef(0);
+  const lastNetworkOutageAtRef = useRef(0);
   const graceTimeoutRef = useRef(null);
   const graceTickRef = useRef(null);
   const intervalIdRef = useRef(null);
@@ -116,6 +128,8 @@ const FocusModeGuard = () => {
   const watchdogIdRef = useRef(null);
   const heartbeatIntervalRef = useRef(null);
   const popupTimerRef = useRef(null);
+  const refundTimerRef = useRef(null);
+  const [refundPopup, setRefundPopup] = useState(null);
 
   const userRef = useRef(user);
   userRef.current = user;
@@ -133,6 +147,27 @@ const FocusModeGuard = () => {
   const batchId = activeFocusBatch?._id || '';
   const batchIdRef = useRef(batchId);
   batchIdRef.current = batchId;
+
+  const checkViolationSuppressed = useCallback((violationType = 'exit') => {
+    const isOnline = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
+    const isSwalOpen = Boolean(typeof Swal?.isVisible === 'function' && Swal.isVisible());
+    const doc = typeof document !== 'undefined' ? document : null;
+    return shouldSuppressFocusViolation({
+      isUnloading: isUnloadingRef.current,
+      isOnline,
+      lastOnlineAt: lastOnlineAtRef.current,
+      lastNetworkOutageAt: lastNetworkOutageAtRef.current,
+      lastRouteChangeAt: lastRouteChangeAtRef.current,
+      lastInternalReloadAt: lastInternalReloadAtRef.current,
+      filePickerOpenedAt: filePickerOpenedAtRef.current,
+      isSwalOpen,
+      isFocusInsideIframe: isFocusInsideIframe(),
+      isFocusInsideModalOrLoader: isInternalSafeDomState(doc),
+      isDocumentHidden: Boolean(doc?.hidden),
+      violationType,
+      now: Date.now()
+    });
+  }, []);
 
   const clearPenaltyTimers = useCallback(() => {
     if (graceTimeoutRef.current) {
@@ -166,9 +201,19 @@ const FocusModeGuard = () => {
     }, 11000);
   }, []);
 
+  const showRefundPopup = useCallback((payload) => {
+    if (!payload) return;
+    setRefundPopup({ ...payload, shownAt: Date.now() });
+    if (refundTimerRef.current) clearTimeout(refundTimerRef.current);
+    refundTimerRef.current = setTimeout(() => {
+      setRefundPopup(null);
+    }, 11000);
+  }, []);
+
   const sendPresenceHeartbeat = useCallback(async (state, { violationType = '', notifyStaff = false } = {}) => {
     const targetBatchId = batchIdRef.current;
     if (isUnloadingRef.current || !targetBatchId || !userRef.current || userRef.current.role !== 'student') return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     try {
       await axios.post(
         `/batches/${targetBatchId}/focus-mode/heartbeat`,
@@ -183,6 +228,7 @@ const FocusModeGuard = () => {
   const triggerServerPenalty = useCallback(async (violationType = 'exit') => {
     const targetBatchId = batchIdRef.current;
     if (isUnloadingRef.current || !targetBatchId || !userRef.current || userRef.current.role !== 'student') return null;
+    if (checkViolationSuppressed(violationType).suppress) return null;
     if (penaltyInFlightRef.current) return null;
     try {
       penaltyInFlightRef.current = true;
@@ -210,13 +256,16 @@ const FocusModeGuard = () => {
         }
       }
       return data;
-    } catch {
+    } catch (err) {
+      if (isTransientNetworkPenaltyError(err, typeof navigator !== 'undefined' ? navigator.onLine !== false : true)) {
+        lastNetworkOutageAtRef.current = Date.now();
+      }
       return null;
     } finally {
       penaltyInFlightRef.current = false;
       setApplyingPenalty(false);
     }
-  }, [showDeductionPopup]);
+  }, [checkViolationSuppressed, showDeductionPopup]);
 
   const startRecurring10sPenalties = useCallback(() => {
     if (intervalIdRef.current) clearInterval(intervalIdRef.current);
@@ -229,6 +278,9 @@ const FocusModeGuard = () => {
 
     intervalIdRef.current = setInterval(() => {
       if (typeof document === 'undefined' || isUnloadingRef.current) return;
+      if (checkViolationSuppressed('interval_10s').suppress) {
+        return;
+      }
       const stillOutsideFocus =
         Boolean(document.hidden) ||
         (!document.hasFocus() && !isFocusInsideIframe()) ||
@@ -241,13 +293,14 @@ const FocusModeGuard = () => {
         clearPenaltyTimers();
       }
     }, RECURRING_PENALTY_SECONDS * 1000);
-  }, [clearPenaltyTimers, triggerServerPenalty]);
+  }, [checkViolationSuppressed, clearPenaltyTimers, triggerServerPenalty]);
 
   const handleViolationDetected = useCallback(
     (violationType = 'exit') => {
       if (isUnloadingRef.current || !penaltyMachineArmedRef.current) return;
       if (!batchIdRef.current || userRef.current?.role !== 'student') return;
       if (graceWarningActiveRef.current || violationActiveRef.current) return;
+      if (checkViolationSuppressed(violationType).suppress) return;
 
       // Step 1: Start 5-second accidental exit/switch recovery grace countdown (NO immediate deduction)
       graceWarningActiveRef.current = true;
@@ -270,7 +323,7 @@ const FocusModeGuard = () => {
         }
         graceTimeoutRef.current = null;
 
-        if (isUnloadingRef.current || !penaltyMachineArmedRef.current) {
+        if (isUnloadingRef.current || !penaltyMachineArmedRef.current || checkViolationSuppressed(violationType).suppress) {
           graceWarningActiveRef.current = false;
           setGraceWarningActive(false);
           return;
@@ -281,7 +334,7 @@ const FocusModeGuard = () => {
           typeof document !== 'undefined' &&
           document.fullscreenElement &&
           !document.hidden &&
-          (document.hasFocus() || isFocusInsideIframe())
+          (document.hasFocus() || isFocusInsideIframe() || isInternalSafeDomState(document))
         );
 
         graceWarningActiveRef.current = false;
@@ -303,7 +356,7 @@ const FocusModeGuard = () => {
         }
       }, EXIT_GRACE_SECONDS * 1000);
     },
-    [sendPresenceHeartbeat, startRecurring10sPenalties, triggerServerPenalty]
+    [checkViolationSuppressed, sendPresenceHeartbeat, startRecurring10sPenalties, triggerServerPenalty]
   );
 
   const armPenaltyMachine = useCallback(() => {
@@ -430,18 +483,19 @@ const FocusModeGuard = () => {
       }
 
       if (!penaltyMachineArmedRef.current) return;
+      if (checkViolationSuppressed('exit').suppress) return;
       triggerViolationRef.current('exit');
     };
 
     const onVisibilityChange = () => {
       if (cancelled || isUnloadingRef.current || !penaltyMachineArmedRef.current) return;
       if (document.hidden) {
-        if (isInternalFilePickerActive(filePickerOpenedAtRef.current)) return;
+        if (checkViolationSuppressed('tab_switch').suppress) return;
         triggerViolationRef.current('tab_switch');
       } else if (
         graceWarningActiveRef.current &&
         document.fullscreenElement &&
-        (document.hasFocus() || isFocusInsideIframe())
+        (document.hasFocus() || isFocusInsideIframe() || isInternalSafeDomState(document))
       ) {
         armMachineRef.current();
       }
@@ -456,7 +510,7 @@ const FocusModeGuard = () => {
           filePickerOpenedAtRef.current = 0;
           return;
         }
-        if (isFocusInsideIframe()) return;
+        if (checkViolationSuppressed('app_switch').suppress) return;
         const lostFocus = Boolean(document.hidden || !document.hasFocus() || !document.fullscreenElement);
         if (lostFocus) {
           triggerViolationRef.current(document.hidden ? 'tab_switch' : 'app_switch');
@@ -469,6 +523,35 @@ const FocusModeGuard = () => {
       if (target && (target.type === 'file' || target.closest?.('input[type="file"]'))) {
         filePickerOpenedAtRef.current = Date.now();
       }
+    };
+
+    const onInternalReloadSignal = () => {
+      lastInternalReloadAtRef.current = Date.now();
+      if (graceWarningActiveRef.current && typeof document !== 'undefined' && document.fullscreenElement && !document.hidden) {
+        armMachineRef.current();
+      }
+    };
+
+    const onNetworkOutageSignal = () => {
+      lastNetworkOutageAtRef.current = Date.now();
+      if (graceWarningActiveRef.current) {
+        clearPenaltyTimers();
+        graceWarningActiveRef.current = false;
+        setGraceWarningActive(false);
+      }
+    };
+
+    const onBrowserOffline = () => {
+      lastNetworkOutageAtRef.current = Date.now();
+      if (graceWarningActiveRef.current) {
+        clearPenaltyTimers();
+        graceWarningActiveRef.current = false;
+        setGraceWarningActive(false);
+      }
+    };
+
+    const onBrowserOnline = () => {
+      lastOnlineAtRef.current = Date.now();
     };
 
     const onWindowFocus = () => {
@@ -500,14 +583,12 @@ const FocusModeGuard = () => {
       ) {
         return;
       }
-      if (isInternalFilePickerActive(filePickerOpenedAtRef.current) || isFocusInsideIframe()) return;
-      if (document.hidden) {
-        triggerViolationRef.current('tab_switch');
-      } else if (!document.hasFocus()) {
-        triggerViolationRef.current('app_switch');
-      } else if (!document.fullscreenElement) {
-        triggerViolationRef.current('exit');
-      }
+      const nextViolation = document.hidden
+        ? 'tab_switch'
+        : (!document.hasFocus() ? 'app_switch' : (!document.fullscreenElement ? 'exit' : ''));
+      if (!nextViolation) return;
+      if (checkViolationSuppressed(nextViolation).suppress) return;
+      triggerViolationRef.current(nextViolation);
     }, 800);
 
     heartbeatIntervalRef.current = setInterval(() => {
@@ -523,6 +604,10 @@ const FocusModeGuard = () => {
 
     window.addEventListener('beforeunload', handleUnloadTeardown);
     window.addEventListener('pagehide', handleUnloadTeardown);
+    window.addEventListener('ssms:internal-reload', onInternalReloadSignal);
+    window.addEventListener('ssms:network-outage', onNetworkOutageSignal);
+    window.addEventListener('offline', onBrowserOffline);
+    window.addEventListener('online', onBrowserOnline);
     document.addEventListener('fullscreenchange', onFullscreenChange);
     document.addEventListener('visibilitychange', onVisibilityChange);
     document.addEventListener('click', onFileInputInteraction, true);
@@ -538,42 +623,108 @@ const FocusModeGuard = () => {
       heartbeatIntervalRef.current = null;
       window.removeEventListener('beforeunload', handleUnloadTeardown);
       window.removeEventListener('pagehide', handleUnloadTeardown);
+      window.removeEventListener('ssms:internal-reload', onInternalReloadSignal);
+      window.removeEventListener('ssms:network-outage', onNetworkOutageSignal);
+      window.removeEventListener('offline', onBrowserOffline);
+      window.removeEventListener('online', onBrowserOnline);
       document.removeEventListener('fullscreenchange', onFullscreenChange);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       document.removeEventListener('click', onFileInputInteraction, true);
       window.removeEventListener('blur', onWindowBlur);
       window.removeEventListener('focus', onWindowFocus);
     };
-  }, [isStudentFocusActive, batchId, clearPenaltyTimers]);
+  }, [isStudentFocusActive, batchId, clearPenaltyTimers, checkViolationSuppressed]);
+
+  useEffect(() => {
+    lastRouteChangeAtRef.current = Date.now();
+    if (graceWarningActiveRef.current && typeof document !== 'undefined' && document.fullscreenElement && !document.hidden) {
+      armPenaltyMachine();
+    }
+  }, [location.pathname, armPenaltyMachine]);
 
   useEffect(() => {
     return () => {
       if (popupTimerRef.current) clearTimeout(popupTimerRef.current);
+      if (refundTimerRef.current) clearTimeout(refundTimerRef.current);
     };
   }, []);
 
   useEffect(() => {
-    if (!socket || !isStudentFocusActive) return undefined;
+    if (!socket || user?.role !== 'student') return undefined;
     const onPenaltySync = (payload) => {
       if (payload && typeof payload.remainingCoins === 'number') {
         setLastPenalty(payload);
         showDeductionPopup(payload);
       }
     };
+    const onRefundSync = (payload) => {
+      if (!payload) return;
+      if (typeof payload.remainingCoins === 'number' && userRef.current) {
+        updateUserRef.current?.({
+          ...userRef.current,
+          coins: payload.remainingCoins
+        });
+      }
+      if (Number(payload.refundedCoins) > 0) {
+        showRefundPopup(payload);
+      }
+    };
     socket.on('focus-mode-penalty-applied', onPenaltySync);
-    return () => socket.off('focus-mode-penalty-applied', onPenaltySync);
-  }, [socket, isStudentFocusActive, showDeductionPopup]);
+    socket.on('focus-mode-refund-applied', onRefundSync);
+    return () => {
+      socket.off('focus-mode-penalty-applied', onPenaltySync);
+      socket.off('focus-mode-refund-applied', onRefundSync);
+    };
+  }, [socket, user?.role, showDeductionPopup, showRefundPopup]);
 
   const showGateOverlay =
     isStudentFocusActive &&
     (violationActive || graceWarningActive || awaitingEntry || !isFullscreen || !penaltyMachineArmed);
 
-  if (!isStudentFocusActive && !deductionPopup) {
+  if (!isStudentFocusActive && !deductionPopup && !refundPopup) {
     return null;
   }
 
   return (
     <>
+      {/* Live Floating Coin-Refund Confirmation Popup when Mentor/Admin resends Focus penalty coins */}
+      {refundPopup && (
+        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[10001] w-[calc(100%-2rem)] max-w-md pointer-events-auto animate-in fade-in slide-in-from-top-3 duration-200">
+          <div className="rounded-2xl bg-gradient-to-r from-emerald-950 via-teal-950 to-slate-950 border-2 border-emerald-400/80 shadow-2xl p-4 text-white backdrop-blur-md">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-xl bg-emerald-500/25 border border-emerald-400/50 flex items-center justify-center shrink-0">
+                  <Coins size={20} className="text-emerald-300" />
+                </div>
+                <div>
+                  <p className="text-xs font-black uppercase tracking-wider text-emerald-300">
+                    Focus Mode Coins Resent
+                  </p>
+                  <p className="text-base font-black text-emerald-200">
+                    +{refundPopup.refundedCoins ?? 0} Coins Returned
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRefundPopup(null)}
+                className="p-1 rounded-lg text-emerald-200/70 hover:text-white cursor-pointer"
+                title="Dismiss popup"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <p className="mt-2 text-xs text-emerald-100/95 leading-snug">
+              Penalty coins for {refundPopup.dateStr || 'today'} were resent by {refundPopup.refundedByName || 'Mentor/Admin'}.
+            </p>
+            <div className="mt-2.5 flex items-center justify-between text-[11px] font-bold bg-black/35 rounded-xl px-3 py-1.5 border border-emerald-500/30">
+              <span>New Balance: <b className="text-emerald-300 font-mono">{refundPopup.remainingCoins ?? user?.coins ?? 0} Coins</b></span>
+              <span>Refunded Events: <b className="text-emerald-200">{refundPopup.refundedCount || 0}</b></span>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Live Floating Coin-Deduction Warning Popup (only after 5s grace expires and real deduction happens) */}
       {deductionPopup && (
         <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[10000] w-[calc(100%-2rem)] max-w-md pointer-events-auto animate-in fade-in slide-in-from-top-3 duration-200">

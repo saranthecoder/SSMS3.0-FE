@@ -13,6 +13,16 @@ import {
   recordNodeSuccess,
   resetClientHealthRegistry
 } from '../utils/trafficRouter';
+import {
+  clearAllClientApiCache,
+  createInFlightDeferred,
+  getCachedApiResponse,
+  getInFlightRequest,
+  invalidateCacheForMutation,
+  setCachedApiResponse,
+  shouldBypassClientCache,
+  shouldForceNetworkRefresh
+} from '../utils/clientApiCache';
 
 // Set global axios defaults
 const primaryServerConfig = getPrimaryEnvServer();
@@ -104,6 +114,7 @@ const persistActiveUserToStorage = (userData) => {
 };
 
 const clearActiveUserFromStorage = () => {
+  clearAllClientApiCache();
   try {
     if (isTabTestSessionActive()) {
       window.sessionStorage.removeItem(TAB_USER_STORAGE_KEY);
@@ -591,6 +602,48 @@ export const AuthProvider = ({ children }) => {
         }
       }
 
+      const activeCacheUserId = config.headers['x-user-id'] || userIdRefForRefresh.current || '';
+
+      // Serve GET responses from in-memory session cache on sidebar switches unless bypassed or manually reloaded
+      if (!config._retryCount && !shouldBypassClientCache(config)) {
+        const cached = getCachedApiResponse(activeCacheUserId, config);
+        if (cached) {
+          config.adapter = () =>
+            Promise.resolve({
+              data: cached.data,
+              status: cached.status || 200,
+              statusText: cached.statusText || 'OK',
+              headers: cached.headers || {},
+              config,
+              _fromClientCache: true
+            });
+          return config;
+        }
+
+        if (!shouldForceNetworkRefresh(config)) {
+          const inFlight = getInFlightRequest(activeCacheUserId, config);
+          if (inFlight) {
+            config.adapter = async () => {
+              const liveRes = await inFlight.promise;
+              return {
+                data: liveRes.data,
+                status: liveRes.status || 200,
+                statusText: liveRes.statusText || 'OK',
+                headers: liveRes.headers || {},
+                config,
+                _fromClientCache: true
+              };
+            };
+            return config;
+          }
+          const deferred = createInFlightDeferred(activeCacheUserId, config);
+          if (deferred) {
+            config._clientCacheDeferred = deferred;
+          }
+        }
+        config._clientCacheUserId = activeCacheUserId;
+      }
+
       // Skip dynamic node routing if URL is already absolute OR if this is a failover retry pinned to a fallback node
       if (
         (config.url && (config.url.startsWith('http://') || config.url.startsWith('https://'))) ||
@@ -634,6 +687,9 @@ export const AuthProvider = ({ children }) => {
     // 2. Response Interceptor for Automatic Failover & Safe Retry
     const responseInterceptor = axios.interceptors.response.use(
       (response) => {
+        if (response._fromClientCache) {
+          return response;
+        }
         // Record node success to clear cooldown upon recovery
         consecutiveGlobalFailures = 0;
         lastFailureAt = 0;
@@ -644,6 +700,17 @@ export const AuthProvider = ({ children }) => {
         if (response.config && response.config.baseURL) {
           recordNodeSuccess(response.config.baseURL);
         }
+
+        const reqCfg = response.config || {};
+        const reqMethod = String(reqCfg.method || 'get').toLowerCase();
+        const cacheUserId = reqCfg._clientCacheUserId || reqCfg.headers?.['x-user-id'] || userIdRefForRefresh.current || '';
+        if (reqMethod === 'get') {
+          setCachedApiResponse(cacheUserId, reqCfg, response);
+          reqCfg._clientCacheDeferred?.resolve(response);
+        } else if (['post', 'put', 'patch', 'delete'].includes(reqMethod)) {
+          invalidateCacheForMutation(reqCfg.url, cacheUserId);
+        }
+
         return response;
       },
       async (error) => {
@@ -764,6 +831,14 @@ export const AuthProvider = ({ children }) => {
               }
             }
 
+            if (confirmedOutage) {
+              try {
+                window.dispatchEvent(
+                  new CustomEvent('ssms:network-outage', { detail: { isBrowserOffline, isNetworkCut, timestamp: Date.now() } })
+                );
+              } catch { /* ignore */ }
+            }
+
             if (confirmedOutage && !Swal.isVisible()) {
               lastOutagePopupAt = Date.now();
               activeOutageSwalOpen = true;
@@ -799,6 +874,7 @@ export const AuthProvider = ({ children }) => {
             }
           }
         }
+        originalRequest?._clientCacheDeferred?.reject(error);
         return Promise.reject(error);
       }
     );

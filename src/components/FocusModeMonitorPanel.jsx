@@ -15,10 +15,20 @@ import {
   Loader2,
   Power,
   UserPlus,
-  UserCheck
+  UserCheck,
+  RotateCcw,
+  Calendar
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import SaruAiAvatar from './SaruAiAvatar';
+
+const getTodayISTDateStr = () => {
+  try {
+    return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+};
 
 const STATUS_BADGE_MAP = {
   in_focus: {
@@ -70,6 +80,8 @@ const FocusModeMonitorPanel = ({ compactModal = false, onCloseModal = null }) =>
   const [loading, setLoading] = useState(false);
   const [toggling, setToggling] = useState(false);
   const [updatingStudents, setUpdatingStudents] = useState(false);
+  const [refundingStudentId, setRefundingStudentId] = useState('');
+  const [selectedDateStr, setSelectedDateStr] = useState(() => getTodayISTDateStr());
   const [selectedIds, setSelectedIds] = useState([]);
   const [activeTab, setActiveTab] = useState('students'); // 'students' | 'logs'
   const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'violated' | 'in_focus' | 'awaiting_entry' | 'offline' | 'released' | 'not_checked_in'
@@ -79,14 +91,17 @@ const FocusModeMonitorPanel = ({ compactModal = false, onCloseModal = null }) =>
     if (!batchId) return;
     try {
       if (!silent) setLoading(true);
-      const { data } = await axios.get(`/batches/${batchId}/focus-mode/logs`);
+      const { data } = await axios.get(`/batches/${batchId}/focus-mode/logs`, {
+        params: { dateStr: selectedDateStr },
+        _forceRefresh: true
+      });
       setMonitorData(data);
     } catch {
       // Non-blocking error
     } finally {
       setLoading(false);
     }
-  }, [batchId]);
+  }, [batchId, selectedDateStr]);
 
   useEffect(() => {
     setSelectedIds([]);
@@ -176,6 +191,46 @@ const FocusModeMonitorPanel = ({ compactModal = false, onCloseModal = null }) =>
     }
   };
 
+  const handleResendCoinsForStudent = async (student) => {
+    if (!batchId || !student?.studentId || refundingStudentId) return;
+    const unrefundedAmount = Number(student.unrefundedTodayCoins) || 0;
+    if (unrefundedAmount <= 0) return;
+    const confirm = await Swal.fire({
+      title: `Resend +${unrefundedAmount} Coins?`,
+      html: `<p style="font-size:13px;line-height:1.5;">Resend Focus Mode penalty coins taken from <b>${student.name}</b>${student.rollNumber ? ` (${student.rollNumber})` : ''} on <b>${selectedDateStr}</b>?</p>`,
+      icon: 'question',
+      showCancelButton: true,
+      confirmButtonText: `Yes, Resend +${unrefundedAmount} Coins`,
+      confirmButtonColor: '#10b981'
+    });
+    if (!confirm.isConfirmed) return;
+
+    const sIdStr = String(student.studentId);
+    try {
+      setRefundingStudentId(sIdStr);
+      const { data } = await axios.post(`/batches/${batchId}/focus-mode/refund`, {
+        studentId: sIdStr,
+        dateStr: selectedDateStr
+      });
+      await fetchMonitorData({ silent: true });
+      if (data?.refunded) {
+        Swal.fire({
+          icon: 'success',
+          title: `Resent +${data.refundedCoins} Coins`,
+          text: `${student.name}'s new balance is ${data.remainingCoins} Coins.`,
+          timer: 2600,
+          showConfirmButton: false
+        });
+      } else {
+        Swal.fire('Nothing to Resend', 'All Focus Mode penalty coins for that date were already refunded.', 'info');
+      }
+    } catch (err) {
+      Swal.fire('Resend Coins Error', err.response?.data?.message || 'Unable to resend Focus Mode coins.', 'error');
+    } finally {
+      setRefundingStudentId('');
+    }
+  };
+
   const focusEnabled = Boolean(monitorData?.focusModeEnabled ?? activeBatch?.focusModeEnabled);
   const summary = monitorData?.summary || {};
   const students = monitorData?.students || [];
@@ -257,7 +312,20 @@ const FocusModeMonitorPanel = ({ compactModal = false, onCloseModal = null }) =>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <label className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200">
+            <Calendar size={13} className="text-indigo-500 shrink-0" />
+            <input
+              type="date"
+              value={selectedDateStr}
+              max={getTodayISTDateStr()}
+              onChange={(e) => {
+                if (e.target.value) setSelectedDateStr(e.target.value);
+              }}
+              className="bg-transparent text-xs font-bold outline-none cursor-pointer"
+              title="Inspect Focus Mode penalties for this date (IST)"
+            />
+          </label>
           <button
             type="button"
             onClick={() => fetchMonitorData()}
@@ -309,9 +377,14 @@ const FocusModeMonitorPanel = ({ compactModal = false, onCloseModal = null }) =>
         </div>
         <div className="p-3 rounded-2xl bg-orange-50 dark:bg-orange-950/25 border border-orange-200 dark:border-orange-800/40">
           <p className="text-[10px] font-bold uppercase text-orange-700 dark:text-orange-300 flex items-center gap-1">
-            <Coins size={11} /> Coins Cut Today
+            <Coins size={11} /> Coins Cut ({selectedDateStr === getTodayISTDateStr() ? 'Today' : selectedDateStr})
           </p>
           <p className="text-xl font-black text-orange-700 dark:text-orange-300 mt-0.5">{summary.totalCoinsDeducted ?? 0}</p>
+          {(summary.totalRefundedCoins ?? 0) > 0 && (
+            <p className="text-[10px] font-bold text-emerald-600 dark:text-emerald-300 mt-0.5">
+              +{summary.totalRefundedCoins} Resent
+            </p>
+          )}
         </div>
         <div className="p-3 rounded-2xl bg-purple-50 dark:bg-purple-950/25 border border-purple-200 dark:border-purple-800/40">
           <p className="text-[10px] font-bold uppercase text-purple-700 dark:text-purple-300 flex items-center gap-1">
@@ -500,6 +573,23 @@ const FocusModeMonitorPanel = ({ compactModal = false, onCloseModal = null }) =>
                         -{s.todayCoinsDeducted} Coins
                       </span>
                     )}
+                    {s.todayRefundedCoins > 0 && (
+                      <span className="px-2 py-1 rounded-lg bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-mono text-[11px] font-bold">
+                        Resent +{s.todayRefundedCoins}
+                      </span>
+                    )}
+                    {s.unrefundedTodayCoins > 0 && (
+                      <button
+                        type="button"
+                        disabled={refundingStudentId === idStr}
+                        onClick={() => handleResendCoinsForStudent(s)}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                        title={`Resend +${s.unrefundedTodayCoins} Focus Mode penalty coins for ${selectedDateStr}`}
+                      >
+                        <RotateCcw size={12} className={refundingStudentId === idStr ? 'animate-spin' : ''} />
+                        {refundingStudentId === idStr ? 'Resending...' : `Resend +${s.unrefundedTodayCoins}`}
+                      </button>
+                    )}
                     {s.isCheckedIn && (
                       s.effectiveFocusActive ? (
                         <button
@@ -531,7 +621,7 @@ const FocusModeMonitorPanel = ({ compactModal = false, onCloseModal = null }) =>
         )
       ) : logs.length === 0 ? (
         <div className="py-8 text-center text-xs text-slate-500 dark:text-slate-400 border border-dashed border-slate-200 dark:border-slate-700 rounded-2xl">
-          No Focus Mode violations recorded today.
+          No Focus Mode violations recorded for {selectedDateStr}.
         </div>
       ) : (
         <div className="space-y-2 max-h-[55vh] overflow-y-auto pr-1">
@@ -547,7 +637,7 @@ const FocusModeMonitorPanel = ({ compactModal = false, onCloseModal = null }) =>
                 </p>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                   {VIOLATION_TYPE_LABEL[log.violationType] || log.violationType}
-                  {log.dailyExitCount ? ` (#${log.dailyExitCount} today)` : ''}
+                  {log.dailyExitCount ? ` (#${log.dailyExitCount} on ${log.dateStr || selectedDateStr})` : ''}
                   {' • '}
                   {new Date(log.createdAt).toLocaleTimeString('en-IN', { timeStyle: 'short' })}
                 </p>
@@ -556,6 +646,11 @@ const FocusModeMonitorPanel = ({ compactModal = false, onCloseModal = null }) =>
                 {log.warningCardTriggered && (
                   <span className="px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-600 dark:text-rose-300 border border-rose-500/30 text-[10px] font-black">
                     50% Warning Card
+                  </span>
+                )}
+                {log.refunded && (
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 text-[10px] font-black">
+                    Resent{log.refundedByName ? ` by ${log.refundedByName}` : ''}
                   </span>
                 )}
                 <span className="px-2.5 py-1 rounded-lg bg-amber-500/15 text-amber-700 dark:text-amber-300 font-mono font-bold text-[11px]">

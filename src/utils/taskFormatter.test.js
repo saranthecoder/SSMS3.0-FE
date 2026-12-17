@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {
   partitionStudentTasks,
   countSubmissionTextLines,
-  validateSubmissionUrl
+  validateSubmissionUrl,
+  isTaskFromTodayIST,
+  summarizeTodayTasksByCategory
 } from './taskFormatter.js';
 
 describe('taskFormatter partitionStudentTasks & validation helpers', () => {
@@ -54,5 +56,33 @@ describe('taskFormatter partitionStudentTasks & validation helpers', () => {
     assert.equal(countSubmissionTextLines('<p>line1</p><p>line2</p>'), 2);
     assert.equal(validateSubmissionUrl('https://github.com/user/repo').valid, true);
     assert.equal(validateSubmissionUrl('public class Main { }').valid, false);
+  });
+
+  it('scopes today counts accurately per category for incomplete and completed tasks', () => {
+    const todayIST = '2026-12-17';
+    const tasks = [
+      { _id: 'a1', workloadCategory: 'regular_classroom', scheduledAt: '2026-12-17T04:00:00.000Z', clusterId: { name: 'Cluster A', color: 'emerald' } },
+      { _id: 'a2', workloadCategory: 'daily_wfh', scheduledAt: '2026-12-17T10:00:00.000Z' },
+      { _id: 'a3', workloadCategory: 'daily_wfh', allocationMeta: { workloadCategory: 'daily_wfh', scheduledAt: '2026-12-17T11:00:00.000Z' } },
+      { _id: 'old', workloadCategory: 'regular_classroom', scheduledAt: '2026-12-16T10:00:00.000Z' }
+    ];
+    const subMap = new Map([
+      ['a1', { status: 'graded' }],
+      ['a2', { status: 'submitted' }],
+      ['old', { status: 'graded' }]
+    ]);
+
+    assert.equal(isTaskFromTodayIST(tasks[0], todayIST), true);
+    assert.equal(isTaskFromTodayIST(tasks[3], todayIST), false);
+
+    const summary = summarizeTodayTasksByCategory(tasks, subMap, todayIST);
+    assert.deepEqual(summary.totals, {
+      allocated: 3,
+      completed: 2,
+      pending: 1,
+      completionPercentage: 67
+    });
+    assert.deepEqual(summary.categoryCounts.regular_classroom, { allocated: 1, completed: 1, pending: 0 });
+    assert.deepEqual(summary.categoryCounts.daily_wfh, { allocated: 2, completed: 1, pending: 1 });
   });
 });

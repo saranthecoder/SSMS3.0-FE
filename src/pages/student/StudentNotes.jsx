@@ -59,10 +59,10 @@ const StudentNotes = () => {
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [copiedId, setCopiedId] = useState(null);
   
-  const fetchNotes = async () => {
+  const fetchNotes = async (forceRefresh = false) => {
     try {
       setLoading(true);
-      const { data } = await axios.get('/notes');
+      const { data } = await axios.get('/notes', forceRefresh ? { _forceRefresh: true } : undefined);
       setNotes(Array.isArray(data) ? data : []);
     } catch (error) {
       console.error('Failed to load notes:', error);
@@ -164,7 +164,7 @@ const StudentNotes = () => {
           </div>
 
           <button
-            onClick={fetchNotes}
+            onClick={() => fetchNotes(true)}
             disabled={loading}
             className="p-2.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-2xl border border-slate-200 dark:border-slate-700 transition-all shrink-0 cursor-pointer shadow-xs"
             title="Refresh Notes"

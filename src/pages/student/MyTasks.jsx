@@ -150,6 +150,7 @@ const MyTasks = () => {
   const [copiedInstructions, setCopiedInstructions] = useState(false);
   const [studentSubmittedLinks, setStudentSubmittedLinks] = useState([]);
   const [workloadCategoryFilter, setWorkloadCategoryFilter] = useState('all');
+  const [isClusterBActive, setIsClusterBActive] = useState(null);
   const [taskStatusFilter, setTaskStatusFilter] = useState(() => {
     const paramTab = searchParams.get('tab');
     return ['incomplete', 'completed', 'all'].includes(paramTab) ? paramTab : 'incomplete';
@@ -173,13 +174,14 @@ const MyTasks = () => {
     ]
   };
 
-  const fetchTasks = async ({ silent = false } = {}) => {
+  const fetchTasks = async ({ silent = false, forceRefresh = false } = {}) => {
     try {
       if (silent || hasLoadedOnceRef.current) {
         setRefreshing(true);
       }
+      const reqCfg = forceRefresh ? { _forceRefresh: true } : undefined;
       // First check if enrolled
-      const enrollRes = await axios.get('/enrollments/my');
+      const enrollRes = await axios.get('/enrollments/my', reqCfg);
       const approvedEnrollments = enrollRes.data.filter(e => e.status === 'approved');
       
       if (approvedEnrollments.length === 0) {
@@ -191,8 +193,8 @@ const MyTasks = () => {
 
       setIsEnrolled(true);
       const [tasksRes, subsRes] = await Promise.all([
-        axios.get('/tasks'),
-        axios.get('/submissions') // Returns student's submissions
+        axios.get('/tasks', reqCfg),
+        axios.get('/submissions', reqCfg) // Returns student's submissions
       ]);
       
       // Sort tasks by effective release date (scheduledAt if present, else createdAt) newest first
@@ -238,11 +240,11 @@ const MyTasks = () => {
     fetchTasks();
     const handleCodingSubmittedSync = (e) => {
       if (e.key === 'ssms_coding_submitted_at') {
-        fetchTasks({ silent: true });
+        fetchTasks({ silent: true, forceRefresh: true });
       }
     };
     const handleTestClusterUpdated = () => {
-      fetchTasks({ silent: true });
+      fetchTasks({ silent: true, forceRefresh: true });
     };
     window.addEventListener('storage', handleCodingSubmittedSync);
     window.addEventListener('ssms_test_cluster_updated', handleTestClusterUpdated);
@@ -259,7 +261,7 @@ const MyTasks = () => {
     const triggerSilentSync = () => {
       if (debounceTimer) clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {
-        fetchTasks({ silent: true });
+        fetchTasks({ silent: true, forceRefresh: true });
       }, 500);
     };
     const events = ['new-task-assigned', 'task-graded', 'weekly_workload_published', 'daily-workload-updated', 'clusters_updated'];
@@ -1413,7 +1415,7 @@ const MyTasks = () => {
             ) : (
               <button
                 type="button"
-                onClick={() => fetchTasks({ silent: true })}
+                onClick={() => fetchTasks({ silent: true, forceRefresh: true })}
                 className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold text-slate-500 hover:text-indigo-600 dark:text-slate-400 dark:hover:text-indigo-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                 title="Refresh tasks internally"
               >
@@ -1429,7 +1431,7 @@ const MyTasks = () => {
           </p>
         </div>
 
-        {/* Incomplete / Completed / All Filter Tabs */}
+        {/* Incomplete / Completed / All Filter Tabs (All tasks till now) */}
         <div className="inline-flex items-center p-1.5 rounded-2xl bg-white/80 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 shadow-sm backdrop-blur-md self-start sm:self-auto gap-1 flex-wrap">
           <button
             type="button"
@@ -1492,41 +1494,58 @@ const MyTasks = () => {
         </div>
       </div>
 
-      {/* Cluster B Only: My Weekly Workload & My Workload Preferences */}
-      <ClusterBWeeklyWorkloadSection
-        workloadCategoryFilter={workloadCategoryFilter}
-        onWorkloadCategoryFilterChange={setWorkloadCategoryFilter}
-        tasksVersion={tasks.length + submissions.length}
-        onSelectTaskForModal={(taskId) => {
-          const match = tasks.find(t => String(t._id) === String(taskId));
-          if (match) handleOpenSubmitModal(match);
-        }}
-      />
-
-      {/* Next Scheduled Task Section */}
-      {nextLockedTask && (
-        <div className="glass-panel overflow-hidden rounded-3xl border border-slate-200 dark:border-slate-800 p-5 bg-indigo-50/10 dark:bg-indigo-950/5">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-indigo-100 dark:bg-indigo-950/60 flex items-center justify-center text-indigo-500">
-                <Lock size={20} />
+      {/* Cluster B Only: Merged Workload + Next Scheduled Work Bar */}
+      {(() => {
+        const nextScheduledContent = nextLockedTask ? (
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-indigo-100 dark:bg-indigo-950/60 flex items-center justify-center text-indigo-500 shrink-0">
+                <Lock size={17} />
               </div>
-              <div>
-                <span className="text-xs font-bold bg-indigo-100 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 px-2 py-0.5 rounded-md border border-indigo-200 dark:border-indigo-900/50 uppercase tracking-wide">Next Scheduled Work</span>
-                <h3 className="text-base font-extrabold text-slate-800 dark:text-white leading-tight mt-0.5">Scheduled Task ({nextLockedTask.batchId?.batchName})</h3>
+              <div className="min-w-0">
+                <span className="text-[10px] font-bold bg-indigo-100 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 px-2 py-0.5 rounded-md border border-indigo-200 dark:border-indigo-900/50 uppercase tracking-wide">
+                  Next Scheduled Work
+                </span>
+                <h3 className="text-sm font-extrabold text-slate-800 dark:text-white leading-tight mt-0.5 truncate">
+                  Scheduled Task ({nextLockedTask.batchId?.batchName})
+                </h3>
               </div>
             </div>
-            
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs font-semibold text-slate-500 dark:text-slate-400">
-              <span className="flex items-center gap-1.5"><Calendar size={13} className="text-slate-400" /> Due: {formatDateTime(nextLockedTask.dueDate)}</span>
+
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs font-semibold text-slate-500 dark:text-slate-400 shrink-0">
+              <span className="flex items-center gap-1.5">
+                <Calendar size={13} className="text-slate-400" /> Due: {formatDateTime(nextLockedTask.dueDate)}
+              </span>
               {nextLockedTask.maxMarks !== undefined && <span>Marks: {nextLockedTask.maxMarks}</span>}
-              <span className="bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 px-3 py-1.5 rounded-xl font-bold flex items-center gap-1.5">
+              <span className="bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 px-3 py-1 rounded-xl font-bold flex items-center gap-1.5">
                 <Lock size={12} /> Unlocks: {format12HourDateTime(nextLockedTask.scheduledAt)}
               </span>
             </div>
           </div>
-        </div>
-      )}
+        ) : null;
+
+        return (
+          <>
+            <ClusterBWeeklyWorkloadSection
+              workloadCategoryFilter={workloadCategoryFilter}
+              onWorkloadCategoryFilterChange={setWorkloadCategoryFilter}
+              taskStatusFilter={taskStatusFilter}
+              onClusterBActiveChange={setIsClusterBActive}
+              activeTasks={activeTasks}
+              submissionByTaskId={submissionByTaskId}
+              tasksVersion={tasks.length + submissions.length}
+              nextScheduledFooter={nextScheduledContent}
+            />
+
+            {/* Standalone Next Scheduled Work Banner (for unassigned students) */}
+            {isClusterBActive === false && nextScheduledContent && (
+              <div className="glass-panel overflow-hidden rounded-3xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 bg-indigo-50/10 dark:bg-indigo-950/5">
+                {nextScheduledContent}
+              </div>
+            )}
+          </>
+        );
+      })()}
       
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
         {displayedTasks.map(task => {
@@ -1567,22 +1586,26 @@ const MyTasks = () => {
               {/* Top Row: Context Tags (Left) + Countdown / Status (Right) */}
               <div className="flex items-center justify-between gap-2 mb-3">
                 <div className="flex items-center gap-1.5 flex-wrap min-w-0">
-                  {(task.clusterId?.name || task.clusterNameSnapshot) && (
-                    <ClusterBadge
-                      name={task.clusterId?.name || task.clusterNameSnapshot}
-                      color={task.clusterId?.color || 'indigo'}
-                      size="xs"
-                    />
-                  )}
-                  {task.allocationMeta && (
-                    <span
-                      className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full font-bold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/50"
-                      title={task.allocationMeta.overrideReason || `Personalized Cluster B allocation (${task.allocationMeta.approvedWorkloadPercent}%)`}
-                    >
-                      {task.allocationMeta.allocationSource === 'manual_mentor'
-                        ? 'Mentor Override'
-                        : `${task.allocationMeta.approvedWorkloadPercent}% Load`}
-                    </span>
+                  {task.allocationMeta ? (
+                    <>
+                      <ClusterBadge name="Cluster B" color="emerald" size="xs" />
+                      <span
+                        className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full font-bold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/50"
+                        title={task.allocationMeta.overrideReason || `Personalized Cluster B allocation (${task.allocationMeta.approvedWorkloadPercent}%)`}
+                      >
+                        {task.allocationMeta.allocationSource === 'manual_mentor'
+                          ? 'Mentor Override'
+                          : `${task.allocationMeta.approvedWorkloadPercent}% Load`}
+                      </span>
+                    </>
+                  ) : (
+                    (task.clusterId?.name || task.clusterNameSnapshot) && (
+                      <ClusterBadge
+                        name={task.clusterId?.name || task.clusterNameSnapshot}
+                        color={task.clusterId?.color || 'indigo'}
+                        size="xs"
+                      />
+                    )
                   )}
                   {isOverdue && (
                     <span className="text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wide bg-rose-50 text-rose-600 dark:bg-rose-950/60 dark:text-rose-400 border border-rose-200 dark:border-rose-800/50">

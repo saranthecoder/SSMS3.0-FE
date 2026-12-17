@@ -86,7 +86,7 @@ const StudentQuizzes = () => {
     if (isManual) setRefreshing(true);
     else setLoading(true);
     try {
-      const { data } = await axios.get('/quizzes/my');
+      const { data } = await axios.get('/quizzes/my', isManual ? { _forceRefresh: true } : undefined);
       const list = Array.isArray(data) ? data : [];
       if (list[0]?.serverNow) {
         const srvMs = new Date(list[0].serverNow).getTime();
