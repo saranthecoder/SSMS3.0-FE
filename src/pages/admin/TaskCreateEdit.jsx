@@ -344,7 +344,7 @@ const TaskCreateEdit = () => {
         : [];
       if (formData.taskType === 'coding' && targetStatus !== 'draft' && validTestCases.length === 0) {
         setSaving(false);
-        return Swal.fire('Test Cases Required', 'Add at least 1 test case for the Coding IDE Challenge before assigning.', 'warning');
+        return Swal.fire('Test Cases Required', 'Add at least 1 test case for the SaRu IDE Challenge before assigning.', 'warning');
       }
 
       const payload = {
@@ -572,12 +572,12 @@ const TaskCreateEdit = () => {
                 className={`flex-1 py-2 text-sm font-bold rounded-lg transition-all flex items-center justify-center gap-1.5 ${formData.taskType === 'coding' ? 'bg-indigo-600 shadow text-white' : 'text-slate-500 hover:text-slate-700 dark:text-slate-400'}`}
                 onClick={() => setFormData({...formData, taskType: 'coding'})}
               >
-                <Code2 size={15} /> Coding IDE
+                <Code2 size={15} /> SaRu IDE
               </button>
             </div>
           </div>
 
-          {/* Coding IDE Bulk Google Sheet / Template Quick Banner */}
+          {/* SaRu IDE Bulk Google Sheet / Template Quick Banner */}
           {formData.taskType === 'coding' && !isEditMode && (
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl bg-gradient-to-r from-indigo-50 via-violet-50/70 to-sky-50 dark:from-indigo-950/40 dark:via-violet-950/30 dark:to-slate-900 border border-indigo-200 dark:border-indigo-800/60">
               <div className="space-y-0.5">
@@ -617,12 +617,12 @@ const TaskCreateEdit = () => {
             </div>
           )}
 
-          {/* Coding IDE Problem Configuration */}
+          {/* SaRu IDE Problem Configuration */}
           {formData.taskType === 'coding' && (
             <div className="p-5 rounded-2xl bg-indigo-50/50 dark:bg-indigo-950/20 border border-indigo-200 dark:border-indigo-800/60 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-black text-indigo-900 dark:text-indigo-200 flex items-center gap-2">
-                  <Code2 size={16} /> Coding IDE Spec, Test Cases &amp; SaRu AI Complexity Targets
+                  <Code2 size={16} /> SaRu IDE Spec, Test Cases &amp; SaRu AI Complexity Targets
                 </h3>
                 <div className="flex items-center gap-2 flex-wrap">
                   {!isEditMode && (
@@ -1144,7 +1144,7 @@ const TaskCreateEdit = () => {
                 : '';
               Swal.fire({
                 icon: 'success',
-                title: isDraft ? 'Saved Coding Drafts!' : 'Coding IDE Tasks Assigned!',
+                title: isDraft ? 'Saved Coding Drafts!' : 'SaRu IDE Tasks Assigned!',
                 text: `${createdCount} coding question(s) ${isDraft ? 'saved to Drafts' : 'published & assigned'}.${autoText}`,
                 confirmButtonColor: '#4f46e5'
               });

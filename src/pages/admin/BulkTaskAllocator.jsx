@@ -982,7 +982,7 @@ const BulkTaskAllocator = () => {
                       <option value="text">Text</option>
                       <option value="link">Link</option>
                       <option value="file">File</option>
-                      <option value="coding">Coding IDE</option>
+                      <option value="coding">SaRu IDE</option>
                     </select>
                   </div>
                   <div className="md:col-span-1">

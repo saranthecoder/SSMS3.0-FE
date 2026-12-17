@@ -232,32 +232,111 @@ export const JAVA_EMMET_SNIPPETS = [
     detail: 'Emmet: Collections.sort(list);',
     documentation: 'Sort a List ascending.',
     insertText: 'Collections.sort(${1:list});'
+  },
+  {
+    label: 'pqmax',
+    detail: 'Emmet: Max-Heap PriorityQueue',
+    documentation: 'Create a Max-Heap PriorityQueue (largest element on top).',
+    insertText: 'PriorityQueue<${1:Integer}> ${2:pq} = new PriorityQueue<>(Collections.reverseOrder());'
+  },
+  {
+    label: 'treemap',
+    detail: 'Emmet: TreeMap<K, V> sorted map',
+    documentation: 'Create an ordered O(log N) TreeMap.',
+    insertText: 'TreeMap<${1:Integer}, ${2:Integer}> ${3:tm} = new TreeMap<>();'
+  },
+  {
+    label: 'treeset',
+    detail: 'Emmet: TreeSet<T> sorted set',
+    documentation: 'Create an ordered O(log N) TreeSet.',
+    insertText: 'TreeSet<${1:Integer}> ${2:ts} = new TreeSet<>();'
+  },
+  {
+    label: 'bigint',
+    detail: 'Emmet: BigInteger variable',
+    documentation: 'Create an arbitrary-precision BigInteger.',
+    insertText: 'BigInteger ${1:bi} = BigInteger.valueOf(${2:0});'
+  },
+  {
+    label: 'adjlist',
+    detail: 'Emmet: Graph adjacency list',
+    documentation: 'Initialize List<List<Integer>> adjacency list for n vertices.',
+    insertText: 'List<List<Integer>> ${1:adj} = new ArrayList<>();\nfor (int i = 0; i < ${2:n}; i++) {\n\t${1:adj}.add(new ArrayList<>());\n}'
+  },
+  {
+    label: 'twoarr',
+    detail: 'Emmet: Read 2 arrays line-by-line (no n)',
+    documentation: 'Reads two space-separated arrays from Line 1 & Line 2 without size n.',
+    insertText: 'Scanner s1 = new Scanner(sc.nextLine());\nList<Integer> ${1:a} = new ArrayList<>();\nwhile (s1.hasNextInt()) ${1:a}.add(s1.nextInt());\nScanner s2 = new Scanner(sc.nextLine());\nList<Integer> ${2:b} = new ArrayList<>();\nwhile (s2.hasNextInt()) ${2:b}.add(s2.nextInt());'
+  },
+  {
+    label: 'matrixdyn',
+    detail: 'Emmet: Read 2D matrix dynamically (no r, c)',
+    documentation: 'Reads all matrix rows line-by-line from STDIN.',
+    insertText: 'List<int[]> ${1:rows} = new ArrayList<>();\nwhile (sc.hasNextLine()) {\n\tString ln = sc.nextLine().trim();\n\tif (ln.isEmpty()) continue;\n\tScanner ls = new Scanner(ln);\n\tList<Integer> r = new ArrayList<>();\n\twhile (ls.hasNextInt()) r.add(ls.nextInt());\n\t${1:rows}.add(r.stream().mapToInt(i -> i).toArray());\n}'
+  },
+  {
+    label: 'binsearch',
+    detail: 'Emmet: Binary Search template',
+    documentation: 'Standard O(log N) binary search over sorted int[] array.',
+    insertText: 'int lo = 0, hi = ${1:arr}.length - 1, ans = -1;\nwhile (lo <= hi) {\n\tint mid = lo + (hi - lo) / 2;\n\tif (${1:arr}[mid] == ${2:target}) { ans = mid; break; }\n\telse if (${1:arr}[mid] < ${2:target}) lo = mid + 1;\n\telse hi = mid - 1;\n}'
+  },
+  {
+    label: 'bfs',
+    detail: 'Emmet: BFS Graph Traversal',
+    documentation: 'Breadth-First Search using ArrayDeque queue.',
+    insertText: 'Queue<Integer> q = new ArrayDeque<>();\nboolean[] vis = new boolean[${1:n}];\nq.offer(${2:start});\nvis[${2:start}] = true;\nwhile (!q.isEmpty()) {\n\tint u = q.poll();\n\tfor (int v : ${3:adj}.get(u)) {\n\t\tif (!vis[v]) { vis[v] = true; q.offer(v); }\n\t}\n}'
+  },
+  {
+    label: 'pair',
+    detail: 'Emmet: static class Pair helper',
+    documentation: 'Declare a static Pair(first, second) DSA helper class.',
+    insertText: 'static class Pair {\n\tint first, second;\n\tPair(int first, int second) { this.first = first; this.second = second; }\n}'
+  },
+  {
+    label: 'treenode',
+    detail: 'Emmet: static class TreeNode',
+    documentation: 'Declare a binary tree TreeNode helper class.',
+    insertText: 'static class TreeNode {\n\tint val;\n\tTreeNode left, right;\n\tTreeNode(int val) { this.val = val; }\n}'
+  },
+  {
+    label: 'listnode',
+    detail: 'Emmet: static class ListNode',
+    documentation: 'Declare a singly linked list ListNode helper class.',
+    insertText: 'static class ListNode {\n\tint val;\n\tListNode next;\n\tListNode(int val) { this.val = val; }\n}'
   }
 ];
 
 const STATIC_MEMBER_MAP = {
   Arrays: [
     ['sort', 'sort(${1:arr})', 'void — Sorts array ascending in O(N log N)'],
+    ['sort(range)', 'sort(${1:arr}, ${2:fromIndex}, ${3:toIndex})', 'void — Sorts subarray [fromIndex, toIndex)'],
+    ['sort(cmp)', 'sort(${1:arr}, ${2:Comparator})', 'void — Sorts object array with custom comparator'],
     ['fill', 'fill(${1:arr}, ${2:val})', 'void — Fills array with constant value'],
     ['copyOf', 'copyOf(${1:arr}, ${2:newLength})', 'T[] — Returns resized copy of array'],
     ['copyOfRange', 'copyOfRange(${1:arr}, ${2:from}, ${3:to})', 'T[] — Slice subarray [from, to)'],
     ['binarySearch', 'binarySearch(${1:arr}, ${2:key})', 'int — Binary search sorted array'],
     ['asList', 'asList(${1:elements})', 'List<T> — Fixed-size list backed by array'],
     ['equals', 'equals(${1:a}, ${2:b})', 'boolean — Element-wise array equality'],
+    ['mismatch', 'mismatch(${1:a}, ${2:b})', 'int — First index where arrays differ (-1 if equal)'],
     ['toString', 'toString(${1:arr})', 'String — Printable array string'],
     ['deepToString', 'deepToString(${1:matrix})', 'String — Printable 2D/nested array'],
-    ['stream', 'stream(${1:arr})', 'IntStream/Stream — Stream over array']
+    ['stream', 'stream(${1:arr})', 'IntStream/Stream — Stream over array (supports .sum(), .max(), .min())']
   ],
   Collections: [
     ['sort', 'sort(${1:list})', 'void — Sorts list in natural order'],
+    ['sort(cmp)', 'sort(${1:list}, ${2:Collections.reverseOrder()})', 'void — Sorts list with comparator'],
     ['reverse', 'reverse(${1:list})', 'void — Reverses list in-place'],
     ['reverseOrder', 'reverseOrder()', 'Comparator — Descending comparator'],
     ['min', 'min(${1:coll})', 'T — Minimum element'],
     ['max', 'max(${1:coll})', 'T — Maximum element'],
     ['frequency', 'frequency(${1:coll}, ${2:obj})', 'int — Count occurrences'],
     ['swap', 'swap(${1:list}, ${2:i}, ${3:j})', 'void — Swap two indices in list'],
+    ['rotate', 'rotate(${1:list}, ${2:distance})', 'void — Rotate elements cyclically'],
+    ['disjoint', 'disjoint(${1:c1}, ${2:c2})', 'boolean — True if collections share no elements'],
     ['binarySearch', 'binarySearch(${1:list}, ${2:key})', 'int — Binary search sorted list'],
-    ['fill', 'fill(${1:list}, ${2:val})', 'void — Replace all elements']
+    ['fill', 'fill(${1:list}, ${2:val})', 'void — Replace all elements'],
+    ['nCopies', 'nCopies(${1:n}, ${2:val})', 'List<T> — Immutable list of n copies']
   ],
   Math: [
     ['max', 'max(${1:a}, ${2:b})', 'Returns greater of two numbers'],
@@ -269,6 +348,10 @@ const STATIC_MEMBER_MAP = {
     ['floor', 'floor(${1:x})', 'double — Largest integer <= x'],
     ['ceil', 'ceil(${1:x})', 'double — Smallest integer >= x'],
     ['round', 'round(${1:x})', 'long/int — Nearest integer'],
+    ['signum', 'signum(${1:x})', 'double/float — Sign (-1, 0, or 1)'],
+    ['hypot', 'hypot(${1:x}, ${2:y})', 'double — sqrt(x^2 + y^2) without overflow'],
+    ['addExact', 'addExact(${1:x}, ${2:y})', 'int/long — Sum throwing ArithmeticException on overflow'],
+    ['multiplyExact', 'multiplyExact(${1:x}, ${2:y})', 'int/long — Product checking overflow'],
     ['log', 'log(${1:x})', 'double — Natural logarithm'],
     ['log10', 'log10(${1:x})', 'double — Base-10 logarithm'],
     ['PI', 'PI', 'double — 3.141592653589793']
@@ -321,7 +404,35 @@ const STATIC_MEMBER_MAP = {
   String: [
     ['valueOf', 'valueOf(${1:val})', 'String — Convert value to String'],
     ['join', 'join("${1:, }", ${2:elements})', 'String — Join elements with delimiter'],
-    ['format', 'format("${1:%s}", ${2:arg})', 'String — Format string']
+    ['format', 'format("${1:%s}", ${2:arg})', 'String — Format string'],
+    ['copyValueOf', 'copyValueOf(${1:charArr})', 'String — Build String from char[]']
+  ],
+  Double: [
+    ['parseDouble', 'parseDouble(${1:s})', 'double — Parse decimal string to double'],
+    ['valueOf', 'valueOf(${1:s})', 'Double — Boxed Double from String/double'],
+    ['compare', 'compare(${1:a}, ${2:b})', 'int — Safe floating-point comparison'],
+    ['isNaN', 'isNaN(${1:v})', 'boolean — True if Not-a-Number'],
+    ['isFinite', 'isFinite(${1:v})', 'boolean — True if finite'],
+    ['MAX_VALUE', 'MAX_VALUE', 'double — Largest positive finite value']
+  ],
+  Boolean: [
+    ['parseBoolean', 'parseBoolean(${1:s})', 'boolean — True if string equalsIgnoreCase("true")'],
+    ['valueOf', 'valueOf(${1:s})', 'Boolean — Boxed Boolean'],
+    ['compare', 'compare(${1:a}, ${2:b})', 'int — Compare two booleans'],
+    ['TRUE', 'TRUE', 'Boolean — Canonical TRUE object'],
+    ['FALSE', 'FALSE', 'Boolean — Canonical FALSE object']
+  ],
+  BigInteger: [
+    ['valueOf', 'valueOf(${1:longVal})', 'BigInteger — Create BigInteger from long'],
+    ['ZERO', 'ZERO', 'BigInteger — Constant 0'],
+    ['ONE', 'ONE', 'BigInteger — Constant 1'],
+    ['TEN', 'TEN', 'BigInteger — Constant 10']
+  ],
+  Objects: [
+    ['equals', 'equals(${1:a}, ${2:b})', 'boolean — Null-safe object equality'],
+    ['hash', 'hash(${1:values})', 'int — Generate combined hash code'],
+    ['isNull', 'isNull(${1:obj})', 'boolean — Null check predicate'],
+    ['nonNull', 'nonNull(${1:obj})', 'boolean — Non-null check predicate']
   ]
 };
 
@@ -330,10 +441,15 @@ const INSTANCE_TYPE_METHODS = {
     ['nextInt', 'nextInt()', 'int — Read next integer'],
     ['nextLong', 'nextLong()', 'long — Read next long'],
     ['nextDouble', 'nextDouble()', 'double — Read next double'],
+    ['nextFloat', 'nextFloat()', 'float — Read next float'],
     ['next', 'next()', 'String — Read next word token'],
     ['nextLine', 'nextLine()', 'String — Read rest of current line'],
     ['hasNext', 'hasNext()', 'boolean — True if another token exists'],
     ['hasNextInt', 'hasNextInt()', 'boolean — True if next token is an int'],
+    ['hasNextLong', 'hasNextLong()', 'boolean — True if next token is a long'],
+    ['hasNextDouble', 'hasNextDouble()', 'boolean — True if next token is a double'],
+    ['hasNextLine', 'hasNextLine()', 'boolean — True if another line exists'],
+    ['useDelimiter', 'useDelimiter("${1:\\\\s+}")', 'Scanner — Set custom token delimiter'],
     ['close', 'close()', 'void — Close scanner']
   ],
   BufferedReader: [
@@ -350,22 +466,29 @@ const INSTANCE_TYPE_METHODS = {
   String: [
     ['length', 'length()', 'int — Length of string'],
     ['charAt', 'charAt(${1:i})', 'char — Character at index i'],
+    ['substring(start)', 'substring(${1:start})', 'String — Substring from start to end'],
     ['substring', 'substring(${1:start}, ${2:end})', 'String — Substring [start, end)'],
     ['indexOf', 'indexOf(${1:str})', 'int — First index of match (-1 if none)'],
+    ['indexOf(from)', 'indexOf(${1:str}, ${2:fromIndex})', 'int — First match starting at index'],
     ['lastIndexOf', 'lastIndexOf(${1:str})', 'int — Last index of match'],
     ['contains', 'contains(${1:seq})', 'boolean — Substring check'],
     ['equals', 'equals(${1:other})', 'boolean — Value equality check'],
     ['equalsIgnoreCase', 'equalsIgnoreCase(${1:other})', 'boolean — Case-insensitive equality'],
     ['compareTo', 'compareTo(${1:other})', 'int — Lexicographical comparison'],
+    ['compareToIgnoreCase', 'compareToIgnoreCase(${1:other})', 'int — Case-insensitive comparison'],
     ['toCharArray', 'toCharArray()', 'char[] — Convert string to char array'],
     ['split', 'split("${1:\\\\s+}")', 'String[] — Split by regex'],
     ['trim', 'trim()', 'String — Strip leading/trailing ASCII whitespace'],
     ['strip', 'strip()', 'String — Strip Unicode whitespace (Java 11+)'],
+    ['repeat', 'repeat(${1:count})', 'String — Repeat string count times (Java 11+)'],
     ['toLowerCase', 'toLowerCase()', 'String — Lowercase copy'],
     ['toUpperCase', 'toUpperCase()', 'String — Uppercase copy'],
     ['replace', 'replace(${1:target}, ${2:replacement})', 'String — Replace characters/substrings'],
+    ['replaceAll', 'replaceAll("${1:regex}", "${2:replacement}")', 'String — Regex replace all matches'],
+    ['matches', 'matches("${1:regex}")', 'boolean — Full regex match'],
     ['startsWith', 'startsWith(${1:prefix})', 'boolean — Prefix check'],
     ['endsWith', 'endsWith(${1:suffix})', 'boolean — Suffix check'],
+    ['chars', 'chars()', 'IntStream — Stream of UTF-16 code units'],
     ['isEmpty', 'isEmpty()', 'boolean — True if length() == 0'],
     ['isBlank', 'isBlank()', 'boolean — True if empty or whitespace only']
   ],
@@ -374,24 +497,35 @@ const INSTANCE_TYPE_METHODS = {
     ['insert', 'insert(${1:offset}, ${2:val})', 'StringBuilder — Insert at offset'],
     ['deleteCharAt', 'deleteCharAt(${1:index})', 'StringBuilder — Remove char at index'],
     ['delete', 'delete(${1:start}, ${2:end})', 'StringBuilder — Remove range [start, end)'],
+    ['replace', 'replace(${1:start}, ${2:end}, ${3:str})', 'StringBuilder — Replace range with str'],
     ['reverse', 'reverse()', 'StringBuilder — Reverse characters in-place'],
     ['charAt', 'charAt(${1:index})', 'char — Character at index'],
     ['setCharAt', 'setCharAt(${1:index}, ${2:ch})', 'void — Mutate character at index'],
+    ['setLength', 'setLength(${1:newLen})', 'void — Truncate or clear builder (setLength(0))'],
+    ['indexOf', 'indexOf(${1:str})', 'int — First match index (-1 if absent)'],
     ['length', 'length()', 'int — Current character length'],
+    ['isEmpty', 'isEmpty()', 'boolean — True if empty (Java 15+)'],
     ['substring', 'substring(${1:start}, ${2:end})', 'String — Extract substring'],
     ['toString', 'toString()', 'String — Final immutable String']
   ],
   List: [
     ['add', 'add(${1:val})', 'boolean — Append element'],
+    ['add(index)', 'add(${1:index}, ${2:val})', 'void — Insert element at index'],
+    ['addAll', 'addAll(${1:collection})', 'boolean — Append all elements'],
     ['get', 'get(${1:index})', 'E — Element at index'],
+    ['getFirst', 'getFirst()', 'E — First element (Java 21)'],
+    ['getLast', 'getLast()', 'E — Last element (Java 21)'],
     ['set', 'set(${1:index}, ${2:val})', 'E — Replace element at index'],
     ['remove', 'remove(${1:indexOrObj})', 'Remove by index or value'],
+    ['removeIf', 'removeIf(${1:x -> condition})', 'boolean — Remove matching elements'],
     ['size', 'size()', 'int — Number of elements'],
     ['isEmpty', 'isEmpty()', 'boolean — Empty check'],
     ['contains', 'contains(${1:val})', 'boolean — Linear search membership'],
+    ['containsAll', 'containsAll(${1:collection})', 'boolean — Subset membership check'],
     ['indexOf', 'indexOf(${1:val})', 'int — Index of first match'],
     ['clear', 'clear()', 'void — Remove all elements'],
-    ['sort', 'sort(${1:null})', 'void — Sort list with comparator or natural order'],
+    ['sort', 'sort(${1:(a, b) -> a - b})', 'void — Sort list with comparator or natural order'],
+    ['reversed', 'reversed()', 'List<E> — Reversed view (Java 21)'],
     ['subList', 'subList(${1:from}, ${2:to})', 'List<E> — View [from, to)'],
     ['toArray', 'toArray()', 'Object[] — Convert to array']
   ],
@@ -412,6 +546,27 @@ const INSTANCE_TYPE_METHODS = {
     ['isEmpty', 'isEmpty()', 'boolean — Empty check'],
     ['clear', 'clear()', 'void — Remove all entries']
   ],
+  TreeMap: [
+    ['firstKey', 'firstKey()', 'K — Smallest key in O(log N)'],
+    ['lastKey', 'lastKey()', 'K — Largest key in O(log N)'],
+    ['floorKey', 'floorKey(${1:key})', 'K — Greatest key <= target (or null)'],
+    ['ceilingKey', 'ceilingKey(${1:key})', 'K — Least key >= target (or null)'],
+    ['lowerKey', 'lowerKey(${1:key})', 'K — Greatest key < target (or null)'],
+    ['higherKey', 'higherKey(${1:key})', 'K — Least key > target (or null)'],
+    ['pollFirstEntry', 'pollFirstEntry()', 'Map.Entry — Remove & return smallest key entry'],
+    ['pollLastEntry', 'pollLastEntry()', 'Map.Entry — Remove & return largest key entry'],
+    ['put', 'put(${1:key}, ${2:val})', 'V — Insert or overwrite key-value'],
+    ['getOrDefault', 'getOrDefault(${1:key}, ${2:defaultVal})', 'V — Get value or default'],
+    ['containsKey', 'containsKey(${1:key})', 'boolean — Key exists check'],
+    ['remove', 'remove(${1:key})', 'V — Remove key'],
+    ['entrySet', 'entrySet()', 'Set<Map.Entry<K,V>> — Sorted entries'],
+    ['size', 'size()', 'int — Entry count']
+  ],
+  MapEntry: [
+    ['getKey', 'getKey()', 'K — Entry key'],
+    ['getValue', 'getValue()', 'V — Entry value'],
+    ['setValue', 'setValue(${1:val})', 'V — Update entry value']
+  ],
   Set: [
     ['add', 'add(${1:val})', 'boolean — Insert if not present'],
     ['remove', 'remove(${1:val})', 'boolean — Remove element'],
@@ -419,7 +574,23 @@ const INSTANCE_TYPE_METHODS = {
     ['size', 'size()', 'int — Element count'],
     ['isEmpty', 'isEmpty()', 'boolean — Empty check'],
     ['clear', 'clear()', 'void — Remove all elements'],
-    ['addAll', 'addAll(${1:other})', 'boolean — Set union']
+    ['addAll', 'addAll(${1:other})', 'boolean — Set union'],
+    ['retainAll', 'retainAll(${1:other})', 'boolean — Set intersection'],
+    ['removeAll', 'removeAll(${1:other})', 'boolean — Set difference']
+  ],
+  TreeSet: [
+    ['first', 'first()', 'E — Smallest element in O(log N)'],
+    ['last', 'last()', 'E — Largest element in O(log N)'],
+    ['floor', 'floor(${1:val})', 'E — Greatest element <= val (or null)'],
+    ['ceiling', 'ceiling(${1:val})', 'E — Least element >= val (or null)'],
+    ['lower', 'lower(${1:val})', 'E — Greatest element < val (or null)'],
+    ['higher', 'higher(${1:val})', 'E — Least element > val (or null)'],
+    ['pollFirst', 'pollFirst()', 'E — Remove & return smallest'],
+    ['pollLast', 'pollLast()', 'E — Remove & return largest'],
+    ['add', 'add(${1:val})', 'boolean — Insert element'],
+    ['contains', 'contains(${1:val})', 'boolean — Membership check'],
+    ['remove', 'remove(${1:val})', 'boolean — Remove element'],
+    ['size', 'size()', 'int — Element count']
   ],
   Deque: [
     ['push', 'push(${1:val})', 'void — Push to stack top'],
@@ -429,9 +600,20 @@ const INSTANCE_TYPE_METHODS = {
     ['poll', 'poll()', 'E — Dequeue head (null if empty)'],
     ['addLast', 'addLast(${1:val})', 'void — Append at tail'],
     ['addFirst', 'addFirst(${1:val})', 'void — Insert at head'],
+    ['peekFirst', 'peekFirst()', 'E — Inspect front without removing'],
+    ['peekLast', 'peekLast()', 'E — Inspect back without removing'],
     ['pollFirst', 'pollFirst()', 'E — Remove head'],
     ['pollLast', 'pollLast()', 'E — Remove tail'],
     ['isEmpty', 'isEmpty()', 'boolean — Empty check'],
+    ['size', 'size()', 'int — Element count']
+  ],
+  Stack: [
+    ['push', 'push(${1:val})', 'E — Push onto stack'],
+    ['pop', 'pop()', 'E — Pop top element'],
+    ['peek', 'peek()', 'E — Peek top without removing'],
+    ['empty', 'empty()', 'boolean — True if stack has no items'],
+    ['isEmpty', 'isEmpty()', 'boolean — Empty check'],
+    ['search', 'search(${1:obj})', 'int — 1-based distance from top (-1 if absent)'],
     ['size', 'size()', 'int — Element count']
   ],
   Queue: [
@@ -439,8 +621,44 @@ const INSTANCE_TYPE_METHODS = {
     ['poll', 'poll()', 'E — Remove & return head (null if empty)'],
     ['peek', 'peek()', 'E — Inspect head without removing'],
     ['add', 'add(${1:val})', 'boolean — Enqueue element'],
+    ['remove', 'remove(${1:obj})', 'boolean — Remove object'],
+    ['contains', 'contains(${1:obj})', 'boolean — Contains check'],
+    ['clear', 'clear()', 'void — Clear queue/heap'],
     ['isEmpty', 'isEmpty()', 'boolean — Empty check'],
     ['size', 'size()', 'int — Element count']
+  ],
+  BigInteger: [
+    ['add', 'add(${1:other})', 'BigInteger — Sum'],
+    ['subtract', 'subtract(${1:other})', 'BigInteger — Difference'],
+    ['multiply', 'multiply(${1:other})', 'BigInteger — Product'],
+    ['divide', 'divide(${1:other})', 'BigInteger — Integer quotient'],
+    ['mod', 'mod(${1:modulus})', 'BigInteger — Non-negative modulo'],
+    ['gcd', 'gcd(${1:other})', 'BigInteger — Greatest common divisor'],
+    ['pow', 'pow(${1:exponent})', 'BigInteger — Power'],
+    ['modPow', 'modPow(${1:exp}, ${2:mod})', 'BigInteger — Modular exponentiation'],
+    ['compareTo', 'compareTo(${1:other})', 'int — Comparison (-1, 0, 1)'],
+    ['intValue', 'intValue()', 'int — Convert to int'],
+    ['longValue', 'longValue()', 'long — Convert to long'],
+    ['toString', 'toString()', 'String — Decimal representation']
+  ],
+  Wrapper: [
+    ['intValue', 'intValue()', 'int — Primitive int value'],
+    ['longValue', 'longValue()', 'long — Primitive long value'],
+    ['doubleValue', 'doubleValue()', 'double — Primitive double value'],
+    ['compareTo', 'compareTo(${1:other})', 'int — Compare wrapped values'],
+    ['equals', 'equals(${1:other})', 'boolean — Value equality check'],
+    ['toString', 'toString()', 'String — String representation']
+  ],
+  IntStream: [
+    ['sum', 'sum()', 'int — Sum of elements'],
+    ['max', 'max()', 'OptionalInt — Maximum element (.getAsInt())'],
+    ['min', 'min()', 'OptionalInt — Minimum element (.getAsInt())'],
+    ['average', 'average()', 'OptionalDouble — Arithmetic mean (.getAsDouble())'],
+    ['count', 'count()', 'long — Number of elements'],
+    ['distinct', 'distinct()', 'IntStream — Unique elements stream'],
+    ['sorted', 'sorted()', 'IntStream — Sorted elements stream'],
+    ['boxed', 'boxed()', 'Stream<Integer> — Box primitives to Integer'],
+    ['toArray', 'toArray()', 'int[] — Collect back to int[]']
   ],
   Array: [
     ['length', 'length', 'int — Fixed length of the array']
@@ -459,17 +677,29 @@ const TYPE_ALIAS_TO_FAMILY = {
   LinkedList: 'List',
   Map: 'Map',
   HashMap: 'Map',
-  TreeMap: 'Map',
   LinkedHashMap: 'Map',
+  TreeMap: 'TreeMap',
+  NavigableMap: 'TreeMap',
+  'Map.Entry': 'MapEntry',
+  Entry: 'MapEntry',
   Set: 'Set',
   HashSet: 'Set',
-  TreeSet: 'Set',
   LinkedHashSet: 'Set',
-  Stack: 'Deque',
+  TreeSet: 'TreeSet',
+  NavigableSet: 'TreeSet',
+  Stack: 'Stack',
   Deque: 'Deque',
   ArrayDeque: 'Deque',
   Queue: 'Queue',
-  PriorityQueue: 'Queue'
+  PriorityQueue: 'Queue',
+  BigInteger: 'BigInteger',
+  BigDecimal: 'BigInteger',
+  Integer: 'Wrapper',
+  Long: 'Wrapper',
+  Double: 'Wrapper',
+  Float: 'Wrapper',
+  Boolean: 'Wrapper',
+  Character: 'Wrapper'
 };
 
 const VAR_NAME_HINTS = {
@@ -487,9 +717,15 @@ const VAR_NAME_HINTS = {
   hm: 'Map',
   mp: 'Map',
   freq: 'Map',
+  tm: 'TreeMap',
+  treemap: 'TreeMap',
+  entry: 'MapEntry',
+  e: 'MapEntry',
   set: 'Set',
   hs: 'Set',
   seen: 'Set',
+  ts: 'TreeSet',
+  treeset: 'TreeSet',
   list: 'List',
   ans: 'List',
   res: 'List',
@@ -497,38 +733,69 @@ const VAR_NAME_HINTS = {
   queue: 'Queue',
   pq: 'Queue',
   heap: 'Queue',
+  bi: 'BigInteger',
   arr: 'Array',
   nums: 'Array'
 };
 
 const JAVA_CLASSES_AND_IMPORTS = [
-  'ArrayList', 'HashMap', 'HashSet', 'TreeMap', 'TreeSet', 'LinkedList',
-  'ArrayDeque', 'PriorityQueue', 'Stack', 'Deque', 'Queue', 'List', 'Map', 'Set',
+  'ArrayList', 'HashMap', 'HashSet', 'TreeMap', 'TreeSet', 'LinkedList', 'LinkedHashMap', 'LinkedHashSet',
+  'ArrayDeque', 'PriorityQueue', 'Stack', 'Deque', 'Queue', 'List', 'Map', 'Set', 'Map.Entry',
   'StringBuilder', 'StringTokenizer', 'BufferedReader', 'InputStreamReader',
-  'Scanner', 'Arrays', 'Collections', 'Math', 'Integer', 'Long', 'Double',
-  'Character', 'String', 'Objects', 'BigInteger'
+  'Scanner', 'Arrays', 'Collections', 'Comparator', 'Math', 'Integer', 'Long', 'Double', 'Boolean',
+  'Character', 'String', 'Objects', 'BigInteger', 'BigDecimal', 'IntStream', 'Collectors'
 ];
 
-const inferReceiverFamily = (codeText, receiverName) => {
-  if (!receiverName) return null;
-  if (STATIC_MEMBER_MAP[receiverName]) return null; // Handled directly by STATIC_MEMBER_MAP
+export const inferChainedCallFamily = (expr = '') => {
+  const clean = String(expr || '').trim();
+  if (!clean) return null;
+  if (/Arrays\.stream\s*\([^)]*\)$/.test(clean)) return 'IntStream';
+  if (/\.chars\s*\(\s*\)$/.test(clean)) return 'IntStream';
+  if (/\.toString\s*\(\s*\)$/.test(clean) || /\.trim\s*\(\s*\)$/.test(clean) || /\.strip\s*\(\s*\)$/.test(clean) || /\bnext(?:Line)?\s*\(\s*\)$/.test(clean) || /\.readLine\s*\(\s*\)$/.test(clean) || /\.nextToken\s*\(\s*\)$/.test(clean)) {
+    return 'String';
+  }
+  if (/\.keySet\s*\(\s*\)$/.test(clean) || /\.entrySet\s*\(\s*\)$/.test(clean)) return 'Set';
+  if (/\.toCharArray\s*\(\s*\)$/.test(clean) || /\.split\s*\([^)]*\)$/.test(clean) || /\.toArray\s*\(\s*\)$/.test(clean)) {
+    return 'Array';
+  }
+  return null;
+};
 
-  // Detect array declarations like `int[] nums` or `char[] chars`
-  const escaped = receiverName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const arrRegex = new RegExp(`\\b(?:int|long|double|float|char|boolean|byte|short|String)\\s*(?:\\[\\s*\\])+\\s*${escaped}\\b`);
+export const inferReceiverFamily = (codeText, receiverName) => {
+  if (!receiverName) return null;
+  const trimmed = String(receiverName).trim();
+  if (STATIC_MEMBER_MAP[trimmed]) return null; // Handled directly by STATIC_MEMBER_MAP
+
+  const chained = inferChainedCallFamily(trimmed);
+  if (chained) return chained;
+
+  const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // Detect array declarations like `int[] nums`, `char[][] grid`, `int nums[]`
+  const arrRegex = new RegExp(`\\b(?:int|long|double|float|char|boolean|byte|short|String|Integer|Long)\\s*(?:\\[\\s*\\])+\\s*${escaped}\\b`);
   if (arrRegex.test(codeText)) return 'Array';
 
-  // Detect typed variable declarations like `Map<Character, Character> map =` or `Scanner sc =`
-  const typeRegex = new RegExp(
-    `\\b(Scanner|BufferedReader|StringTokenizer|StringBuilder|StringBuffer|String|ArrayList|LinkedList|List|HashMap|TreeMap|LinkedHashMap|Map|HashSet|TreeSet|LinkedHashSet|Set|ArrayDeque|Deque|Stack|PriorityQueue|Queue)(?:\\s*<[^;{}]*>)?\\s+${escaped}\\b`
+  // Support Java 10+ `var x = new TreeMap<>();` inference
+  const varNewRegex = new RegExp(`\\bvar\\s+${escaped}\\s*=\\s*new\\s+(ArrayList|LinkedList|HashMap|TreeMap|LinkedHashMap|HashSet|TreeSet|LinkedHashSet|ArrayDeque|PriorityQueue|Stack|StringBuilder|StringBuffer|Scanner|BigInteger|BigDecimal)\\b`);
+  const varNewMatch = codeText.match(varNewRegex);
+  if (varNewMatch && TYPE_ALIAS_TO_FAMILY[varNewMatch[1]]) {
+    return TYPE_ALIAS_TO_FAMILY[varNewMatch[1]];
+  }
+
+  // Detect typed variable declarations, parameters, and enhanced-for loop variables (including Map.Entry)
+  const typeNames = Object.keys(TYPE_ALIAS_TO_FAMILY)
+    .sort((a, b) => b.length - a.length)
+    .map((k) => k.replace('.', '\\.'))
+    .join('|');
+  const declRegex = new RegExp(
+    `\\b(${typeNames})(?:\\s*<[^;{}()]*>)?\\s+(?:[a-zA-Z_][a-zA-Z0-9_]*\\s*,\\s*)*${escaped}\\b`
   );
-  const match = codeText.match(typeRegex);
+  const match = codeText.match(declRegex);
   if (match && TYPE_ALIAS_TO_FAMILY[match[1]]) {
     return TYPE_ALIAS_TO_FAMILY[match[1]];
   }
 
   // Fallback on common variable naming conventions
-  return VAR_NAME_HINTS[receiverName.toLowerCase()] || null;
+  return VAR_NAME_HINTS[trimmed.toLowerCase()] || null;
 };
 
 /**
@@ -550,7 +817,7 @@ export const registerJavaIdeCompletions = (monaco) => {
       };
 
       const linePrefix = model.getLineContent(position.lineNumber).slice(0, position.column - 1);
-      const dotMatch = linePrefix.match(/([a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)?)\.\s*[a-zA-Z0-9_]*$/);
+      const dotMatch = linePrefix.match(/([a-zA-Z_][a-zA-Z0-9_]*(?:\([^)]*\))?(?:\.[a-zA-Z_][a-zA-Z0-9_]*(?:\([^)]*\))?)*)\.\s*[a-zA-Z0-9_]*$/);
 
       // 1. Member / Static Method Completion after '.'
       if (dotMatch) {
@@ -629,3 +896,5 @@ export const registerJavaIdeCompletions = (monaco) => {
     }
   });
 };
+
+export { STATIC_MEMBER_MAP, INSTANCE_TYPE_METHODS };

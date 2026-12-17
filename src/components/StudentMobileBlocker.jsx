@@ -28,7 +28,7 @@ const StudentMobileBlocker = ({ onLogout }) => {
   };
 
   const handleManualRefresh = () => {
-    window.location.reload();
+    setScreenWidth(typeof window !== 'undefined' ? window.innerWidth : 0);
   };
 
   return (

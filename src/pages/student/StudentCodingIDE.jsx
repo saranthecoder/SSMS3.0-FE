@@ -62,7 +62,7 @@ const detectMonacoLanguage = (filename = '') => {
 
 /**
  * Generates tailored STDIN/STDOUT Java 21 guidance from a sample case when available
- * so students know to read with Scanner and PRINT with System.out.println (not `return`).
+ * so students know exactly how to read 1D arrays, two arrays, array+target, 2D matrices, or primitives.
  */
 const buildJavaGuideSnippet = (sampleCase) => {
   const rawIn = String(sampleCase?.input ?? '').trim();
@@ -76,21 +76,34 @@ const buildJavaGuideSnippet = (sampleCase) => {
         .split(/\s+/)
         .filter(Boolean)
     : [];
-  const isBracketArray = /^\s*\[[\s\S]*\]\s*$/.test(rawIn) || /\[[\s\S]*,[\s\S]*\]/.test(rawIn);
   const is2DMatrix = /^\s*\[\s*\[[\s\S]*\]\s*\]\s*$/.test(rawIn);
+  const isTwoArrays = /\[[^\[\]]+\]\s*,?\s*\[[^\[\]]+\]/.test(rawIn);
+  const isArrayPlusTarget = !is2DMatrix && !isTwoArrays && /\[[^\[\]]+\]\s*,?\s*-?\d+/.test(rawIn);
+  const isBracketArray = /^\s*\[[\s\S]*\]\s*$/.test(rawIn) || /\[[\s\S]*,[\s\S]*\]/.test(rawIn);
   const allNumericTokens = normalizedTokens.length > 0 && normalizedTokens.every((t) => /^-?\d+(?:\.\d+)?$/.test(t));
 
   let readExample = 'int a = sc.nextInt();\nint b = sc.nextInt();';
-  let printTarget = 'ans';
+  let inputShapeNote = '';
+  const printTarget = 'ans';
 
   if (is2DMatrix) {
     readExample =
-      'int r = sc.nextInt(), c = sc.nextInt();\n// Or read dynamically per row from STDIN\nList<Integer> nums = new ArrayList<>();\nwhile (sc.hasNextInt()) nums.add(sc.nextInt());';
+      'List<int[]> rows = new ArrayList<>();\nwhile (sc.hasNextLine()) {\n    String ln = sc.nextLine().trim();\n    if (ln.isEmpty()) continue;\n    Scanner ls = new Scanner(ln);\n    List<Integer> r = new ArrayList<>();\n    while (ls.hasNextInt()) r.add(ls.nextInt());\n    rows.add(r.stream().mapToInt(i -> i).toArray());\n}';
+    inputShapeNote = 'No r/c dimensions in STDIN — read rows dynamically line-by-line (not int r = sc.nextInt()).';
+  } else if (isTwoArrays) {
+    readExample =
+      'Scanner s1 = new Scanner(sc.nextLine());\nList<Integer> a = new ArrayList<>();\nwhile (s1.hasNextInt()) a.add(s1.nextInt());\nScanner s2 = new Scanner(sc.nextLine());\nList<Integer> b = new ArrayList<>();\nwhile (s2.hasNextInt()) b.add(s2.nextInt());';
+    inputShapeNote = 'No size n in STDIN — Line 1 is Array 1 and Line 2 is Array 2 (parse each line with new Scanner(sc.nextLine())).';
+  } else if (isArrayPlusTarget) {
+    readExample =
+      'Scanner ls = new Scanner(sc.nextLine());\nList<Integer> list = new ArrayList<>();\nwhile (ls.hasNextInt()) list.add(ls.nextInt());\nint target = sc.nextInt();';
+    inputShapeNote = 'No size n in STDIN — Line 1 is the array and Line 2 is the target/k value.';
   } else if (lines.length === 1 && normalizedTokens.length === 1 && !/^-?\d+$/.test(normalizedTokens[0])) {
     readExample = 'String s = sc.next();';
   } else if (isBracketArray || (lines.length === 1 && allNumericTokens && normalizedTokens.length >= 3)) {
     readExample =
       'List<Integer> list = new ArrayList<>();\nwhile (sc.hasNextInt()) list.add(sc.nextInt());\nint[] arr = list.stream().mapToInt(i -> i).toArray();';
+    inputShapeNote = 'No size n in STDIN — only array elements are passed (use while (sc.hasNextInt()), NOT int n = sc.nextInt()).';
   } else if (lines.length >= 2 && /^-?\d+$/.test(normalizedTokens[0]) && normalizedTokens.length > 2) {
     readExample = 'int n = sc.nextInt();\nint[] nums = new int[n];\nfor (int i = 0; i < n; i++) nums[i] = sc.nextInt();';
   } else if (normalizedTokens.length === 1 && /^-?\d+$/.test(normalizedTokens[0])) {
@@ -101,9 +114,30 @@ const buildJavaGuideSnippet = (sampleCase) => {
 
   return {
     readExample,
-    hasArraySyntax: isBracketArray || (lines.length === 1 && allNumericTokens && normalizedTokens.length >= 3),
+    inputShapeNote,
+    hasArraySyntax: is2DMatrix || isTwoArrays || isArrayPlusTarget || isBracketArray || (lines.length === 1 && allNumericTokens && normalizedTokens.length >= 3),
     printExample: rawOut ? `System.out.println(${printTarget}); // outputs e.g. ${rawOut.split(/\r?\n/)[0].slice(0, 24)}` : `System.out.println(${printTarget});`
   };
+};
+
+const isStockJavaStarter = (content = '') =>
+  /\/\/\s*1\.\s*Read (?:STDIN|test input)/.test(String(content || ''));
+
+const buildTaskAwareJavaStarter = (starterFiles = [], sampleCase = null) => {
+  const guide = buildJavaGuideSnippet(sampleCase);
+  if (!guide.inputShapeNote) return starterFiles;
+  const indentedRead = guide.readExample
+    .split('\n')
+    .map((line) => `        //   ${line}`)
+    .join('\n');
+  const awareContent =
+    `import java.util.*;\n\npublic class Main {\n    public static void main(String[] args) {\n        Scanner sc = new Scanner(System.in);\n        // Input Guide: ${guide.inputShapeNote}\n        // How to read this input in Java:\n${indentedRead}\n        // Print final answer via System.out.println(...) (Emmet: type 'sout' + Tab)\n        \n    }\n}\n`;
+  if (!Array.isArray(starterFiles) || starterFiles.length === 0) {
+    return [{ filename: JAVA_LANG_META.defaultFile, content: awareContent }];
+  }
+  return starterFiles.map((f, idx) =>
+    idx === 0 && isStockJavaStarter(f.content) ? { ...f, content: awareContent } : f
+  );
 };
 
 /**
@@ -155,7 +189,7 @@ const StudentCodingIDE = () => {
   const { taskId } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const { user } = useAuth();
+  const { user, socket, focusModeEnabled } = useAuth();
 
   const [loading, setLoading] = useState(true);
   const [task, setTask] = useState(null);
@@ -216,7 +250,7 @@ const StudentCodingIDE = () => {
   const [showStdinBox, setShowStdinBox] = useState(false);
   const [terminalBusy, setTerminalBusy] = useState(false);
   const [terminalHistory, setTerminalHistory] = useState([
-    { type: 'info', text: 'SRSMS Sandboxed Java 21 Terminal ready. Type "help", "ls", "run", or "javac Main.java && java Main".' }
+    { type: 'info', text: 'SaRu IDE Sandboxed Java 21 Terminal ready. Type "help", "ls", "run", or "javac Main.java && java Main".' }
   ]);
   const [cmdHistory, setCmdHistory] = useState([]);
   const [cmdHistIdx, setCmdHistIdx] = useState(-1);
@@ -232,35 +266,44 @@ const StudentCodingIDE = () => {
 
   const storageKey = `srsms_ide_${user?._id || 'user'}_${taskId}`;
   const isLockedSubmitted = existingSubmission && existingSubmission.status !== 'resubmit';
+  const evalStatus = existingSubmission?.codingResult?.evaluationStatus || 'none';
+  const isQueuedEval = Boolean(
+    isLockedSubmitted &&
+      existingSubmission?.status !== 'graded' &&
+      (evalStatus === 'queued' || evalStatus === 'compiling')
+  );
+  const isEvalFailed = Boolean(
+    isLockedSubmitted && existingSubmission?.status !== 'graded' && evalStatus === 'failed'
+  );
 
-  const returnToStudentPanel = useCallback(async () => {
+  const returnToStudentPanel = useCallback(async ({ notifyOpenerSubmitted = false } = {}) => {
     closingIdeRef.current = true;
     try {
-      if (typeof document !== 'undefined' && document.fullscreenElement && document.exitFullscreen) {
+      if (!focusModeEnabled && typeof document !== 'undefined' && document.fullscreenElement && document.exitFullscreen) {
         await document.exitFullscreen().catch(() => {});
       }
     } catch {}
-    const hasOpener = Boolean(window.opener && !window.opener.closed);
+    if (notifyOpenerSubmitted) {
+      try {
+        localStorage.setItem('ssms_coding_submitted_at', `${taskId}:${Date.now()}`);
+      } catch { /* ignore storage error */ }
+    }
+    const openedSameTab = Boolean(location.state?.openedSameTab || location.state?.from);
+    const hasOpener = !openedSameTab && Boolean(window.opener && !window.opener.closed);
     if (hasOpener) {
       try {
         window.opener.focus();
       } catch {}
-    }
-    window.close();
-    if (!hasOpener) {
-      setTimeout(() => {
-        if (!window.closed) {
-          navigate(location.state?.from || '/student/tasks', { replace: true });
-        }
-      }, 150);
-    } else {
+      window.close();
       setTimeout(() => {
         if (!window.closed) {
           navigate(location.state?.from || '/student/tasks', { replace: true });
         }
       }, 300);
+      return;
     }
-  }, [navigate, location.state]);
+    navigate(location.state?.from || '/student/tasks', { replace: true });
+  }, [navigate, location.state, taskId, focusModeEnabled]);
 
   const enterFullscreenMode = useCallback(async () => {
     if (typeof document === 'undefined') return false;
@@ -318,7 +361,7 @@ const StudentCodingIDE = () => {
         return;
       }
 
-      if (!hasEnteredFullscreenRef.current || closingIdeRef.current || isLockedSubmitted || fullscreenExitSwalOpenRef.current) {
+      if (focusModeEnabled || !hasEnteredFullscreenRef.current || closingIdeRef.current || isLockedSubmitted || fullscreenExitSwalOpenRef.current) {
         return;
       }
 
@@ -330,7 +373,7 @@ const StudentCodingIDE = () => {
         icon: 'warning',
         title: 'Exiting Full-Screen Will Close Your IDE',
         html: `<div class="text-left text-xs space-y-2">
-          <p><b>Warning:</b> You left full-screen mode. Exiting full-screen will close your Coding IDE and return you to the normal Student Panel.</p>
+          <p><b>Warning:</b> You left full-screen mode. Exiting full-screen will close your SaRu IDE and return you to the normal Student Panel.</p>
           <p class="font-semibold text-rose-600">Closing IDE &amp; returning to Student Panel in <span id="fs-exit-countdown">${secsLeft}</span>s...</p>
           <p class="text-slate-500">Your typed code is auto-saved locally in this browser.</p>
         </div>`,
@@ -367,7 +410,7 @@ const StudentCodingIDE = () => {
     return () => {
       document.removeEventListener('fullscreenchange', onFullscreenChange);
     };
-  }, [loading, task?._id, isLockedSubmitted, user?.role, enterFullscreenMode, returnToStudentPanel]);
+  }, [loading, task?._id, isLockedSubmitted, user?.role, focusModeEnabled, enterFullscreenMode, returnToStudentPanel]);
 
   useEffect(() => {
     const goOnline = () => {
@@ -391,11 +434,39 @@ const StudentCodingIDE = () => {
     return () => clearInterval(id);
   }, [task?.dueDate, isLockedSubmitted]);
 
-  const triggerPasteWarning = useCallback((reason = 'Copy/Paste & Drop are disabled inside the Coding IDE — type everything yourself.') => {
+  const triggerPasteWarning = useCallback((reason = 'Copy/Paste & Drop are disabled inside SaRu IDE — type everything yourself.') => {
     setPasteBlockedCount((c) => c + 1);
     setPasteAlert(reason);
     setTimeout(() => setPasteAlert(''), 3200);
   }, []);
+
+  useEffect(() => {
+    if (!socket || !taskId) return undefined;
+    const onTaskGraded = async (data) => {
+      if (String(data?.taskId) !== String(taskId)) return;
+      try {
+        const subId = existingSubmission?._id || data?.submissionId;
+        if (!subId) return;
+        const detailRes = await axios.get(`/submissions/${subId}`);
+        setExistingSubmission(detailRes.data);
+        setExistingGrade(detailRes.data?.grade || null);
+        if (detailRes.data?.codingResult?.saruComplexity) {
+          setSaruAnalysis(detailRes.data.codingResult.saruComplexity);
+        }
+        const restoredReport = buildSavedExecReport(
+          detailRes.data?.codingResult,
+          Array.isArray(task?.codingSpec?.testCases) ? task.codingSpec.testCases : []
+        );
+        if (restoredReport) setExecReport(restoredReport);
+      } catch {
+        // Ignore transient refresh failure; notification already alerts student
+      }
+    };
+    socket.on('task-graded', onTaskGraded);
+    return () => {
+      socket.off('task-graded', onTaskGraded);
+    };
+  }, [socket, taskId, existingSubmission?._id, task]);
 
   useEffect(() => {
     const load = async () => {
@@ -438,10 +509,13 @@ const StudentCodingIDE = () => {
         }
 
         const spec = t?.codingSpec || {};
-        const javaStarters = filterJavaWorkspaceFiles(spec.starterFiles);
-        const starter = javaStarters.length > 0
-          ? javaStarters
-          : [{ filename: JAVA_LANG_META.defaultFile, content: DEFAULT_JAVA_TEMPLATE }];
+        const rawJavaStarters = filterJavaWorkspaceFiles(spec.starterFiles);
+        const starter = buildTaskAwareJavaStarter(
+          rawJavaStarters.length > 0
+            ? rawJavaStarters
+            : [{ filename: JAVA_LANG_META.defaultFile, content: DEFAULT_JAVA_TEMPLATE }],
+          spec.testCases?.[0] || null
+        );
 
         // Restore local Java draft if any (drop stale non-Java tabs like main.py)
         try {
@@ -476,8 +550,8 @@ const StudentCodingIDE = () => {
           setShowStdinBox(true);
         }
       } catch (err) {
-        Swal.fire('Unable to Open Coding IDE', err.response?.data?.message || 'Task unavailable.', 'error');
-        navigate('/student/tasks');
+        await Swal.fire('Unable to Open SaRu IDE', err.response?.data?.message || 'Task unavailable.', 'error');
+        await returnToStudentPanel();
       } finally {
         setLoading(false);
         setTimeout(() => { skipPasteDetectionRef.current = false; }, 120);
@@ -564,16 +638,16 @@ const StudentCodingIDE = () => {
 
     // Block Ctrl/Cmd + V, Ctrl/Cmd + C, Ctrl/Cmd + X, Shift + Insert inside Monaco
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyV, () => {
-      triggerPasteWarning('Paste (Ctrl/Cmd+V) is disabled in SRSMS Coding IDE.');
+      triggerPasteWarning('Paste (Ctrl/Cmd+V) is disabled in SaRu IDE.');
     });
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyC, () => {
-      triggerPasteWarning('Copy (Ctrl/Cmd+C) is disabled in SRSMS Coding IDE.');
+      triggerPasteWarning('Copy (Ctrl/Cmd+C) is disabled in SaRu IDE.');
     });
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyX, () => {
-      triggerPasteWarning('Cut (Ctrl/Cmd+X) is disabled in SRSMS Coding IDE.');
+      triggerPasteWarning('Cut (Ctrl/Cmd+X) is disabled in SaRu IDE.');
     });
     editor.addCommand(monaco.KeyMod.Shift | monaco.KeyCode.Insert, () => {
-      triggerPasteWarning('Paste shortcut is disabled in SRSMS Coding IDE.');
+      triggerPasteWarning('Paste shortcut is disabled in SaRu IDE.');
     });
 
     // Catch any browser/IME paste event that reaches Monaco & revert multi-char paste
@@ -600,6 +674,7 @@ const StudentCodingIDE = () => {
       setBottomTab('testcases');
     }
 
+    const offerQueueSubmit = action === 'run' && !info.isUserCodeIssue && !isLockedSubmitted;
     const stepsHtml = info.steps
       .map((s, idx) => `<li style="margin-bottom:4px;"><b>${idx + 1}.</b> ${s}</li>`)
       .join('');
@@ -610,16 +685,24 @@ const StudentCodingIDE = () => {
       html: `<div class="text-left text-xs space-y-2.5">
         ${!info.isUserCodeIssue ? `<div style="padding:6px 10px;border-radius:8px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;font-weight:700;">Good news: This is NOT a runtime or compile bug in your Java code, and your code stays auto-saved here.</div>` : ''}
         <p style="line-height:1.5;">${info.explanation}</p>
+        ${offerQueueSubmit ? `<div style="padding:6px 10px;border-radius:8px;background:#eef2ff;border:1px solid #c7d2fe;color:#3730a3;font-weight:600;">Tip: You don't have to wait for the compiler queue — click <b>Submit to SaRu IDE Queue</b> to lock your submission on time and get notified once graded.</div>` : ''}
         <div style="padding:8px 10px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0;">
           <p style="font-weight:700;margin-bottom:4px;color:#0f172a;">What to do next:</p>
           <ol style="margin:0;padding-left:0;list-style:none;color:#334155;">${stepsHtml}</ol>
         </div>
       </div>`,
       confirmButtonText: info.retryable && retryFn ? `Retry ${action === 'submit' ? 'Submit' : 'Run Tests'}` : 'OK',
+      showDenyButton: offerQueueSubmit,
+      denyButtonText: 'Submit to SaRu IDE Queue',
+      denyButtonColor: '#10b981',
       showCancelButton: Boolean(info.retryable && retryFn),
       cancelButtonText: 'Close',
       confirmButtonColor: info.retryable ? '#007acc' : '#475569'
     }).then((res) => {
+      if (res.isDenied && offerQueueSubmit) {
+        handleSubmitSolution('queue');
+        return;
+      }
       if (res.isConfirmed && info.retryable && retryFn) {
         retryFn();
       }
@@ -961,20 +1044,52 @@ const StudentCodingIDE = () => {
     }
   };
 
-  const handleSubmitSolution = async () => {
+  const handleSubmitSolution = async (submitMode = null) => {
     if (isLockedSubmitted || submitting || runningTests) return;
-    const confirm = await Swal.fire({
-      icon: 'question',
-      title: 'Submit & Auto-Grade via SaRu AI?',
-      html: `<div class="text-left text-xs space-y-1.5">
-        <p>Your code will be compiled and tested against <b>all Sample &amp; Hidden Test Cases</b> on the server.</p>
-        <p><b>SaRu AI</b> will calculate Time &amp; Space Complexity and award marks directly proportional to passed test cases.</p>
-      </div>`,
-      showCancelButton: true,
-      confirmButtonText: 'Run All Tests & Submit',
-      confirmButtonColor: '#10b981'
-    });
-    if (!confirm.isConfirmed) return;
+
+    const expectedTotal = allSpecCases.length > 0 ? allSpecCases.length : 1;
+    const workspaceKey = `${taskId}:${language}:${activeFile.filename}:${JSON.stringify(files)}`;
+    let matchedRun =
+      lastRunMetaRef.current?.workspaceKey === workspaceKey && lastRunMetaRef.current?.execProofToken
+        ? lastRunMetaRef.current
+        : null;
+    const usedCachedRun = Boolean(matchedRun);
+    let verifiedPassedCount = execReport?.passedCount;
+    let verifiedTotalCount = expectedTotal;
+
+    let useAsyncQueue = submitMode === 'queue';
+    if (!useAsyncQueue) {
+      if (matchedRun) {
+        const confirm = await Swal.fire({
+          icon: 'question',
+          title: 'Submit & Auto-Grade via SaRu IDE?',
+          html: `<div class="text-left text-xs space-y-1.5">
+            <p>Your unchanged code already passed <b>Run Tests</b> and will be graded &amp; finalized immediately by <b>SaRu AI</b>.</p>
+          </div>`,
+          showCancelButton: true,
+          confirmButtonText: 'Submit & Post Marks',
+          confirmButtonColor: '#10b981'
+        });
+        if (!confirm.isConfirmed) return;
+      } else {
+        const confirm = await Swal.fire({
+          icon: 'question',
+          title: 'Submit to SaRu IDE Queue (No Wait)?',
+          html: `<div class="text-left text-xs space-y-2">
+            <p><b>Submit Now (Recommended before deadline):</b> Locks your submission timestamp <b>immediately</b> without waiting on compiler queues. <b>SaRu IDE</b> compiles &amp; grades all ${expectedTotal} test cases in the background and notifies you once marks &amp; Coins/XP are posted.</p>
+            <p class="text-slate-500">Or choose <b>Run All Tests First &amp; Wait</b> to watch every test case execute live before closing.</p>
+          </div>`,
+          showCancelButton: true,
+          showDenyButton: true,
+          confirmButtonText: 'Submit Now (Grade Later)',
+          denyButtonText: 'Run All Tests First & Wait',
+          confirmButtonColor: '#10b981',
+          denyButtonColor: '#007acc'
+        });
+        if (!confirm.isConfirmed && !confirm.isDenied) return;
+        useAsyncQueue = Boolean(confirm.isConfirmed);
+      }
+    }
 
     try {
       setIdeErrorBanner(null);
@@ -982,17 +1097,46 @@ const StudentCodingIDE = () => {
       setBottomTab('testcases');
       setSelectedCaseIdx(0);
 
-      const expectedTotal = allSpecCases.length > 0 ? allSpecCases.length : 1;
-      const workspaceKey = `${taskId}:${language}:${activeFile.filename}:${JSON.stringify(files)}`;
-      let matchedRun =
-        lastRunMetaRef.current?.workspaceKey === workspaceKey && lastRunMetaRef.current?.execProofToken
-          ? lastRunMetaRef.current
-          : null;
-      let usedCachedRun = Boolean(matchedRun);
-      let verifiedPassedCount = execReport?.passedCount;
-      let verifiedTotalCount = expectedTotal;
+      if (useAsyncQueue) {
+        setSubmitProgress({ step: 'queueing', totalCount: expectedTotal, usedCachedRun: false });
+        const { data } = await axios.post(
+          '/submissions/coding',
+          {
+            taskId,
+            files,
+            language,
+            entryFile: activeFile.filename,
+            antiCheat: { keystrokeCount, pasteBlockedCount, runCount },
+            asyncQueue: true
+          },
+          { timeout: 30000, _skipOutagePopup: true }
+        );
 
-      // If student hasn't run unchanged code yet, stream test cases 1..N live during Step 1 before saving submission
+        setSubmitProgress(null);
+        try { localStorage.removeItem(storageKey); } catch { /* ignore storage error */ }
+        if (data?.submission) setExistingSubmission(data.submission);
+        if (data?.saruComplexity) setSaruAnalysis(data.saruComplexity);
+
+        await Swal.fire({
+          icon: 'success',
+          title: 'Submitted! SaRu IDE Grading in Background',
+          html: `<div class="text-left text-xs space-y-1.5">
+            <p><b>Status:</b> Submission locked on time &amp; queued for background evaluation (${expectedTotal} test cases).</p>
+            <p><b>Estimated Complexity:</b> TC ${data?.saruComplexity?.timeComplexity || '—'} • SC ${data?.saruComplexity?.spaceComplexity || '—'}</p>
+            <p><b>Notification:</b> Your final marks, hidden test case breakdown &amp; Coins/XP will pop up automatically once SaRu IDE finishes grading.</p>
+            <p style="margin-top:8px;color:#059669;font-weight:700;">Returning to Student Panel so you can continue next tasks...</p>
+          </div>`,
+          timer: 2600,
+          timerProgressBar: true,
+          confirmButtonText: 'Back to Panel',
+          confirmButtonColor: '#10b981'
+        });
+
+        await returnToStudentPanel({ notifyOpenerSubmitted: true });
+        return;
+      }
+
+      // If student chose "Run All Tests First & Wait" without a cached Run, stream test cases 1..N live
       if (!matchedRun) {
         setSubmitProgress({ step: 'testing', totalCount: expectedTotal, usedCachedRun: false });
         const streamRes = await executeWorkspaceStream();
@@ -1026,6 +1170,7 @@ const StudentCodingIDE = () => {
           language,
           entryFile: activeFile.filename,
           antiCheat: { keystrokeCount, pasteBlockedCount, runCount },
+          asyncQueue: false,
           ...(matchedRun?.execProofToken ? { execProofToken: matchedRun.execProofToken } : {})
         },
         {
@@ -1078,39 +1223,14 @@ const StudentCodingIDE = () => {
         confirmButtonColor: '#10b981'
       });
 
-      // Exit full-screen & signal Student Panel tab cleanly without firing exit-fullscreen warning
-      closingIdeRef.current = true;
-      try {
-        if (typeof document !== 'undefined' && document.fullscreenElement && document.exitFullscreen) {
-          await document.exitFullscreen().catch(() => {});
-        }
-      } catch {}
-      const hasOpener = Boolean(window.opener && !window.opener.closed);
-      try {
-        localStorage.setItem('ssms_coding_submitted_at', `${taskId}:${Date.now()}`);
-      } catch { /* ignore storage error */ }
-      if (hasOpener) {
-        try {
-          window.opener.focus();
-        } catch { /* ignore cross-window focus error */ }
-      }
-
-      window.close();
-      // Only fall back to route navigation when opened directly without a Student Panel opener tab
-      if (!hasOpener) {
-        setTimeout(() => {
-          if (!window.closed) {
-            navigate(location.state?.from || '/student/tasks', { replace: true });
-          }
-        }, 150);
-      }
+      await returnToStudentPanel({ notifyOpenerSubmitted: true });
     } catch (err) {
       setRunProgress(null);
       if (err.response?.data?.compileError) {
         setExecReport({ compiled: false, compileError: err.response.data.compileError, results: [] });
         setBottomTab('testcases');
       }
-      showClassifiedIdeError(err, 'submit', handleSubmitSolution);
+      showClassifiedIdeError(err, 'submit', () => handleSubmitSolution(submitMode));
     } finally {
       setSubmitting(false);
       setSubmitProgress(null);
@@ -1125,7 +1245,7 @@ const StudentCodingIDE = () => {
         }`}
       >
         <Loader2 size={32} className="animate-spin text-[#007acc]" />
-        <p className="text-sm font-semibold">Booting VS Code Integrated Java IDE...</p>
+        <p className="text-sm font-semibold">Booting SaRu IDE (Java 21)...</p>
       </div>
     );
   }
@@ -1233,21 +1353,21 @@ const StudentCodingIDE = () => {
         if (!isLockedSubmitted) {
           e.preventDefault();
           e.stopPropagation();
-          triggerPasteWarning('Copying inside the Coding IDE is disabled.');
+          triggerPasteWarning('Copying inside SaRu IDE is disabled.');
         }
       }}
       onPasteCapture={(e) => {
         if (!isLockedSubmitted) {
           e.preventDefault();
           e.stopPropagation();
-          triggerPasteWarning('Pasting into the Coding IDE is disabled — type everything yourself.');
+          triggerPasteWarning('Pasting into SaRu IDE is disabled — type everything yourself.');
         }
       }}
       onCutCapture={(e) => {
         if (!isLockedSubmitted) {
           e.preventDefault();
           e.stopPropagation();
-          triggerPasteWarning('Cut is disabled inside the Coding IDE.');
+          triggerPasteWarning('Cut is disabled inside SaRu IDE.');
         }
       }}
       onDropCapture={(e) => {
@@ -1268,9 +1388,9 @@ const StudentCodingIDE = () => {
               <Maximize2 size={24} />
             </div>
             <div className="space-y-1.5">
-              <h2 className="text-lg font-extrabold text-white">Full-Screen Proctored Coding IDE</h2>
+              <h2 className="text-lg font-extrabold text-white">Full-Screen Proctored SaRu IDE</h2>
               <p className="text-xs text-slate-200 leading-relaxed">
-                This coding IDE opens in <span className="font-bold text-white">Full-Screen Mode</span> by default.
+                SaRu IDE opens in <span className="font-bold text-white">Full-Screen Mode</span> by default.
               </p>
               <div className="mt-2 px-3 py-2 rounded-lg bg-amber-500/15 border border-amber-400/40 text-amber-200 text-xs font-semibold">
                 Warning: Exiting full-screen mode will warn you and close your IDE back to the normal Student Panel.
@@ -1304,7 +1424,7 @@ const StudentCodingIDE = () => {
         </div>
       )}
 
-      {/* VS Code Top Title Bar */}
+      {/* SaRu IDE Top Title Bar */}
       <div role="banner" className={`h-11 border-b px-3 flex items-center justify-between gap-2 shrink-0 ${ui.titleBar}`}>
         <div className="flex items-center gap-2.5 min-w-0">
           <button
@@ -1313,8 +1433,8 @@ const StudentCodingIDE = () => {
               if (!isLockedSubmitted && user?.role === 'student' && isFullscreen) {
                 const res = await Swal.fire({
                   icon: 'warning',
-                  title: 'Close Coding IDE?',
-                  text: 'Exiting full-screen will close your IDE and return you to the normal Student Panel. Your code draft is saved locally.',
+                  title: 'Close SaRu IDE?',
+                  text: 'Exiting full-screen will close SaRu IDE and return you to the normal Student Panel. Your code draft is saved locally.',
                   showCancelButton: true,
                   confirmButtonText: 'Close IDE & Return',
                   cancelButtonText: 'Stay in IDE',
@@ -1418,15 +1538,29 @@ const StudentCodingIDE = () => {
           {!isLockedSubmitted ? (
             <button
               type="button"
-              onClick={handleSubmitSolution}
+              onClick={() => handleSubmitSolution()}
               disabled={submitting || runningTests}
               className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm transition-colors disabled:opacity-50 cursor-pointer"
             >
               {submitting ? <Loader2 size={13} className="animate-spin" /> : <Send size={12} />}
               {submitting
-                ? (submitProgress?.step === 'testing' ? 'Testing (1/2)...' : 'Grading (2/2)...')
+                ? (submitProgress?.step === 'queueing'
+                    ? 'Submitting...'
+                    : submitProgress?.step === 'testing'
+                      ? 'Testing (1/2)...'
+                      : 'Grading (2/2)...')
                 : 'Submit'}
             </button>
+          ) : isQueuedEval ? (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-indigo-500/15 text-indigo-400 border border-indigo-500/30 text-xs font-bold">
+              <Loader2 size={12} className="animate-spin" />
+              Queued in SaRu IDE
+            </span>
+          ) : isEvalFailed ? (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-amber-500/15 text-amber-400 border border-amber-500/30 text-xs font-bold">
+              <Clock size={12} />
+              Submitted • Eval Delayed
+            </span>
           ) : (
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-500/15 text-emerald-500 border border-emerald-500/30 text-xs font-bold">
               <Award size={13} />
@@ -1435,6 +1569,44 @@ const StudentCodingIDE = () => {
           )}
         </div>
       </div>
+
+      {/* Queued Background Evaluation Banner */}
+      {isQueuedEval && (
+        <div className={`px-4 py-2 border-b flex flex-wrap items-center justify-between gap-2 text-xs shrink-0 ${
+          isDarkIde
+            ? 'bg-indigo-950/60 border-indigo-500/35 text-indigo-100'
+            : 'bg-indigo-50 border-indigo-200 text-indigo-950'
+        }`}>
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <Loader2 size={15} className="animate-spin text-indigo-500 shrink-0" />
+            <span className="font-bold">
+              Submitted On Time — Evaluating in SaRu IDE Background Queue
+            </span>
+            <span className={ui.muted}>
+              {evalStatus === 'compiling'
+                ? 'Currently compiling & running all test cases on the server...'
+                : 'Your code is locked and queued. Marks, test results & Coins/XP will arrive via notification once finished.'}
+            </span>
+          </div>
+          <span className="text-[11px] font-mono opacity-80">
+            Safe to close &amp; continue other tasks
+          </span>
+        </div>
+      )}
+
+      {/* Background Evaluation Retry/Error Notice */}
+      {isEvalFailed && (
+        <div className={`px-4 py-2 border-b flex flex-wrap items-center justify-between gap-2 text-xs shrink-0 ${
+          isDarkIde
+            ? 'bg-amber-950/50 border-amber-500/35 text-amber-100'
+            : 'bg-amber-50 border-amber-200 text-amber-950'
+        }`}>
+          <span className="font-bold">
+            Submission Recorded • Background Compiler Delayed ({existingSubmission?.codingResult?.evaluationError || 'Retrying via SaRu IDE Worker'})
+          </span>
+          <span className={ui.muted}>Your submission time is preserved; SaRu IDE will retry automatically.</span>
+        </div>
+      )}
 
       {/* Graded Banner when Submitted */}
       {isLockedSubmitted && existingGrade && (
@@ -1562,6 +1734,17 @@ const StudentCodingIDE = () => {
                     {tc.explanation && <p className={`font-sans text-xs sm:text-[13px] pt-0.5 ${isDarkIde ? 'text-slate-200' : ui.muted}`}>{tc.explanation}</p>}
                   </div>
                 ))}
+                {(() => {
+                  const shapeNote = buildJavaGuideSnippet(sampleCases[0])?.inputShapeNote;
+                  if (!shapeNote) return null;
+                  return (
+                    <div className={`px-3 py-2 rounded-lg border text-[11px] leading-snug ${
+                      isDarkIde ? 'bg-amber-950/30 border-amber-500/35 text-amber-200' : 'bg-amber-50 border-amber-200 text-amber-900'
+                    }`}>
+                      <span className="font-bold">How to Read Input: </span>{shapeNote}
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Student Guide: Print (STDOUT) vs Return — Closed by default at bottom */}
@@ -1890,15 +2073,26 @@ const StudentCodingIDE = () => {
                             </span>
                           )}
                         </div>
-                        {ideErrorBanner.retryable && (
-                          <button
-                            type="button"
-                            onClick={ideErrorBanner.action === 'submit' ? handleSubmitSolution : handleRunTests}
-                            className="px-2.5 py-1 rounded bg-[#007acc] hover:bg-[#0062a3] text-white text-[11px] font-bold cursor-pointer"
-                          >
-                            Retry {ideErrorBanner.action === 'submit' ? 'Submit' : 'Run Tests'}
-                          </button>
-                        )}
+                        <div className="flex items-center gap-2 flex-wrap">
+                          {!ideErrorBanner.isUserCodeIssue && !isLockedSubmitted && ideErrorBanner.action !== 'submit' && (
+                            <button
+                              type="button"
+                              onClick={() => handleSubmitSolution('queue')}
+                              className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer"
+                            >
+                              Submit to SaRu IDE Queue
+                            </button>
+                          )}
+                          {ideErrorBanner.retryable && (
+                            <button
+                              type="button"
+                              onClick={() => (ideErrorBanner.action === 'submit' ? handleSubmitSolution() : handleRunTests())}
+                              className="px-2.5 py-1 rounded bg-[#007acc] hover:bg-[#0062a3] text-white text-[11px] font-bold cursor-pointer"
+                            >
+                              Retry {ideErrorBanner.action === 'submit' ? 'Submit' : 'Run Tests'}
+                            </button>
+                          )}
+                        </div>
                       </div>
                       <p className="text-[11px] opacity-90 leading-relaxed">{ideErrorBanner.explanation}</p>
                       <ul className="space-y-0.5 text-[11px] list-disc pl-4 opacity-90">
@@ -1967,28 +2161,39 @@ const StudentCodingIDE = () => {
                                 </span>
                               </div>
                               <div className="space-y-1 text-[11px]">
-                                <div className="flex items-center gap-2">
-                                  {submitProgress.step === 'testing' ? (
-                                    <Loader2 size={12} className="animate-spin text-[#007acc] shrink-0" />
-                                  ) : (
-                                    <CheckCircle2 size={12} className="text-emerald-500 shrink-0" />
-                                  )}
-                                  <span className={submitProgress.step === 'testing' ? 'font-semibold' : 'opacity-90'}>
-                                    {submitProgress.step === 'testing'
-                                      ? `Step 1/2: Evaluating ${submitProgress.totalCount} test cases live on server (watch progress below)...`
-                                      : `Step 1/2: Verified ${submitProgress.passedCount ?? submitProgress.totalCount}/${submitProgress.totalCount} test cases${submitProgress.usedCachedRun ? ' (fast-reused from recent Run)' : ''}`}
-                                  </span>
-                                </div>
-                                <div className="flex items-center gap-2">
-                                  {submitProgress.step === 'grading' ? (
+                                {submitProgress.step === 'queueing' ? (
+                                  <div className="flex items-center gap-2 font-semibold">
                                     <Loader2 size={12} className="animate-spin text-emerald-500 shrink-0" />
-                                  ) : (
-                                    <Clock size={12} className={`${ui.muted} shrink-0`} />
-                                  )}
-                                  <span className={submitProgress.step === 'grading' ? 'font-semibold' : ui.muted}>
-                                    Step 2/2: Calculating Time/Space Complexity, saving grade &amp; crediting Coins/XP...
-                                  </span>
-                                </div>
+                                    <span>
+                                      Locking submission &amp; queuing {submitProgress.totalCount} test cases for SaRu IDE background grading...
+                                    </span>
+                                  </div>
+                                ) : (
+                                  <>
+                                    <div className="flex items-center gap-2">
+                                      {submitProgress.step === 'testing' ? (
+                                        <Loader2 size={12} className="animate-spin text-[#007acc] shrink-0" />
+                                      ) : (
+                                        <CheckCircle2 size={12} className="text-emerald-500 shrink-0" />
+                                      )}
+                                      <span className={submitProgress.step === 'testing' ? 'font-semibold' : 'opacity-90'}>
+                                        {submitProgress.step === 'testing'
+                                          ? `Step 1/2: Evaluating ${submitProgress.totalCount} test cases live on server (watch progress below)...`
+                                          : `Step 1/2: Verified ${submitProgress.passedCount ?? submitProgress.totalCount}/${submitProgress.totalCount} test cases${submitProgress.usedCachedRun ? ' (fast-reused from recent Run)' : ''}`}
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                      {submitProgress.step === 'grading' ? (
+                                        <Loader2 size={12} className="animate-spin text-emerald-500 shrink-0" />
+                                      ) : (
+                                        <Clock size={12} className={`${ui.muted} shrink-0`} />
+                                      )}
+                                      <span className={submitProgress.step === 'grading' ? 'font-semibold' : ui.muted}>
+                                        Step 2/2: Calculating Time/Space Complexity, saving grade &amp; crediting Coins/XP...
+                                      </span>
+                                    </div>
+                                  </>
+                                )}
                               </div>
                             </div>
                           )}
@@ -2295,11 +2500,11 @@ const StudentCodingIDE = () => {
             </div>
           </div>
 
-          {/* Authentic VS Code Status Bar */}
+          {/* SaRu IDE Status Bar */}
           <footer className="h-6 bg-[#007acc] text-white px-3 flex items-center justify-between text-[11px] font-medium shrink-0">
             <div className="flex items-center gap-3 min-w-0">
               <span className="inline-flex items-center gap-1 font-semibold">
-                <TerminalSquare size={12} /> SRSMS VS Code
+                <TerminalSquare size={12} /> SaRu IDE
               </span>
               <span className="opacity-85 hidden sm:inline">Java 21 (JDK 21)</span>
               <span className="opacity-85 truncate hidden md:inline">{activeFile.filename}</span>

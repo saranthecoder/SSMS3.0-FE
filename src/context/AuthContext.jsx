@@ -71,10 +71,70 @@ const isTransientNodeFailure = (err) => {
   return status === 0 || status >= 500 || status === 429;
 };
 
+const TAB_USER_STORAGE_KEY = 'ssms_tab_user';
+const TAB_TEST_BATCH_STORAGE_KEY = 'ssms_tab_test_batch_name';
+
+const isTabTestSessionActive = () => {
+  try {
+    return typeof window !== 'undefined' && Boolean(window.sessionStorage.getItem(TAB_USER_STORAGE_KEY));
+  } catch {
+    return false;
+  }
+};
+
+const getActiveStoredUserRaw = () => {
+  try {
+    if (typeof window === 'undefined') return null;
+    return window.sessionStorage.getItem(TAB_USER_STORAGE_KEY) || window.localStorage.getItem('user');
+  } catch {
+    return null;
+  }
+};
+
+const persistActiveUserToStorage = (userData) => {
+  if (!userData) return;
+  try {
+    const serialized = JSON.stringify(userData);
+    if (isTabTestSessionActive()) {
+      window.sessionStorage.setItem(TAB_USER_STORAGE_KEY, serialized);
+    } else {
+      window.localStorage.setItem('user', serialized);
+    }
+  } catch { /* ignore storage errors */ }
+};
+
+const clearActiveUserFromStorage = () => {
+  try {
+    if (isTabTestSessionActive()) {
+      window.sessionStorage.removeItem(TAB_USER_STORAGE_KEY);
+      window.sessionStorage.removeItem(TAB_TEST_BATCH_STORAGE_KEY);
+    } else {
+      window.localStorage.removeItem('user');
+    }
+  } catch { /* ignore storage errors */ }
+};
+
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
   const [socket, setSocket] = useState(null);
+  const focusModeUpdaterRef = useRef(null);
+  const [isTestStudentTab, setIsTestStudentTab] = useState(() => isTabTestSessionActive());
+  const [tabTestBatchName, setTabTestBatchName] = useState(() => {
+    try {
+      return typeof window !== 'undefined' ? (window.sessionStorage.getItem(TAB_TEST_BATCH_STORAGE_KEY) || '') : '';
+    } catch {
+      return '';
+    }
+  });
+  const [returnStaffSession, setReturnStaffSession] = useState(() => {
+    try {
+      const saved = localStorage.getItem('ssms_test_return_session');
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
 
   const isOnWebDomain = typeof window !== 'undefined' && 
     window.location.hostname !== 'localhost' && 
@@ -478,6 +538,11 @@ export const AuthProvider = ({ children }) => {
           refreshMaintenanceMode();
         }
       });
+      newSocket.on('focus-mode-updated', (payload) => {
+        if (payload?.batchId) {
+          focusModeUpdaterRef.current?.(payload);
+        }
+      });
       newSocket.on('connect_error', (err) => {
         socketErrors += 1;
         recordNodeFailure(socketUrl, err);
@@ -502,15 +567,17 @@ export const AuthProvider = ({ children }) => {
   useEffect(() => {
     // 1. Request Interceptor
     const requestInterceptor = axios.interceptors.request.use((config) => {
-      // Add custom header if user session is present
-      const storedUser = localStorage.getItem('user');
-      if (storedUser) {
-        try {
-          const parsed = JSON.parse(storedUser);
-          if (parsed && parsed._id) {
-            config.headers['x-user-id'] = parsed._id;
-          }
-        } catch (e) {}
+      // Preserve explicit x-user-id when supplied (e.g. launching an isolated test-student tab from staff credentials)
+      if (!config.headers['x-user-id']) {
+        const storedUser = getActiveStoredUserRaw();
+        if (storedUser) {
+          try {
+            const parsed = JSON.parse(storedUser);
+            if (parsed && parsed._id) {
+              config.headers['x-user-id'] = parsed._id;
+            }
+          } catch (e) {}
+        }
       }
 
       // Skip dynamic node routing if URL is already absolute OR if this is a failover retry pinned to a fallback node
@@ -707,10 +774,40 @@ export const AuthProvider = ({ children }) => {
     };
   }, []);
 
-  // Check if user is logged in on mount
+  // Check if user is logged in on mount (supports isolated per-tab ?testBatch=... student sessions)
   useEffect(() => {
     const fetchUser = async () => {
-      const storedUser = localStorage.getItem('user');
+      try {
+        const searchParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+        const requestedTestBatchId = searchParams ? searchParams.get('testBatch') : null;
+        if (requestedTestBatchId) {
+          const staffRaw = localStorage.getItem('user');
+          const staffUser = staffRaw ? JSON.parse(staffRaw) : null;
+          if (staffUser?._id && ['admin', 'mentor'].includes(staffUser.role)) {
+            const { data } = await axios.post(
+              '/auth/test-student-panel',
+              { batchId: requestedTestBatchId },
+              { headers: { 'x-user-id': staffUser._id }, timeout: 12000 }
+            );
+            const batchLabel = data?.testBatch?.batchName || '';
+            try {
+              window.sessionStorage.setItem(TAB_USER_STORAGE_KEY, JSON.stringify(data));
+              window.sessionStorage.setItem(TAB_TEST_BATCH_STORAGE_KEY, batchLabel);
+              const nextUrl = window.location.pathname;
+              window.history.replaceState({}, '', nextUrl);
+            } catch { /* ignore storage/history error */ }
+            setIsTestStudentTab(true);
+            setTabTestBatchName(batchLabel);
+            setUser(data);
+            setLoading(false);
+            return;
+          }
+        }
+      } catch (err) {
+        console.error('Failed to initialize isolated test student tab:', err);
+      }
+
+      const storedUser = getActiveStoredUserRaw();
       if (storedUser) {
         try {
           const parsedUser = JSON.parse(storedUser);
@@ -725,18 +822,18 @@ export const AuthProvider = ({ children }) => {
                 timeout: 6000
               });
               setUser(data);
-              localStorage.setItem('user', JSON.stringify(data));
+              persistActiveUserToStorage(data);
             } catch (err) {
               if (err.response && err.response.status === 401) {
-                console.warn("Session expired, clearing stored user");
+                console.warn('Session expired, clearing stored user');
                 setUser(null);
-                localStorage.removeItem('user');
+                clearActiveUserFromStorage();
               }
             }
           }
           return;
         } catch (error) {
-          console.error("Error parsing stored user:", error);
+          console.error('Error parsing stored user:', error);
         }
       }
       setLoading(false);
@@ -943,6 +1040,29 @@ export const AuthProvider = ({ children }) => {
   }, [user?._id, user?.role, fetchGlobalBatches]);
 
   const activeBatch = selectedBatch || batchesList.find(b => b._id.toString() === selectedBatchId?.toString()) || batchesList[0] || null;
+  const activeFocusBatch =
+    user?.role === 'student'
+      ? (batchesList.find((b) => Boolean(b?.focusModeEnabled)) || null)
+      : (activeBatch?.focusModeEnabled ? activeBatch : null);
+  const focusModeEnabled = Boolean(activeFocusBatch?.focusModeEnabled);
+
+  const updateBatchFocusModeState = useCallback(({ batchId, focusModeEnabled: nextEnabled, focusModeStartedAt = null } = {}) => {
+    if (!batchId) return;
+    const bIdStr = String(batchId);
+    setBatchesList((prev) =>
+      prev.map((b) =>
+        String(b._id) === bIdStr
+          ? { ...b, focusModeEnabled: Boolean(nextEnabled), focusModeStartedAt: focusModeStartedAt || null }
+          : b
+      )
+    );
+    setSelectedBatch((prev) =>
+      prev && String(prev._id) === bIdStr
+        ? { ...prev, focusModeEnabled: Boolean(nextEnabled), focusModeStartedAt: focusModeStartedAt || null }
+        : prev
+    );
+  }, []);
+  focusModeUpdaterRef.current = updateBatchFocusModeState;
   const isBatchClosed = activeBatch 
     ? (activeBatch.status === 'Completed' || (activeBatch.endDate && new Date(activeBatch.endDate) <= new Date()))
     : false;
@@ -958,11 +1078,18 @@ export const AuthProvider = ({ children }) => {
     : (activeBatch?.panelSubheading?.trim() || "SaRu Student's Management System");
 
   const logout = async () => {
-    try {
-      await axios.post('/auth/logout');
-    } catch (e) {}
+    const isolatedTab = isTabTestSessionActive();
+    if (!isolatedTab) {
+      try {
+        await axios.post('/auth/logout');
+      } catch (e) {}
+    }
     setUser(null);
-    localStorage.removeItem('user');
+    clearActiveUserFromStorage();
+    localStorage.removeItem('ssms_test_return_session');
+    setReturnStaffSession(null);
+    setIsTestStudentTab(false);
+    setTabTestBatchName('');
     // Retain selectedBatchId and selectedBatchName in localStorage so that
     // upon reopening or logging back in, the administrator's preferred batch is restored.
     setSelectedBatch(null);
@@ -970,13 +1097,96 @@ export const AuthProvider = ({ children }) => {
     setSelectedBatchNameState('');
   };
 
+  const openTestStudentNewTab = useCallback((batchId) => {
+    if (!batchId || !user || !['admin', 'mentor'].includes(user.role)) {
+      return false;
+    }
+    const targetUrl = `/student?testBatch=${encodeURIComponent(batchId)}`;
+    const win = window.open(targetUrl, '_blank');
+    if (win) {
+      try { win.focus(); } catch {}
+    }
+    return Boolean(win);
+  }, [user]);
+
+  const closeTestStudentTab = useCallback(async () => {
+    try {
+      if (typeof document !== 'undefined' && document.fullscreenElement && document.exitFullscreen) {
+        await document.exitFullscreen().catch(() => {});
+      }
+    } catch {}
+    if (isTabTestSessionActive()) {
+      clearActiveUserFromStorage();
+      setIsTestStudentTab(false);
+      setTabTestBatchName('');
+      window.close();
+      return null;
+    }
+    return exitTestStudentPanel();
+  }, []);
+
+  const enterTestStudentPanel = useCallback(async (batchId, returnRoute = '') => {
+    if (!batchId || !user || !['admin', 'mentor'].includes(user.role)) {
+      throw new Error('Only Admin or Mentor can launch the SaRu AI test student panel.');
+    }
+    const { data } = await axios.post('/auth/test-student-panel', { batchId });
+    const backup = {
+      user,
+      batchId,
+      batchName: data?.testBatch?.batchName || '',
+      returnRoute: returnRoute || (typeof window !== 'undefined' ? window.location.pathname : '/')
+    };
+    localStorage.setItem('ssms_test_return_session', JSON.stringify(backup));
+    setReturnStaffSession(backup);
+    setUser(data);
+    localStorage.setItem('user', JSON.stringify(data));
+    return data;
+  }, [user]);
+
+  const exitTestStudentPanel = useCallback(async () => {
+    let saved = returnStaffSession;
+    if (!saved) {
+      try {
+        const raw = localStorage.getItem('ssms_test_return_session');
+        saved = raw ? JSON.parse(raw) : null;
+      } catch {
+        saved = null;
+      }
+    }
+    if (!saved?.user?._id) {
+      return null;
+    }
+    const staffUser = saved.user;
+    const returnRoute = saved.returnRoute || '/';
+    localStorage.removeItem('ssms_test_return_session');
+    setReturnStaffSession(null);
+    try {
+      if (typeof document !== 'undefined' && document.fullscreenElement && document.exitFullscreen) {
+        await document.exitFullscreen().catch(() => {});
+      }
+    } catch {}
+    localStorage.setItem('user', JSON.stringify(staffUser));
+    setUser(staffUser);
+    try {
+      const { data } = await axios.get('/auth/profile', {
+        headers: { 'x-user-id': staffUser._id },
+        timeout: 6000
+      });
+      setUser(data);
+      localStorage.setItem('user', JSON.stringify(data));
+    } catch {
+      // Keep restored staffUser if profile check is slow
+    }
+    return returnRoute;
+  }, [returnStaffSession]);
+
   const updateUser = (userData) => {
     setUser(userData);
-    localStorage.setItem('user', JSON.stringify(userData));
+    persistActiveUserToStorage(userData);
   };
 
   const refreshUser = useCallback(async () => {
-    const storedUser = localStorage.getItem('user');
+    const storedUser = getActiveStoredUserRaw();
     const targetId = user?._id || (() => {
       try { return JSON.parse(storedUser || '{}')?._id; } catch { return null; }
     })();
@@ -987,12 +1197,12 @@ export const AuthProvider = ({ children }) => {
         timeout: 6000
       });
       setUser(data);
-      localStorage.setItem('user', JSON.stringify(data));
+      persistActiveUserToStorage(data);
       return data;
     } catch (err) {
       if (err.response?.status === 401) {
         setUser(null);
-        localStorage.removeItem('user');
+        clearActiveUserFromStorage();
       }
       return null;
     }
@@ -1007,6 +1217,16 @@ export const AuthProvider = ({ children }) => {
       logout, 
       updateUser,
       refreshUser,
+      returnStaffSession,
+      isTestStudentTab,
+      tabTestBatchName,
+      openTestStudentNewTab,
+      closeTestStudentTab,
+      enterTestStudentPanel,
+      exitTestStudentPanel,
+      activeFocusBatch,
+      focusModeEnabled,
+      updateBatchFocusModeState,
       socket, 
       trafficConfig, 
       refreshTrafficConfig,

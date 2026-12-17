@@ -356,10 +356,10 @@ const CodingSheetImportModal = ({
     const confirm = await Swal.fire({
       title: isDraft
         ? `Save ${selectedItems.length} Coding Problem(s) as Draft?`
-        : `Assign ${selectedItems.length} Coding IDE Task(s)?`,
+        : `Assign ${selectedItems.length} SaRu IDE Task(s)?`,
       text: isDraft
         ? `Saved privately in Drafts for "${batchName || 'Selected Batch'}".`
-        : `Allocating ${selectedItems.length} Coding IDE questions with test cases, TC/SC targets & staggered deadlines to "${batchName || 'Selected Batch'}"${clusterName ? ` (${clusterName})` : ''}.`,
+        : `Allocating ${selectedItems.length} SaRu IDE questions with test cases, TC/SC targets & staggered deadlines to "${batchName || 'Selected Batch'}"${clusterName ? ` (${clusterName})` : ''}.`,
       icon: 'question',
       showCancelButton: true,
       confirmButtonColor: isDraft ? '#475569' : '#4f46e5',
@@ -424,7 +424,7 @@ const CodingSheetImportModal = ({
             </div>
             <div className="min-w-0">
               <h3 className="text-sm sm:text-base font-black text-slate-900 dark:text-white truncate">
-                Coding IDE Bulk Sheet Importer &amp; Template Guide
+                SaRu IDE Bulk Sheet Importer &amp; Template Guide
               </h3>
               <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
                 Parse questions, sample &amp; hidden test cases, Expected TC / SC &amp; Optimal Approach from Google Sheets, paste, or CSV/Excel.
@@ -664,7 +664,7 @@ const CodingSheetImportModal = ({
                 <div className="flex items-center gap-2">
                   <CheckCircle2 size={16} className="text-emerald-500" />
                   <h4 className="font-black text-slate-900 dark:text-white text-sm">
-                    Parsed Coding IDE Problems ({selectedItems.length}/{parsedItems.length} selected)
+                    Parsed SaRu IDE Problems ({selectedItems.length}/{parsedItems.length} selected)
                   </h4>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">

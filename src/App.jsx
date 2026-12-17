@@ -4,6 +4,7 @@ import { AuthProvider } from './context/AuthContext';
 import { GlobalBatchProvider } from './context/GlobalBatchContext';
 import ProtectedRoute from './components/ProtectedRoute';
 import Loader from './components/Loader';
+import FocusModeGuard from './components/FocusModeGuard';
 
 const CHUNK_RELOAD_KEY = 'ssms_chunk_reload_at';
 const isChunkLoadError = (err) => {
@@ -13,6 +14,10 @@ const isChunkLoadError = (err) => {
 
 const tryAutoReloadForChunk = () => {
   try {
+    // Never force-exit browser fullscreen during Focus Mode; retry module import internally instead
+    if (typeof document !== 'undefined' && document.fullscreenElement) {
+      return false;
+    }
     const lastReload = Number(sessionStorage.getItem(CHUNK_RELOAD_KEY) || 0);
     if (Date.now() - lastReload > 15000) {
       sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()));
@@ -30,16 +35,18 @@ if (typeof window !== 'undefined') {
   });
 }
 
-// Resilient lazy loader: automatically recovers from stale deployment chunks or transient network errors
+// Resilient lazy loader: automatically recovers from transient chunk errors internally without exiting fullscreen
 const lazyWithRetry = (importFn) =>
   lazy(() =>
     importFn().catch((err) => {
       if (isChunkLoadError(err) && tryAutoReloadForChunk()) {
-        // Keep promise pending while browser reloads
+        // Keep promise pending while browser reloads outside fullscreen
         return new Promise(() => {});
       }
-      // Retry once after brief delay before surfacing to ErrorBoundary
-      return new Promise((resolve) => setTimeout(resolve, 500)).then(() => importFn());
+      // Retry internally with brief backoff so fullscreen sessions never need to reload
+      return new Promise((resolve) => setTimeout(resolve, 450))
+        .then(() => importFn())
+        .catch(() => new Promise((resolve) => setTimeout(resolve, 900)).then(() => importFn()));
     })
   );
 
@@ -66,10 +73,16 @@ class RouteErrorBoundary extends Component {
               A new version or network hiccup interrupted loading this page. Refresh to continue seamlessly.
             </p>
             <button
-              onClick={() => window.location.reload()}
+              onClick={() => {
+                if (typeof document !== 'undefined' && document.fullscreenElement) {
+                  this.setState({ hasError: false, error: null });
+                } else {
+                  window.location.reload();
+                }
+              }}
               className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold cursor-pointer"
             >
-              Reload Page
+              Retry Loading Section
             </button>
           </div>
         </div>
@@ -147,6 +160,7 @@ function App() {
     <Router>
       <AuthProvider>
         <GlobalBatchProvider>
+          <FocusModeGuard />
           <RouteErrorBoundary>
           <Suspense fallback={<Loader />}>
           <Routes>

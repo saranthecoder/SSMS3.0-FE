@@ -212,6 +212,26 @@ const MyTasks = () => {
     }
   };
 
+  const handleOpenCodingIde = (targetTaskId, { enterFullscreen = true } = {}) => {
+    if (enterFullscreen && typeof document !== 'undefined' && !document.fullscreenElement) {
+      try {
+        const el = document.documentElement;
+        const reqFn = el?.requestFullscreen || el?.webkitRequestFullscreen || el?.mozRequestFullScreen || el?.msRequestFullscreen;
+        if (typeof reqFn === 'function') {
+          Promise.resolve(reqFn.call(el)).catch(() => {});
+        }
+      } catch {
+        // Fallback overlay in StudentCodingIDE prompts if browser blocks direct fullscreen
+      }
+    }
+    navigate(`/student/coding-ide/${targetTaskId}`, {
+      state: {
+        from: `${location.pathname}${location.search || ''}`,
+        openedSameTab: true
+      }
+    });
+  };
+
   useEffect(() => {
     fetchTasks();
     const handleCodingSubmittedSync = (e) => {
@@ -1632,7 +1652,7 @@ const MyTasks = () => {
                 <div className="mb-6 flex flex-col gap-2.5 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
                     <span className="px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 border border-indigo-500/25">
-                      VS Code IDE • {task.codingSpec?.difficulty || 'Medium'}
+                      SaRu IDE • {task.codingSpec?.difficulty || 'Medium'}
                     </span>
                     <span className="px-2 py-0.5 rounded-md bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 font-mono border border-cyan-500/20">
                       Target TC: {task.codingSpec?.expectedTimeComplexity || 'O(N)'}
@@ -1646,10 +1666,10 @@ const MyTasks = () => {
                   </p>
                   <button
                     type="button"
-                    onClick={() => window.open(`/student/coding-ide/${task._id}`, '_blank')}
+                    onClick={() => handleOpenCodingIde(task._id, { enterFullscreen: !isSubmitted })}
                     className="flex items-center gap-2 text-white bg-gradient-to-r from-slate-900 to-indigo-700 hover:from-indigo-700 hover:to-slate-900 px-3.5 py-2 text-xs rounded-xl w-max transition-all font-extrabold shadow-md cursor-pointer"
                   >
-                    <ExternalLink size={14} /> {isSubmitted ? 'View IDE Submission & Grade' : 'Open Integrated Coding IDE'}
+                    <ExternalLink size={14} /> {isSubmitted ? 'View SaRu IDE Submission' : 'Open SaRu IDE'}
                   </button>
                 </div>
               ) : (
@@ -1676,17 +1696,35 @@ const MyTasks = () => {
                     >
                       <ExternalLink size={14} /> View Work
                     </button>
-                    <span className={`px-4 py-2 text-xs font-black rounded-xl flex items-center gap-1.5 shadow-sm whitespace-nowrap ${submission.status === 'graded' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/50' : 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-400 border border-blue-200 dark:border-blue-800/50'}`}>
-                      {submission.status === 'graded' ? 'Graded' : 'Submitted'}
-                    </span>
+                    {(() => {
+                      const isCodingQueued =
+                        task.taskType === 'coding' &&
+                        submission.status !== 'graded' &&
+                        ['queued', 'compiling'].includes(submission.codingResult?.evaluationStatus);
+                      return (
+                        <span className={`px-4 py-2 text-xs font-black rounded-xl flex items-center gap-1.5 shadow-sm whitespace-nowrap ${
+                          submission.status === 'graded'
+                            ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/50'
+                            : isCodingQueued
+                              ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-700/60'
+                              : 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-400 border border-blue-200 dark:border-blue-800/50'
+                        }`}>
+                          {submission.status === 'graded'
+                            ? 'Graded'
+                            : isCodingQueued
+                              ? 'SaRu IDE Evaluating...'
+                              : 'Submitted'}
+                        </span>
+                      );
+                    })()}
                   </div>
                 ) : task.taskType === 'coding' ? (
                   <button
                     type="button"
-                    onClick={() => window.open(`/student/coding-ide/${task._id}`, '_blank')}
+                    onClick={() => handleOpenCodingIde(task._id, { enterFullscreen: true })}
                     className="bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 text-white font-bold py-2 px-5 text-sm rounded-xl flex items-center gap-2 shadow-lg shadow-indigo-500/25 transition-all hover:-translate-y-0.5 whitespace-nowrap cursor-pointer"
                   >
-                    <ExternalLink size={16} /> {submission?.status === 'resubmit' ? 'Open IDE & Resubmit' : 'Solve in Coding IDE'}
+                    <ExternalLink size={16} /> {submission?.status === 'resubmit' ? 'Open SaRu IDE & Resubmit' : 'Solve in SaRu IDE'}
                   </button>
                 ) : (
                   <button onClick={() => handleOpenSubmitModal(task)} className="bg-gradient-to-r from-primary-500 to-theme-accent hover:from-primary-600 hover:to-theme-accent text-white font-bold py-2 px-5 text-sm rounded-xl flex items-center gap-2 shadow-lg shadow-theme-primary/30 transition-all hover:-translate-y-0.5 whitespace-nowrap cursor-pointer">

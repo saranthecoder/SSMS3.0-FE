@@ -102,6 +102,9 @@ const MobileCollectionDashboard = () => {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [generatingQr, setGeneratingQr] = useState(false);
+  const [renderingQr, setRenderingQr] = useState(false);
+  const [togglingSession, setTogglingSession] = useState(false);
+  const [togglingBatchPolicy, setTogglingBatchPolicy] = useState(false);
 
   const [liveData, setLiveData] = useState(null);
   const [qrDataUrl, setQrDataUrl] = useState('');
@@ -117,6 +120,8 @@ const MobileCollectionDashboard = () => {
   const [confirmingBulk, setConfirmingBulk] = useState(false);
   const [releasingLunch, setReleasingLunch] = useState(false);
   const [confirmingRowId, setConfirmingRowId] = useState('');
+  const [releasingRowId, setReleasingRowId] = useState('');
+  const [returningRowId, setReturningRowId] = useState('');
   const [reviewingId, setReviewingId] = useState('');
   const [auditModalRecord, setAuditModalRecord] = useState(null);
 
@@ -257,9 +262,11 @@ const MobileCollectionDashboard = () => {
   useEffect(() => {
     if (!resolvedScanUrl) {
       setQrDataUrl('');
+      setRenderingQr(false);
       return;
     }
     let cancelled = false;
+    setRenderingQr(true);
     QRCode.toDataURL(resolvedScanUrl, {
       width: 360,
       margin: 2,
@@ -274,6 +281,9 @@ const MobileCollectionDashboard = () => {
       })
       .catch(() => {
         if (!cancelled) setQrDataUrl('');
+      })
+      .finally(() => {
+        if (!cancelled) setRenderingQr(false);
       });
     return () => {
       cancelled = true;
@@ -360,8 +370,9 @@ const MobileCollectionDashboard = () => {
   };
 
   const handleToggleBatchEnforcement = async (nextRequired) => {
-    if (!batchId) return;
+    if (!batchId || togglingBatchPolicy) return;
     try {
+      setTogglingBatchPolicy(true);
       const { data } = await axios.patch(`/mobile-collection/batch/${batchId}/enforce`, {
         requireMobileCollection: nextRequired
       });
@@ -377,12 +388,15 @@ const MobileCollectionDashboard = () => {
         title: 'Policy Update Failed',
         text: err.response?.data?.message || 'Failed to update daily morning lock setting.'
       });
+    } finally {
+      setTogglingBatchPolicy(false);
     }
   };
 
   const handleToggleSessionField = async (patch) => {
-    if (!liveData?.session?._id) return;
+    if (!liveData?.session?._id || togglingSession) return;
     try {
+      setTogglingSession(true);
       const { data } = await axios.patch(`/mobile-collection/session/${liveData.session._id}/toggle`, patch);
       if (data?.session) {
         setLiveData(prev => prev ? {
@@ -401,6 +415,8 @@ const MobileCollectionDashboard = () => {
         title: 'Update Failed',
         text: err.response?.data?.message || 'Failed to update session settings.'
       });
+    } finally {
+      setTogglingSession(false);
     }
   };
 
@@ -510,7 +526,11 @@ const MobileCollectionDashboard = () => {
       });
       if (!prompt.isConfirmed) return;
 
-      setReleasingLunch(true);
+      if (Array.isArray(explicitRecordIds) && explicitRecordIds.length === 1) {
+        setReleasingRowId(explicitRecordIds[0]);
+      } else {
+        setReleasingLunch(true);
+      }
       const { data } = await axios.post('/mobile-collection/release', {
         batchId,
         mode: 'lunch_break',
@@ -535,6 +555,7 @@ const MobileCollectionDashboard = () => {
       });
     } finally {
       setReleasingLunch(false);
+      setReleasingRowId('');
     }
   };
 
@@ -589,6 +610,9 @@ const MobileCollectionDashboard = () => {
   const handleMarkReturned = async (recordIds) => {
     if (!recordIds || recordIds.length === 0) return;
     try {
+      if (recordIds.length === 1) {
+        setReturningRowId(recordIds[0]);
+      }
       await axios.post('/mobile-collection/mark-returned', {
         batchId,
         recordIds,
@@ -609,6 +633,8 @@ const MobileCollectionDashboard = () => {
         title: 'Return Update Failed',
         text: err.response?.data?.message || 'Unable to mark mobile as returned.'
       });
+    } finally {
+      setReturningRowId('');
     }
   };
 
@@ -945,13 +971,18 @@ const MobileCollectionDashboard = () => {
       {activeTab === 'live' ? (
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
           {/* Left Panel: Dynamic QR Code & Controls */}
-          <div className="xl:col-span-4 glass-panel rounded-2xl p-4 border border-slate-200/70 dark:border-white/10 space-y-3">
+          <div className="xl:col-span-4 glass-panel rounded-2xl p-4 border border-slate-200/70 dark:border-white/10 space-y-3 relative overflow-hidden">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <QrCode size={16} className="text-emerald-600 dark:text-emerald-400" />
                 <h2 className="font-black text-sm text-slate-900 dark:text-white">
                   Dynamic Collection QR
                 </h2>
+                {(togglingSession || togglingBatchPolicy) && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 text-[10px] font-bold">
+                    <Loader2 size={10} className="animate-spin" /> Updating...
+                  </span>
+                )}
               </div>
               {session?.isActive && (
                 <button
@@ -964,14 +995,14 @@ const MobileCollectionDashboard = () => {
               )}
             </div>
 
-            {!session || !qrDataUrl ? (
+            {!session && !generatingQr ? (
               <div className="rounded-2xl border-2 border-dashed border-slate-300 dark:border-slate-700 p-5 text-center space-y-2.5 bg-slate-50/60 dark:bg-slate-900/40">
                 <div className="w-12 h-12 mx-auto rounded-2xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
                   <QrCode size={24} />
                 </div>
                 <div>
                   <p className="font-black text-slate-800 dark:text-white text-sm">
-                    {session && !session.isActive ? 'QR Session Paused' : 'No Daily QR Generated Yet'}
+                    No Daily QR Generated Yet
                   </p>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
                     Generate today&apos;s dynamic QR code for Google Lens / Student Portal scanning.
@@ -984,7 +1015,7 @@ const MobileCollectionDashboard = () => {
                   className="w-full py-2 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs flex items-center justify-center gap-2 shadow-md shadow-emerald-600/25 cursor-pointer disabled:opacity-60"
                 >
                   {generatingQr ? <Loader2 size={14} className="animate-spin" /> : <QrCode size={14} />}
-                  {session ? 'Resume & Rotate QR' : 'Generate Today\'s QR Code'}
+                  {generatingQr ? 'Generating Dynamic QR...' : "Generate Today's QR Code"}
                 </button>
                 <label className="mt-2 pt-2.5 border-t border-slate-200/80 dark:border-slate-700/70 flex items-center justify-between text-left text-[11px] cursor-pointer">
                   <span className="font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
@@ -993,32 +1024,56 @@ const MobileCollectionDashboard = () => {
                   </span>
                   <input
                     type="checkbox"
+                    disabled={togglingBatchPolicy}
                     checked={Boolean(liveData?.batch?.requireMobileCollection)}
                     onChange={(e) => handleToggleBatchEnforcement(e.target.checked)}
-                    className="w-4 h-4 accent-emerald-600 shrink-0"
+                    className="w-4 h-4 accent-emerald-600 shrink-0 disabled:opacity-50"
                   />
                 </label>
               </div>
             ) : (
               <div className="space-y-3">
-                <div className="relative bg-white rounded-2xl p-3 border border-slate-200 shadow-inner flex flex-col items-center">
-                  <img
-                    src={qrDataUrl}
-                    alt="Daily Mobile Collection QR Code"
-                    className="w-44 h-44 sm:w-48 sm:h-48 object-contain select-none"
-                  />
-                  <div className="mt-1.5 flex items-center gap-2 text-[11px] font-mono font-bold text-slate-700">
-                    <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200">
-                      {session.sessionCode}
-                    </span>
-                    <span className={`px-2 py-0.5 rounded border ${
-                      session.isActive
-                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                        : 'bg-amber-50 text-amber-700 border-amber-200'
-                    }`}>
-                      {session.isActive ? `Rotates in ${formatCountdown(secondsLeft)}` : 'Paused'}
-                    </span>
-                  </div>
+                <div className="relative bg-white rounded-2xl p-3 border border-slate-200 shadow-inner flex flex-col items-center min-h-[216px] justify-center overflow-hidden">
+                  {qrDataUrl ? (
+                    <img
+                      src={qrDataUrl}
+                      alt="Daily Mobile Collection QR Code"
+                      className="w-44 h-44 sm:w-48 sm:h-48 object-contain select-none"
+                    />
+                  ) : (
+                    <div className="w-44 h-44 sm:w-48 sm:h-48 rounded-xl bg-slate-100 flex flex-col items-center justify-center gap-2 text-slate-500">
+                      <Loader2 size={28} className="animate-spin text-emerald-600" />
+                      <span className="text-[11px] font-bold">Generating QR Code...</span>
+                    </div>
+                  )}
+
+                  {(generatingQr || renderingQr || togglingSession) && qrDataUrl && (
+                    <div className="absolute inset-0 z-10 bg-white/85 backdrop-blur-[2px] flex flex-col items-center justify-center gap-2 text-slate-700">
+                      <Loader2 size={26} className="animate-spin text-emerald-600" />
+                      <span className="text-xs font-black">
+                        {generatingQr
+                          ? 'Generating Dynamic QR...'
+                          : togglingSession
+                            ? (session?.isActive ? 'Pausing QR Session...' : 'Resuming QR Session...')
+                            : 'Rendering QR Code...'}
+                      </span>
+                    </div>
+                  )}
+
+                  {session && (
+                    <div className="mt-1.5 flex items-center gap-2 text-[11px] font-mono font-bold text-slate-700">
+                      <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200">
+                        {session.sessionCode}
+                      </span>
+                      <span className={`px-2 py-0.5 rounded border ${
+                        session.isActive
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : 'bg-amber-50 text-amber-700 border-amber-200'
+                      }`}>
+                        {session.isActive ? `Rotates in ${formatCountdown(secondsLeft)}` : 'Paused'}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 {/* Quick QR Action Row */}
@@ -1026,29 +1081,41 @@ const MobileCollectionDashboard = () => {
                   <button
                     type="button"
                     onClick={() => handleGenerateQr(true)}
-                    disabled={generatingQr}
+                    disabled={generatingQr || togglingSession}
                     className="py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
                   >
-                    <RefreshCw size={13} className={generatingQr ? 'animate-spin' : ''} /> Rotate QR Now
+                    {generatingQr ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
+                    {generatingQr ? 'Generating...' : 'Rotate QR Now'}
                   </button>
 
                   <button
                     type="button"
-                    onClick={() => handleToggleSessionField({ isActive: !session.isActive })}
-                    className={`py-2 px-3 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer border ${
-                      session.isActive
+                    onClick={() => handleToggleSessionField({ isActive: !session?.isActive })}
+                    disabled={!session || togglingSession || generatingQr}
+                    className={`py-2 px-3 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer border disabled:opacity-60 ${
+                      session?.isActive
                         ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-300/60'
                         : 'bg-indigo-600 text-white border-indigo-500'
                     }`}
                   >
-                    {session.isActive ? <><Pause size={13} /> Pause QR</> : <><Play size={13} /> Resume QR</>}
+                    {togglingSession ? (
+                      <>
+                        <Loader2 size={13} className="animate-spin" />
+                        {session?.isActive ? 'Pausing...' : 'Resuming...'}
+                      </>
+                    ) : session?.isActive ? (
+                      <><Pause size={13} /> Pause QR</>
+                    ) : (
+                      <><Play size={13} /> Resume QR</>
+                    )}
                   </button>
                 </div>
 
                 <button
                   type="button"
                   onClick={handleCopyToken}
-                  className="w-full py-2 px-3 rounded-xl bg-slate-100 dark:bg-slate-800/80 hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer border border-slate-200 dark:border-slate-700"
+                  disabled={!resolvedScanUrl && !liveData?.qr?.token}
+                  className="w-full py-2 px-3 rounded-xl bg-slate-100 dark:bg-slate-800/80 hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer border border-slate-200 dark:border-slate-700 disabled:opacity-50"
                 >
                   {copiedToken ? <Check size={13} className="text-emerald-500" /> : <Copy size={13} />}
                   {copiedToken ? 'Copied Live Scan Link!' : 'Copy Live QR Scan Link (Fallback)'}
@@ -1059,15 +1126,16 @@ const MobileCollectionDashboard = () => {
                   <div className="flex items-center justify-between">
                     <span className="font-bold text-slate-700 dark:text-slate-200">QR Rotation Interval</span>
                     <select
-                      value={session.rotationIntervalSeconds || 300}
+                      disabled={!session || togglingSession}
+                      value={session?.rotationIntervalSeconds || rotationInterval || 300}
                       onChange={(e) => {
                         const val = Number(e.target.value);
                         setRotationInterval(val);
                         handleToggleSessionField({ rotationIntervalSeconds: val });
                       }}
-                      className="px-2 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-bold text-xs"
+                      className="px-2 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-bold text-xs disabled:opacity-60"
                     >
-                      {![60, 120, 180, 300, 600, 900, 1800].includes(Number(session.rotationIntervalSeconds)) && session.rotationIntervalSeconds && (
+                      {![60, 120, 180, 300, 600, 900, 1800].includes(Number(session?.rotationIntervalSeconds)) && session?.rotationIntervalSeconds && (
                         <option value={session.rotationIntervalSeconds}>Every {session.rotationIntervalSeconds}s (Legacy)</option>
                       )}
                       <option value={60}>Every 1 min</option>
@@ -1082,14 +1150,15 @@ const MobileCollectionDashboard = () => {
 
                   <label className="flex items-center justify-between cursor-pointer pt-1">
                     <span className="font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
-                      {session.isEnforced !== false ? <Lock size={13} className="text-rose-500" /> : <Unlock size={13} className="text-slate-400" />}
+                      {session?.isEnforced !== false ? <Lock size={13} className="text-rose-500" /> : <Unlock size={13} className="text-slate-400" />}
                       Block On-Site Check-In Until Confirmed
                     </span>
                     <input
                       type="checkbox"
-                      checked={session.isEnforced !== false}
+                      disabled={!session || togglingSession}
+                      checked={session?.isEnforced !== false}
                       onChange={(e) => handleToggleSessionField({ isEnforced: e.target.checked })}
-                      className="w-4 h-4 accent-emerald-600"
+                      className="w-4 h-4 accent-emerald-600 disabled:opacity-50"
                     />
                   </label>
 
@@ -1099,9 +1168,10 @@ const MobileCollectionDashboard = () => {
                     </span>
                     <input
                       type="checkbox"
-                      checked={session.autoEnableCheckInOnConfirm !== false}
+                      disabled={!session || togglingSession}
+                      checked={session?.autoEnableCheckInOnConfirm !== false}
                       onChange={(e) => handleToggleSessionField({ autoEnableCheckInOnConfirm: e.target.checked })}
-                      className="w-4 h-4 accent-emerald-600"
+                      className="w-4 h-4 accent-emerald-600 disabled:opacity-50"
                     />
                   </label>
 
@@ -1111,9 +1181,10 @@ const MobileCollectionDashboard = () => {
                     </span>
                     <input
                       type="checkbox"
+                      disabled={togglingBatchPolicy}
                       checked={Boolean(liveData?.batch?.requireMobileCollection)}
                       onChange={(e) => handleToggleBatchEnforcement(e.target.checked)}
-                      className="w-4 h-4 accent-emerald-600"
+                      className="w-4 h-4 accent-emerald-600 disabled:opacity-50"
                     />
                   </label>
 
@@ -1226,10 +1297,16 @@ const MobileCollectionDashboard = () => {
 
             {/* Internal Scroller Roster Table with Internal Loader */}
             <div className="relative rounded-2xl border border-slate-200/80 dark:border-slate-800 overflow-hidden">
-              {(refreshing || (loading && !liveData)) && (
+              {(refreshing || (loading && !liveData) || confirmingBulk || releasingLunch) && (
                 <div className="absolute inset-0 z-20 bg-white/75 dark:bg-slate-900/80 backdrop-blur-[2px] flex flex-col items-center justify-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300">
                   <Loader2 size={24} className="animate-spin text-emerald-500" />
-                  <span>Loading student statuses...</span>
+                  <span>
+                    {confirmingBulk
+                      ? 'Confirming selected deposits...'
+                      : releasingLunch
+                      ? 'Releasing mobiles for lunch...'
+                      : 'Loading student statuses...'}
+                  </span>
                 </div>
               )}
               <div className="overflow-auto max-h-[440px]">
@@ -1391,7 +1468,11 @@ const MobileCollectionDashboard = () => {
                                 className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-black text-[11px] flex items-center gap-1 cursor-pointer disabled:opacity-60"
                               >
                                 {confirmingRowId === s.studentId ? <Loader2 size={12} className="animate-spin" /> : <CheckCircle2 size={12} />}
-                                {isRedepositAwaiting ? `Confirm #${nextRoundNum}` : 'Confirm Deposit'}
+                                {confirmingRowId === s.studentId
+                                  ? 'Confirming...'
+                                  : isRedepositAwaiting
+                                  ? `Confirm #${nextRoundNum}`
+                                  : 'Confirm Deposit'}
                               </button>
                             )}
 
@@ -1404,7 +1485,7 @@ const MobileCollectionDashboard = () => {
                                 className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-emerald-600 text-white font-black text-[11px] flex items-center gap-1 cursor-pointer disabled:opacity-60 transition-colors"
                               >
                                 {confirmingRowId === s.studentId ? <Loader2 size={12} className="animate-spin" /> : <CheckCircle2 size={12} />}
-                                Confirm Re-Deposit #{nextRoundNum}
+                                {confirmingRowId === s.studentId ? 'Confirming...' : `Confirm Re-Deposit #${nextRoundNum}`}
                               </button>
                             )}
 
@@ -1414,9 +1495,10 @@ const MobileCollectionDashboard = () => {
                                 type="button"
                                 onClick={() => handleConfirmSingle(s)}
                                 disabled={confirmingRowId === s.studentId}
-                                className="px-2.5 py-1.5 rounded-lg bg-slate-800 dark:bg-slate-700 hover:bg-emerald-600 text-white font-bold text-[11px] flex items-center gap-1 cursor-pointer transition-colors"
+                                className="px-2.5 py-1.5 rounded-lg bg-slate-800 dark:bg-slate-700 hover:bg-emerald-600 text-white font-bold text-[11px] flex items-center gap-1 cursor-pointer disabled:opacity-60 transition-colors"
                               >
-                                <CheckCircle2 size={12} /> Desk Confirm
+                                {confirmingRowId === s.studentId ? <Loader2 size={12} className="animate-spin" /> : <CheckCircle2 size={12} />}
+                                {confirmingRowId === s.studentId ? 'Confirming...' : 'Desk Confirm'}
                               </button>
                             )}
 
@@ -1428,17 +1510,19 @@ const MobileCollectionDashboard = () => {
                                     type="button"
                                     onClick={() => handleReviewNotBrought(s, 'approve')}
                                     disabled={reviewingId === rec?._id}
-                                    className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-black text-[11px] cursor-pointer disabled:opacity-60"
+                                    className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-black text-[11px] flex items-center gap-1 cursor-pointer disabled:opacity-60"
                                   >
-                                    Approve Check-In
+                                    {reviewingId === rec?._id && <Loader2 size={12} className="animate-spin" />}
+                                    {reviewingId === rec?._id ? 'Processing...' : 'Approve Check-In'}
                                   </button>
                                   <button
                                     type="button"
                                     onClick={() => handleReviewNotBrought(s, 'reject')}
                                     disabled={reviewingId === rec?._id}
-                                    className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-black text-[11px] cursor-pointer disabled:opacity-60"
+                                    className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-black text-[11px] flex items-center gap-1 cursor-pointer disabled:opacity-60"
                                   >
-                                    Reject
+                                    {reviewingId === rec?._id && <Loader2 size={12} className="animate-spin" />}
+                                    {reviewingId === rec?._id ? 'Processing...' : 'Reject'}
                                   </button>
                                 </>
                               ) : (
@@ -1454,19 +1538,23 @@ const MobileCollectionDashboard = () => {
                                 <button
                                   type="button"
                                   onClick={() => handleReleaseForLunch([rec._id])}
-                                  className="px-2.5 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-600 hover:text-white text-indigo-700 dark:text-indigo-300 font-bold text-[11px] flex items-center gap-1 cursor-pointer border border-indigo-200 dark:border-indigo-700/60 transition-colors"
+                                  disabled={releasingRowId === rec._id || returningRowId === rec._id}
+                                  className="px-2.5 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-600 hover:text-white text-indigo-700 dark:text-indigo-300 font-bold text-[11px] flex items-center gap-1 cursor-pointer disabled:opacity-60 border border-indigo-200 dark:border-indigo-700/60 transition-colors"
                                   title="Release mobile for lunch break (re-deposit on return)"
                                 >
-                                  <Utensils size={12} /> Lunch Release
+                                  {releasingRowId === rec._id ? <Loader2 size={12} className="animate-spin" /> : <Utensils size={12} />}
+                                  {releasingRowId === rec._id ? 'Releasing...' : 'Lunch Release'}
                                 </button>
                                 {!rec.returnedAt && (
                                   <button
                                     type="button"
                                     onClick={() => handleMarkReturned([rec._id])}
-                                    className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-700 hover:text-white text-slate-700 dark:text-slate-200 font-bold text-[11px] flex items-center gap-1 cursor-pointer border border-slate-200 dark:border-slate-700 transition-colors"
+                                    disabled={returningRowId === rec._id || releasingRowId === rec._id}
+                                    className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-700 hover:text-white text-slate-700 dark:text-slate-200 font-bold text-[11px] flex items-center gap-1 cursor-pointer disabled:opacity-60 border border-slate-200 dark:border-slate-700 transition-colors"
                                     title="Final end-of-day return"
                                   >
-                                    <Undo2 size={12} /> Return Mobile
+                                    {returningRowId === rec._id ? <Loader2 size={12} className="animate-spin" /> : <Undo2 size={12} />}
+                                    {returningRowId === rec._id ? 'Returning...' : 'Return Mobile'}
                                   </button>
                                 )}
                               </>
@@ -1658,7 +1746,7 @@ const MobileCollectionDashboard = () => {
       )}
 
       {/* Fullscreen Projector QR Modal */}
-      {fullscreenQr && qrDataUrl && (
+      {fullscreenQr && session && (
         <div className="fixed inset-0 z-[900] bg-slate-950/95 backdrop-blur-xl flex flex-col items-center justify-center p-6 text-white">
           <button
             type="button"
@@ -1675,8 +1763,23 @@ const MobileCollectionDashboard = () => {
             <p className="text-sm text-slate-300">
               Scan using <strong>Google Lens</strong> / Phone Camera or your SRSMS Student Portal, enter your Roll Number and click <strong>Submit</strong> — then drop your mobile at the front bench for Mentor/Admin confirmation.
             </p>
-            <div className="bg-white rounded-3xl p-6 inline-block shadow-2xl">
-              <img src={qrDataUrl} alt="Projector QR" className="w-80 h-80 object-contain" />
+            <div className="relative bg-white rounded-3xl p-6 inline-block shadow-2xl">
+              {qrDataUrl ? (
+                <img src={qrDataUrl} alt="Projector QR" className="w-80 h-80 object-contain" />
+              ) : (
+                <div className="w-80 h-80 flex flex-col items-center justify-center gap-2 text-slate-500">
+                  <Loader2 size={32} className="animate-spin text-emerald-500" />
+                  <span className="text-xs font-bold">Generating Projector QR...</span>
+                </div>
+              )}
+              {(generatingQr || renderingQr || togglingSession) && qrDataUrl && (
+                <div className="absolute inset-0 rounded-3xl bg-white/80 backdrop-blur-[2px] flex flex-col items-center justify-center gap-2 text-slate-700">
+                  <Loader2 size={30} className="animate-spin text-emerald-600" />
+                  <span className="text-xs font-black uppercase tracking-wider">
+                    {generatingQr ? 'Rotating QR...' : togglingSession ? 'Updating QR...' : 'Rendering QR...'}
+                  </span>
+                </div>
+              )}
             </div>
             <div className="flex items-center justify-center gap-4 text-sm font-mono font-bold">
               <span className="px-3 py-1 rounded-xl bg-white/10">Code: {session?.sessionCode}</span>

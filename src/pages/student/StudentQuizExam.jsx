@@ -27,7 +27,9 @@ const formatWarningType = (type = '') =>
 const StudentQuizExam = () => {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { user, refreshUser } = useAuth();
+  const { user, refreshUser, focusModeEnabled } = useAuth();
+  const focusModeEnabledRef = useRef(focusModeEnabled);
+  focusModeEnabledRef.current = focusModeEnabled;
 
   // Exam lifecycle phases: 'setup' (Pre-Exam Cam/Mic/Screen Check) -> 'exam' -> 'finished'
   const [phase, setPhase] = useState('setup');
@@ -153,7 +155,7 @@ const StudentQuizExam = () => {
       if (navigator.keyboard?.unlock) {
         try { navigator.keyboard.unlock(); } catch { /* ignore */ }
       }
-      if (document.fullscreenElement && document.exitFullscreen) {
+      if (!focusModeEnabledRef.current && document.fullscreenElement && document.exitFullscreen) {
         document.exitFullscreen().catch(() => {});
       }
     };
@@ -537,7 +539,7 @@ const StudentQuizExam = () => {
         answers: answersSnapshot
       });
       cleanupMediaProctoring();
-      if (document.fullscreenElement && document.exitFullscreen) {
+      if (!focusModeEnabledRef.current && document.fullscreenElement && document.exitFullscreen) {
         document.exitFullscreen().catch(() => {});
       }
       if (navigator.keyboard?.unlock) {

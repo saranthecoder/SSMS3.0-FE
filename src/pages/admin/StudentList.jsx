@@ -4,7 +4,7 @@ import Swal from 'sweetalert2';
 import { 
   Mail, Phone, GitBranch, Briefcase, Globe, Code, Terminal, Search, 
   User as UserIcon, RefreshCw, Key, Edit, ShieldAlert, Ban, Clock, 
-  CheckCircle2, AlertTriangle, ShieldCheck, UserX, Unlock, Layers, FileWarning
+  CheckCircle2, AlertTriangle, ShieldCheck, UserX, Unlock, Layers, FileWarning, Play
 } from 'lucide-react';
 import Loader from '../../components/Loader';
 import AccessHistoryModal from '../../components/AccessHistoryModal';
@@ -17,7 +17,7 @@ import { useGlobalBatch } from '../../context/GlobalBatchContext';
 import { resolveMediaUrl, handleMediaImgError } from '../../utils/mediaUrl';
 
 const StudentList = () => {
-  const { user } = useAuth();
+  const { user, openTestStudentNewTab } = useAuth();
   const { selectedBatchId, selectedBatchName, batchesList } = useGlobalBatch();
   const [students, setStudents] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -30,6 +30,21 @@ const StudentList = () => {
   const [historyStudent, setHistoryStudent] = useState(null);
   const [warningModalOpen, setWarningModalOpen] = useState(false);
   const [warningPreselectId, setWarningPreselectId] = useState('');
+  const [launchingTestId, setLaunchingTestId] = useState('');
+
+  const handleOpenTestStudent = (student) => {
+    const targetBatchId = student?.testBatchId || activeClusterBatch?._id;
+    if (!targetBatchId || launchingTestId) {
+      Swal.fire('Select Batch First', 'Choose the batch in the top switcher to open its SaRu AI - student panel.', 'info');
+      return;
+    }
+    setLaunchingTestId(student._id);
+    const opened = openTestStudentNewTab(targetBatchId);
+    if (!opened) {
+      Swal.fire('Pop-up Blocked', 'Please allow pop-ups in your browser to open SaRu AI - student in a new tab.', 'info');
+    }
+    setTimeout(() => setLaunchingTestId(''), 400);
+  };
 
   const activeClusterBatch = (selectedBatchId && selectedBatchId !== 'all')
     ? batchesList.find(b => b._id === selectedBatchId)
@@ -742,6 +757,11 @@ const StudentList = () => {
 
                     {/* Access Status Pill Badge & Cluster Badge */}
                     <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                      {student.isTestStudent && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30">
+                          Batch Test Student
+                        </span>
+                      )}
                       {student.clusterName && (
                         <ClusterBadge name={student.clusterName} color={student.clusterColor} />
                       )}
@@ -813,6 +833,17 @@ const StudentList = () => {
                       <Phone size={14} className="text-emerald-500 shrink-0" />
                       <a href={`tel:${student.phone}`} className="hover:text-emerald-600">{student.phone}</a>
                     </div>
+                  )}
+                  {student.isTestStudent && (
+                    <button
+                      type="button"
+                      onClick={() => handleOpenTestStudent(student)}
+                      disabled={launchingTestId === student._id}
+                      className="w-full py-2 px-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 text-xs font-extrabold flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+                    >
+                      <Play size={13} />
+                      {launchingTestId === student._id ? 'Launching Student Panel...' : 'Open Student Panel as SaRu AI'}
+                    </button>
                   )}
                 </div>
 

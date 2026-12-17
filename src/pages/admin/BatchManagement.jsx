@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import axios from 'axios';
 import Swal from 'sweetalert2';
-import { Users, Plus, Edit, Trash2, Loader2, Calendar, UserMinus, X, Download, Clock, RefreshCw, Search, RotateCcw, CheckCircle, Upload, FileSpreadsheet, UserCheck, AlertTriangle, ShieldCheck, BookOpen, Layers, UserPlus, Link2, Lock, Unlock, CalendarCheck } from 'lucide-react';
+import { Users, Plus, Edit, Trash2, Loader2, Calendar, UserMinus, X, Download, Clock, RefreshCw, Search, RotateCcw, CheckCircle, Upload, FileSpreadsheet, UserCheck, AlertTriangle, ShieldCheck, BookOpen, Layers, UserPlus, Link2, Lock, Unlock, CalendarCheck, Play } from 'lucide-react';
 import SkeletonLoader from '../../components/SkeletonLoader';
 import Loader from '../../components/Loader';
 import ClusterManagerModal from '../../components/ClusterManagerModal';
@@ -12,7 +12,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useGlobalBatch } from '../../context/GlobalBatchContext';
 
 const BatchManagement = () => {
-  const { user, fetchGlobalBatches } = useAuth();
+  const { user, fetchGlobalBatches, openTestStudentNewTab } = useAuth();
   const { selectedBatchId, selectedBatchName } = useGlobalBatch();
   const [batches, setBatches] = useState([]);
   const [mentors, setMentors] = useState([]);
@@ -69,6 +69,17 @@ const BatchManagement = () => {
     } catch (error) {
       console.error('Error fetching mentors:', error);
     }
+  };
+
+  const [testingBatchId, setTestingBatchId] = useState('');
+  const handleTestBatchStudent = (batch) => {
+    if (!batch?._id || testingBatchId) return;
+    setTestingBatchId(batch._id);
+    const opened = openTestStudentNewTab(batch._id);
+    if (!opened) {
+      Swal.fire('Pop-up Blocked', 'Please allow pop-ups in your browser to open SaRu AI - student in a new tab.', 'info');
+    }
+    setTimeout(() => setTestingBatchId(''), 400);
   };
 
   useEffect(() => {
@@ -779,7 +790,7 @@ const BatchManagement = () => {
               </div>
 
               <div className="pt-2 border-t border-slate-100 dark:border-slate-800/70">
-                <div className={`grid gap-2 w-full ${user?.role === 'admin' ? 'grid-cols-3 mb-3' : 'grid-cols-[1fr_1fr_auto]'}`}>
+                <div className={`grid gap-2 w-full ${user?.role === 'admin' ? 'grid-cols-3 mb-2.5' : 'grid-cols-[1fr_1fr_auto] mb-2.5'}`}>
                   <button
                     onClick={() => openStudentsModal(batch)}
                     className="py-2 px-2 bg-slate-100 dark:bg-white/10 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-white/15 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap min-w-0"
@@ -810,6 +821,17 @@ const BatchManagement = () => {
                     </button>
                   )}
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleTestBatchStudent(batch)}
+                  disabled={testingBatchId === batch._id}
+                  className="w-full mb-2.5 py-2 px-3 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 text-xs font-extrabold flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+                  title="Open the live Student Panel as SaRu AI - student for this batch"
+                >
+                  <Play size={13} />
+                  {testingBatchId === batch._id ? 'Opening SaRu AI - student...' : 'Test Student Panel (SaRu AI - student)'}
+                </button>
 
               {user?.role === 'admin' && (
                 <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 dark:border-slate-800 pt-2.5">

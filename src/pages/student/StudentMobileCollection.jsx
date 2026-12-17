@@ -80,6 +80,8 @@ const StudentMobileCollection = ({ standaloneScan = false }) => {
   const navigate = useNavigate();
 
   const [loading, setLoading] = useState(!standaloneScan);
+  const [refreshingStatus, setRefreshingStatus] = useState(false);
+  const [cancellingNotBrought, setCancellingNotBrought] = useState(false);
   const [statusData, setStatusData] = useState(null);
   const [submittingScan, setSubmittingScan] = useState(false);
   const [deviceTagInput, setDeviceTagInput] = useState('');
@@ -95,12 +97,13 @@ const StudentMobileCollection = ({ standaloneScan = false }) => {
   const [rollNumberInput, setRollNumberInput] = useState(() => (user?.rollNumber || '').toUpperCase());
   const [lensResult, setLensResult] = useState(null);
 
-  const fetchMyStatus = useCallback(async (overrideRange = null) => {
+  const fetchMyStatus = useCallback(async (overrideRange = null, silent = true) => {
     if (standaloneScan || !user?._id) {
       setLoading(false);
       return;
     }
     try {
+      if (!silent) setRefreshingStatus(true);
       const sDate = overrideRange ? overrideRange.startDate : historyStartDate;
       const eDate = overrideRange ? overrideRange.endDate : historyEndDate;
       const { data } = await axios.get('/mobile-collection/my-status', {
@@ -113,6 +116,7 @@ const StudentMobileCollection = ({ standaloneScan = false }) => {
     } catch (err) {
       console.error('Failed to load mobile collection status:', err);
     } finally {
+      setRefreshingStatus(false);
       setLoading(false);
     }
   }, [standaloneScan, user?._id, historyStartDate, historyEndDate]);
@@ -233,9 +237,11 @@ const StudentMobileCollection = ({ standaloneScan = false }) => {
   };
 
   const handleCancelNotBrought = async () => {
+    if (cancellingNotBrought) return;
+    setCancellingNotBrought(true);
     try {
       await axios.delete('/mobile-collection/not-brought/cancel');
-      await fetchMyStatus();
+      await fetchMyStatus(undefined, true);
       if (syncAttendanceSession) await syncAttendanceSession();
       Swal.fire({
         toast: true,
@@ -251,6 +257,8 @@ const StudentMobileCollection = ({ standaloneScan = false }) => {
         title: 'Cancel Failed',
         text: err.response?.data?.message || 'Unable to cancel pending request.'
       });
+    } finally {
+      setCancellingNotBrought(false);
     }
   };
 
@@ -476,10 +484,11 @@ const StudentMobileCollection = ({ standaloneScan = false }) => {
             )}
             <button
               type="button"
-              onClick={() => fetchMyStatus()}
-              className="px-3 py-2 rounded-xl bg-white/10 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              onClick={() => fetchMyStatus(null, false)}
+              disabled={refreshingStatus}
+              className="px-3 py-2 rounded-xl bg-white/10 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
             >
-              <RefreshCw size={14} /> Refresh
+              <RefreshCw size={14} className={refreshingStatus ? 'animate-spin' : ''} /> {refreshingStatus ? 'Refreshing...' : 'Refresh'}
             </button>
           </div>
         </div>
@@ -590,9 +599,11 @@ const StudentMobileCollection = ({ standaloneScan = false }) => {
               <button
                 type="button"
                 onClick={handleCancelNotBrought}
-                className="px-3 py-1.5 rounded-xl bg-white/80 dark:bg-slate-900/80 text-slate-800 dark:text-white text-xs font-bold cursor-pointer hover:bg-white"
+                disabled={cancellingNotBrought}
+                className="px-3 py-1.5 rounded-xl bg-white/80 dark:bg-slate-900/80 text-slate-800 dark:text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 hover:bg-white"
               >
-                Cancel Request &amp; Scan QR Instead
+                {cancellingNotBrought && <Loader2 size={13} className="animate-spin" />}
+                {cancellingNotBrought ? 'Cancelling...' : 'Cancel Request & Scan QR Instead'}
               </button>
             </div>
           )}

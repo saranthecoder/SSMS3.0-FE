@@ -305,9 +305,14 @@ const StudentDashboard = () => {
           The server is taking a moment to respond. Please tap retry to load your latest attendance and task progress.
         </p>
         <button
-          onClick={() => window.location.reload()}
-          className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-sm font-bold cursor-pointer"
+          onClick={() => {
+            setAnalyticsFailed(false);
+            setLoading(true);
+            fetchAnalytics(0, { bypassCache: true });
+          }}
+          className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-sm font-bold cursor-pointer inline-flex items-center gap-2"
         >
+          <Loader2 size={14} className={loading ? 'animate-spin' : 'hidden'} />
           Retry Now
         </button>
       </div>
