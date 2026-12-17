@@ -722,7 +722,7 @@ const StudentCodingIDE = () => {
       setBottomTab('testcases');
     }
 
-    const offerQueueSubmit = action === 'run' && !info.isUserCodeIssue && !isLockedSubmitted;
+    const offerQueueSubmit = action === 'run' && info.retryable && !info.isUserCodeIssue && !isLockedSubmitted;
     const stepsHtml = info.steps
       .map((s, idx) => `<li style="margin-bottom:4px;"><b>${idx + 1}.</b> ${s}</li>`)
       .join('');

@@ -94,6 +94,15 @@ const Layout = () => {
     setStudentSessionCheckedIn
   } = useAuth();
   const [launchingTestStudent, setLaunchingTestStudent] = useState(false);
+  const [testClusterOpen, setTestClusterOpen] = useState(false);
+  const [switchingTestCluster, setSwitchingTestCluster] = useState(false);
+  const [testClusterTier, setTestClusterTier] = useState('A');
+  const [testClusterPrefs, setTestClusterPrefs] = useState({
+    workloadPercent: 100,
+    excludeSundayWorkload: false,
+    excludeFestivalWorkload: false,
+    excludeDailyWfhWorkload: false
+  });
   const [togglingFocusMode, setTogglingFocusMode] = useState(false);
   const [focusModalOpen, setFocusModalOpen] = useState(false);
   const [maintenanceNowMs, setMaintenanceNowMs] = useState(() => Date.now());
@@ -159,6 +168,60 @@ const Layout = () => {
     }
     const returnRoute = await exitTestStudentPanel();
     navigate(returnRoute || '/', { replace: true });
+  };
+
+  const openTestClusterSwitcher = async () => {
+    const nextOpen = !testClusterOpen;
+    setTestClusterOpen(nextOpen);
+    if (!nextOpen) return;
+    const activeBatchId = activeBatch?._id || user?.testBatchId || '';
+    try {
+      const { data } = await axios.get(
+        `/clusters/student/available${activeBatchId ? `?batchId=${activeBatchId}` : ''}`,
+        { _skipOutagePopup: true, timeout: 6000 }
+      );
+      const entry = (data?.batches || [])[0];
+      if (entry?.currentCluster) {
+        const isB = /B/i.test(entry.currentCluster.tier || entry.currentCluster.name || '') ||
+          entry.currentCluster.workloadType === 'flexible';
+        setTestClusterTier(isB ? 'B' : 'A');
+        if (entry.currentPreferences) {
+          setTestClusterPrefs({
+            workloadPercent: Number(entry.currentPreferences.workloadPercent) || 100,
+            excludeSundayWorkload: Boolean(entry.currentPreferences.excludeSundayWorkload),
+            excludeFestivalWorkload: Boolean(entry.currentPreferences.excludeFestivalWorkload),
+            excludeDailyWfhWorkload: Boolean(entry.currentPreferences.excludeDailyWfhWorkload)
+          });
+        }
+      }
+    } catch {
+      const curName = String(checkInAccess?.cluster?.name || '');
+      setTestClusterTier(/B/i.test(curName) ? 'B' : 'A');
+    }
+  };
+
+  const handleApplyTestClusterSwitch = async () => {
+    const targetBatchId = activeBatch?._id || user?.testBatchId || selectedBatchId;
+    if (!targetBatchId || switchingTestCluster) return;
+    try {
+      setSwitchingTestCluster(true);
+      const { data } = await axios.post('/clusters/test-student/switch', {
+        batchId: targetBatchId,
+        clusterTier: testClusterTier,
+        preferences: testClusterTier === 'B' ? testClusterPrefs : undefined
+      });
+      setTestClusterOpen(false);
+      await Promise.all([syncAttendanceSession?.(), fetchCounts?.()]);
+      window.dispatchEvent(new CustomEvent('ssms_test_cluster_updated', { detail: data }));
+    } catch (err) {
+      Swal.fire(
+        'Switch Failed',
+        err.response?.data?.message || 'Unable to switch test student cluster.',
+        'error'
+      );
+    } finally {
+      setSwitchingTestCluster(false);
+    }
   };
 
   const handleToggleFocusMode = async (nextState = null) => {
@@ -4194,25 +4257,159 @@ const Layout = () => {
         </div>
       )}
 
-      {/* Floating Exit Control while testing Student Panel as SaRu AI - student */}
-      {user?.role === 'student' && (isTestStudentTab || returnStaffSession?.user) && (
-        <div className="fixed bottom-20 lg:bottom-5 right-4 lg:right-5 z-[9998] flex items-center gap-2.5 px-3.5 py-2 rounded-2xl bg-slate-900/95 text-white border border-indigo-500/50 shadow-2xl backdrop-blur-md">
-          <SaruAiAvatar size={22} />
-          <div className="text-[11px] leading-tight">
-            <p className="font-black text-indigo-300">Testing: {user?.name || 'SaRu AI - student'}</p>
-            <p className="text-[10px] text-slate-300 truncate max-w-[180px]">
-              {tabTestBatchName || returnStaffSession?.batchName || activeBatch?.batchName || 'Student Panel'}
-            </p>
+      {/* Floating Control & Cluster Switcher while testing Student Panel as SaRu AI - student */}
+      {user?.role === 'student' && (user?.isTestStudent || isTestStudentTab || returnStaffSession?.user) && (
+        <div className="fixed bottom-20 lg:bottom-5 right-4 lg:right-5 z-[9998] flex flex-col items-end gap-2">
+          {testClusterOpen && (
+            <div className="w-80 rounded-2xl bg-slate-900/98 text-white border border-indigo-500/50 shadow-2xl p-4 space-y-3 backdrop-blur-md">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-black text-indigo-300 flex items-center gap-1.5">
+                  <Layers size={14} /> Test Cluster &amp; Custom Options
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setTestClusterOpen(false)}
+                  className="text-slate-400 hover:text-white p-0.5 cursor-pointer"
+                >
+                  <X size={15} />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTestClusterTier('A')}
+                  className={`py-2 px-2.5 rounded-xl text-xs font-black border cursor-pointer transition-all ${
+                    testClusterTier === 'A'
+                      ? 'bg-emerald-600 border-emerald-400 text-white shadow'
+                      : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  Cluster A
+                  <span className="block text-[9px] font-medium opacity-85">Structured 100%</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTestClusterTier('B')}
+                  className={`py-2 px-2.5 rounded-xl text-xs font-black border cursor-pointer transition-all ${
+                    testClusterTier === 'B'
+                      ? 'bg-indigo-600 border-indigo-400 text-white shadow'
+                      : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  Cluster B
+                  <span className="block text-[9px] font-medium opacity-85">Flexible Custom</span>
+                </button>
+              </div>
+
+              {testClusterTier === 'B' && (
+                <div className="space-y-2.5 pt-1 border-t border-slate-800">
+                  <div>
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+                      Workload Load %
+                    </p>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {[100, 75, 50, 25].map((pct) => (
+                        <button
+                          key={pct}
+                          type="button"
+                          onClick={() => setTestClusterPrefs((prev) => ({ ...prev, workloadPercent: pct }))}
+                          className={`py-1.5 rounded-lg text-xs font-black border cursor-pointer ${
+                            testClusterPrefs.workloadPercent === pct
+                              ? 'bg-amber-500 border-amber-300 text-slate-950'
+                              : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
+                          }`}
+                        >
+                          {pct}%
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5 text-[11px]">
+                    <label className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-800/80 cursor-pointer">
+                      <span>Exclude Sunday Workload</span>
+                      <input
+                        type="checkbox"
+                        checked={testClusterPrefs.excludeSundayWorkload}
+                        onChange={(e) =>
+                          setTestClusterPrefs((prev) => ({ ...prev, excludeSundayWorkload: e.target.checked }))
+                        }
+                        className="rounded text-indigo-500"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-800/80 cursor-pointer">
+                      <span>Exclude Festival / Holiday</span>
+                      <input
+                        type="checkbox"
+                        checked={testClusterPrefs.excludeFestivalWorkload}
+                        onChange={(e) =>
+                          setTestClusterPrefs((prev) => ({ ...prev, excludeFestivalWorkload: e.target.checked }))
+                        }
+                        className="rounded text-indigo-500"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-800/80 cursor-pointer">
+                      <span>Exclude Daily WFH</span>
+                      <input
+                        type="checkbox"
+                        checked={testClusterPrefs.excludeDailyWfhWorkload}
+                        onChange={(e) =>
+                          setTestClusterPrefs((prev) => ({ ...prev, excludeDailyWfhWorkload: e.target.checked }))
+                        }
+                        className="rounded text-indigo-500"
+                      />
+                    </label>
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="button"
+                disabled={switchingTestCluster}
+                onClick={handleApplyTestClusterSwitch}
+                className="w-full py-2 rounded-xl bg-gradient-to-r from-indigo-500 to-emerald-500 hover:from-indigo-400 hover:to-emerald-400 text-white text-xs font-black cursor-pointer disabled:opacity-60"
+              >
+                {switchingTestCluster
+                  ? 'Switching...'
+                  : testClusterTier === 'A'
+                    ? 'Switch to Cluster A'
+                    : `Apply Cluster B (${testClusterPrefs.workloadPercent}%)`}
+              </button>
+            </div>
+          )}
+
+          <div className="flex items-center gap-2 px-3 py-2 rounded-2xl bg-slate-900/95 text-white border border-indigo-500/50 shadow-2xl backdrop-blur-md">
+            <SaruAiAvatar size={22} />
+            <div className="text-[11px] leading-tight">
+              <p className="font-black text-indigo-300">Testing: {user?.name || 'SaRu AI - student'}</p>
+              <p className="text-[10px] text-slate-300 truncate max-w-[160px]">
+                {tabTestBatchName || returnStaffSession?.batchName || activeBatch?.batchName || 'Student Panel'}
+              </p>
+            </div>
+            {user?.isTestStudent && (
+              <button
+                type="button"
+                onClick={openTestClusterSwitcher}
+                className="px-2.5 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-amber-300 text-[11px] font-extrabold transition-colors cursor-pointer shrink-0 flex items-center gap-1"
+                title="Switch Test Student between Cluster A and Cluster B custom options"
+              >
+                <Layers size={12} />
+                {checkInAccess?.cluster?.name || `Cluster ${testClusterTier}`}
+              </button>
+            )}
+            {(isTestStudentTab || returnStaffSession?.user) && (
+              <button
+                type="button"
+                onClick={handleExitTestStudentPanel}
+                className="px-2.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-extrabold transition-colors cursor-pointer shrink-0"
+              >
+                {isTestStudentTab
+                  ? 'Close Test Tab'
+                  : `Exit to ${returnStaffSession?.user?.role === 'admin' ? 'Admin' : 'Mentor'}`}
+              </button>
+            )}
           </div>
-          <button
-            type="button"
-            onClick={handleExitTestStudentPanel}
-            className="px-2.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-extrabold transition-colors cursor-pointer shrink-0"
-          >
-            {isTestStudentTab
-              ? 'Close Test Tab'
-              : `Exit to ${returnStaffSession?.user?.role === 'admin' ? 'Admin' : 'Mentor'}`}
-          </button>
         </div>
       )}
     </div>

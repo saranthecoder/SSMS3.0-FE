@@ -241,8 +241,15 @@ const MyTasks = () => {
         fetchTasks({ silent: true });
       }
     };
+    const handleTestClusterUpdated = () => {
+      fetchTasks({ silent: true });
+    };
     window.addEventListener('storage', handleCodingSubmittedSync);
-    return () => window.removeEventListener('storage', handleCodingSubmittedSync);
+    window.addEventListener('ssms_test_cluster_updated', handleTestClusterUpdated);
+    return () => {
+      window.removeEventListener('storage', handleCodingSubmittedSync);
+      window.removeEventListener('ssms_test_cluster_updated', handleTestClusterUpdated);
+    };
   }, []);
 
   // Internally reload tasks & workloads when new tasks, grades, or Cluster B allocations arrive
@@ -255,7 +262,7 @@ const MyTasks = () => {
         fetchTasks({ silent: true });
       }, 500);
     };
-    const events = ['new-task-assigned', 'task-graded', 'weekly_workload_published', 'daily-workload-updated'];
+    const events = ['new-task-assigned', 'task-graded', 'weekly_workload_published', 'daily-workload-updated', 'clusters_updated'];
     events.forEach((ev) => socket.on(ev, triggerSilentSync));
     return () => {
       if (debounceTimer) clearTimeout(debounceTimer);
@@ -1521,235 +1528,234 @@ const MyTasks = () => {
         </div>
       )}
       
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
         {displayedTasks.map(task => {
           const submission = submissionByTaskId.get(String(task._id));
           const isSubmitted = Boolean(submission && submission.status !== 'resubmit');
           const isResubmit = submission?.status === 'resubmit';
-          
-          // Check if the task is new (created within the last 24 hours)
           const isNew = new Date(task.createdAt) > new Date(Date.now() - 24 * 60 * 60 * 1000);
-          
-          // Check if the task is overdue
           const isOverdue = new Date() > new Date(task.dueDate) && !isSubmitted;
 
+          const rawMax = Number(task.maxMarks) || 0;
+          const overdueHrsNow = (!isSubmitted && task.dueDate && Date.now() > new Date(task.dueDate).getTime())
+            ? Math.ceil((Date.now() - new Date(task.dueDate).getTime()) / 3600000)
+            : (submission?.latePenalty || 0);
+          const reducedMarks = Math.max(0, rawMax - overdueHrsNow);
+          const displayCoins = (isSubmitted && submission?.coinsAwarded !== undefined)
+            ? submission.coinsAwarded
+            : reducedMarks * 10;
+          const displayXp = (isSubmitted && submission?.xpAwarded !== undefined)
+            ? submission.xpAwarded
+            : reducedMarks * 15;
+
+          const isCodingQueued =
+            task.taskType === 'coding' &&
+            submission?.status !== 'graded' &&
+            ['queued', 'compiling'].includes(submission?.codingResult?.evaluationStatus);
+
+          const totalCodingCases = task.codingSpec?.totalTestCases || (task.codingSpec?.testCases?.length || 0);
+
           return (
-            <div key={task._id} className={`relative overflow-hidden rounded-3xl bg-gradient-to-br from-white to-slate-50 dark:from-slate-800 dark:to-slate-900 border border-slate-200 dark:border-slate-700 shadow-xl shadow-slate-200/50 dark:shadow-black/50 p-6 sm:p-8 flex flex-col group hover:scale-[1.02] transition-transform duration-300 ${isOverdue ? 'border-l-4 border-l-red-500' : ''}`}>
-              <div className="absolute top-0 right-0 w-32 h-32 bg-primary-500/5 rounded-full blur-2xl group-hover:bg-primary-500/10 transition-colors"></div>
-              
-              <div className="relative z-10 flex justify-between items-start mb-4">
-                <div className="flex flex-col items-start gap-2">
-                  <div className="flex items-center gap-3 flex-wrap">
-                    <h3 className="font-bold text-base text-slate-800 dark:text-white leading-tight">{task.title}</h3>
-                    {task.isOptional && (
-                      <span
-                        className="bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 text-[10px] font-bold px-2.5 py-1 rounded-full uppercase tracking-widest border border-amber-300/60 dark:border-amber-700/50"
-                        title="Optional task — does not block daily Check-In eligibility"
-                      >
-                        Optional
-                      </span>
-                    )}
-                    {isNew && (
-                      <span className="bg-gradient-to-r from-rose-500 to-pink-500 text-white text-[10px] font-bold px-2.5 py-1 rounded-full uppercase tracking-widest animate-pulse shadow-md shadow-rose-500/30">New</span>
-                    )}
-                    {isResubmit && (
-                      <span className="bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300 text-[10px] font-bold px-2.5 py-1 rounded-full uppercase tracking-widest border border-amber-200 dark:border-amber-800/50">Resubmit</span>
-                    )}
-                    {isOverdue && (
-                      <span className="bg-red-100 text-red-600 dark:bg-red-900/30 dark:text-red-400 text-[10px] font-bold px-2.5 py-1 rounded-full uppercase tracking-widest border border-red-200 dark:border-red-800/50">Overdue</span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-[10px] bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-600 text-slate-600 dark:text-slate-300 px-2.5 py-0.5 rounded-full font-bold uppercase tracking-wider">{task.batchId?.batchName}</span>
-                    {task.allocationMeta && (
-                      <>
-                        <span
-                          className={`inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full font-black uppercase tracking-wider border ${
-                            task.allocationMeta.allocationSource === 'manual_mentor'
-                              ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30'
-                              : 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/30'
-                          }`}
-                          title={task.allocationMeta.overrideReason || `Personalized Cluster B allocation (${task.allocationMeta.approvedWorkloadPercent}%)`}
-                        >
-                          {task.allocationMeta.allocationSource !== 'manual_mentor' && <SaruAiAvatar size={13} />}
-                          {task.allocationMeta.allocationSource === 'manual_mentor'
-                            ? 'Mentor Override'
-                            : `SaRu AI • ${task.allocationMeta.approvedWorkloadPercent}%`}
-                        </span>
-                        <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
-                          {task.allocationMeta.workloadCategory === 'daily_wfh'
-                            ? 'Daily WFH'
-                            : task.allocationMeta.workloadCategory === 'sunday_workload'
-                            ? 'Sunday'
-                            : task.allocationMeta.workloadCategory === 'festival_holiday'
-                            ? 'Festival'
-                            : 'Classroom'}
-                        </span>
-                        {(task.allocationMeta.weekStartDate || task.allocationMeta.weekKey) && (
-                          <span className="text-[10px] px-2 py-0.5 rounded-full font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
-                            Week: {task.allocationMeta.weekStartDate && task.allocationMeta.weekEndDate
-                              ? `${task.allocationMeta.weekStartDate} → ${task.allocationMeta.weekEndDate}`
-                              : task.allocationMeta.weekKey}
-                          </span>
-                        )}
-                      </>
-                    )}
-                    {(task.clusterId?.name || task.clusterNameSnapshot) && (
-                      <ClusterBadge
-                        name={task.clusterId?.name || task.clusterNameSnapshot}
-                        color={task.clusterId?.color || 'indigo'}
-                        size="xs"
-                      />
-                    )}
-                    {task.savedFromPreviousCluster && (
-                      <span className="text-[10px] bg-amber-500/15 text-amber-600 dark:text-amber-300 border border-amber-500/25 px-2.5 py-0.5 rounded-full font-bold">
-                        Saved from prior cluster
-                      </span>
-                    )}
-                    <TaskCountdownTimer dueDate={task.dueDate} isSubmitted={isSubmitted} submission={submission} />
-                  </div>
-                  <div className="flex items-center gap-2 flex-wrap mt-1">
-                    <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800/80 px-2.5 py-0.5 rounded-md border border-slate-200/60 dark:border-slate-700/60">
-                      🎯 {task.maxMarks} Marks
+            <div
+              key={task._id}
+              className={`group relative rounded-2xl bg-white dark:bg-slate-900 border transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg flex flex-col p-5 ${
+                isOverdue
+                  ? 'border-rose-200 dark:border-rose-900/60 border-l-4 border-l-rose-500 shadow-sm'
+                  : 'border-slate-200/90 dark:border-slate-800 shadow-sm shadow-slate-200/40 dark:shadow-black/30'
+              }`}
+            >
+              {/* Top Row: Context Tags (Left) + Countdown / Status (Right) */}
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                  {(task.clusterId?.name || task.clusterNameSnapshot) && (
+                    <ClusterBadge
+                      name={task.clusterId?.name || task.clusterNameSnapshot}
+                      color={task.clusterId?.color || 'indigo'}
+                      size="xs"
+                    />
+                  )}
+                  {task.allocationMeta && (
+                    <span
+                      className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full font-bold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/50"
+                      title={task.allocationMeta.overrideReason || `Personalized Cluster B allocation (${task.allocationMeta.approvedWorkloadPercent}%)`}
+                    >
+                      {task.allocationMeta.allocationSource === 'manual_mentor'
+                        ? 'Mentor Override'
+                        : `${task.allocationMeta.approvedWorkloadPercent}% Load`}
                     </span>
-                    {(() => {
-                      const rawMax = Number(task.maxMarks) || 0;
-                      const overdueHrsNow = (!isSubmitted && task.dueDate && Date.now() > new Date(task.dueDate).getTime())
-                        ? Math.ceil((Date.now() - new Date(task.dueDate).getTime()) / 3600000)
-                        : (submission?.latePenalty || 0);
-                      const reducedMarks = Math.max(0, rawMax - overdueHrsNow);
-                      const displayCoins = (isSubmitted && submission?.coinsAwarded !== undefined)
-                        ? submission.coinsAwarded
-                        : reducedMarks * 10;
-                      const displayXp = (isSubmitted && submission?.xpAwarded !== undefined)
-                        ? submission.xpAwarded
-                        : reducedMarks * 15;
-                      return (
-                        <>
-                          <span className={`text-[11px] font-black px-2.5 py-0.5 rounded-md border inline-flex items-center gap-1.5 shadow-2xs ${
-                            overdueHrsNow > 0
-                              ? 'text-rose-600 dark:text-rose-400 bg-rose-500/10 border-rose-500/25'
-                              : 'text-amber-600 dark:text-amber-400 bg-amber-500/10 border-amber-500/20'
-                          }`}>
-                            <GoldCoinIcon size={14} />
-                            {isSubmitted ? `Earned +${displayCoins} Coins` : `+${displayCoins} Coins${overdueHrsNow > 0 ? ' (Late)' : ''}`}
-                          </span>
-                          <span className="text-[11px] font-black px-2 py-0.5 rounded-md border text-violet-600 dark:text-violet-400 bg-violet-500/10 border-violet-500/20 inline-flex items-center gap-1 shadow-2xs">
-                            ⚡ +{displayXp} XP
-                          </span>
-                        </>
-                      );
-                    })()}
-                  </div>
+                  )}
+                  {isOverdue && (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wide bg-rose-50 text-rose-600 dark:bg-rose-950/60 dark:text-rose-400 border border-rose-200 dark:border-rose-800/50">
+                      Overdue
+                    </span>
+                  )}
+                  {isResubmit && (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wide bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-800/50">
+                      Resubmit
+                    </span>
+                  )}
+                  {task.isOptional && (
+                    <span
+                      className="text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wide bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700"
+                      title="Optional task — does not block daily Check-In eligibility"
+                    >
+                      Optional
+                    </span>
+                  )}
+                  {!isOverdue && !isSubmitted && isNew && (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wide bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/50">
+                      New
+                    </span>
+                  )}
+                </div>
+
+                <div className="shrink-0">
+                  <TaskCountdownTimer dueDate={task.dueDate} isSubmitted={isSubmitted} submission={submission} />
                 </div>
               </div>
-              
-              {task.taskType === 'file' && task.fileUrl ? (
-                <div className="mb-6 flex flex-col gap-2 flex-1">
-                  <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Please download the instructions file below:</p>
-                  <a 
-                    href={task.fileUrl.startsWith('http') ? task.fileUrl : `${import.meta.env.VITE_API_URL}${task.fileUrl}`} 
-                    target="_blank" 
-                    rel="noreferrer" 
-                    className="flex items-center gap-2 text-theme-primary bg-primary-500/10 px-3 py-2 text-sm rounded-lg w-max hover:bg-primary-500/25 transition-colors font-bold shadow-sm cursor-pointer"
-                  >
-                    <FileTextIcon size={16} />
-                    Download Instructions
-                  </a>
-                </div>
-              ) : task.taskType === 'link' ? (
-                <div className="mb-6 flex flex-col gap-2 flex-1">
-                  <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Please visit the following link to view the task:</p>
-                  <a 
-                    href={task.linkUrl} 
-                    target="_blank" 
-                    rel="noreferrer" 
-                    className="flex items-center gap-2 text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-900/20 px-3 py-2 text-sm rounded-lg w-max hover:bg-indigo-100 dark:hover:bg-indigo-900/40 transition-colors font-bold shadow-sm cursor-pointer"
-                  >
-                    <LinkIcon size={16} /> Open Task Link
-                  </a>
-                </div>
-              ) : task.taskType === 'coding' ? (
-                <div className="mb-6 flex flex-col gap-2.5 flex-1">
-                  <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
-                    <span className="px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 border border-indigo-500/25">
-                      SaRu IDE • {task.codingSpec?.difficulty || 'Medium'}
+
+              {/* Title + Subtle Batch Subtitle */}
+              <div className="mb-3.5">
+                <h3 className="font-bold text-[15px] text-slate-900 dark:text-white leading-snug line-clamp-2 group-hover:text-primary-600 dark:group-hover:text-primary-400 transition-colors">
+                  {task.title}
+                </h3>
+                <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-1 truncate">
+                  {task.batchId?.batchName || 'Active Batch'}
+                  {task.allocationMeta?.workloadCategory && task.allocationMeta.workloadCategory !== 'classroom'
+                    ? ` · ${
+                        task.allocationMeta.workloadCategory === 'daily_wfh'
+                          ? 'Daily WFH'
+                          : task.allocationMeta.workloadCategory === 'sunday_workload'
+                          ? 'Sunday'
+                          : 'Festival'
+                      }`
+                    : ''}
+                  {task.savedFromPreviousCluster ? ' · Saved from prior cluster' : ''}
+                </p>
+              </div>
+
+              {/* Clean Unified Rewards & Specs Surface */}
+              <div className="rounded-xl bg-slate-50/90 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-700/60 px-3.5 py-2.5 mb-4 space-y-2 flex-1 flex flex-col justify-center">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-bold text-slate-700 dark:text-slate-200">
+                    {task.maxMarks} Marks
+                  </span>
+                  <div className="flex items-center gap-3 font-bold">
+                    <span className={`inline-flex items-center gap-1 ${
+                      overdueHrsNow > 0
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : 'text-amber-600 dark:text-amber-400'
+                    }`}>
+                      <GoldCoinIcon size={13} />
+                      {isSubmitted ? `+${displayCoins}` : `+${displayCoins}${overdueHrsNow > 0 ? ' (Late)' : ''}`}
                     </span>
-                    <span className="px-2 py-0.5 rounded-md bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 font-mono border border-cyan-500/20">
-                      Target TC: {task.codingSpec?.expectedTimeComplexity || 'O(N)'}
-                    </span>
-                    <span className="px-2 py-0.5 rounded-md bg-violet-500/10 text-violet-700 dark:text-violet-300 font-mono border border-violet-500/20">
-                      Target SC: {task.codingSpec?.expectedSpaceComplexity || 'O(1)'}
+                    <span className="text-violet-600 dark:text-violet-400 font-semibold">
+                      +{displayXp} XP
                     </span>
                   </div>
-                  <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                    {task.codingSpec?.totalTestCases || (task.codingSpec?.testCases?.length || 0)} Test Case(s) • No Copy/Paste • Live SaRu AI Complexity &amp; Auto-Grading
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => handleOpenCodingIde(task._id, { enterFullscreen: !isSubmitted })}
-                    className="flex items-center gap-2 text-white bg-gradient-to-r from-slate-900 to-indigo-700 hover:from-indigo-700 hover:to-slate-900 px-3.5 py-2 text-xs rounded-xl w-max transition-all font-extrabold shadow-md cursor-pointer"
-                  >
-                    <ExternalLink size={14} /> {isSubmitted ? 'View SaRu IDE Submission' : 'Open SaRu IDE'}
-                  </button>
                 </div>
-              ) : (
-                <div className="mb-6 flex flex-col gap-2 flex-1">
-                  <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Click below to view the full text instructions:</p>
-                  <button 
-                    onClick={() => handleViewTaskText(task)}
-                    className="flex items-center gap-2 text-primary-600 dark:text-primary-400 bg-primary-50 dark:bg-primary-900/20 px-3 py-2 text-sm rounded-lg w-max hover:bg-primary-100 dark:hover:bg-primary-900/40 transition-colors font-bold shadow-sm cursor-pointer"
-                  >
-                    <ExternalLink size={16} /> View Task Details
-                  </button>
-                </div>
-              )}
-              
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 dark:border-slate-700/50 pt-5 mt-auto">
-                <div className={`flex items-center gap-2 text-xs font-bold px-3 py-1.5 rounded-lg border whitespace-nowrap ${isOverdue ? 'text-red-600 bg-red-50 border-red-200 dark:bg-red-900/20 dark:border-red-900/30 dark:text-red-400' : 'text-amber-600 bg-amber-50 border-amber-100 dark:bg-amber-900/20 dark:border-amber-900/30 dark:text-amber-400'}`}>
-                  <Calendar size={14} /> Due: {formatDateTime(task.dueDate)}
-                </div>
-                {isSubmitted ? (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button 
-                      onClick={() => handleViewSubmission(submission)}
-                      className="text-xs font-bold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 px-3 py-2 rounded-xl transition-colors flex items-center gap-1.5 shadow-sm whitespace-nowrap cursor-pointer"
+
+                {task.taskType === 'coding' ? (
+                  <div className="pt-2 border-t border-slate-200/70 dark:border-slate-700/60 flex items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-300">
+                    <span className="font-semibold text-indigo-600 dark:text-indigo-400">
+                      SaRu IDE · {task.codingSpec?.difficulty || 'Medium'}
+                    </span>
+                    <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                      {totalCodingCases} Cases · TC {task.codingSpec?.expectedTimeComplexity || 'O(N)'} · SC {task.codingSpec?.expectedSpaceComplexity || 'O(1)'}
+                    </span>
+                  </div>
+                ) : task.taskType === 'file' && task.fileUrl ? (
+                  <div className="pt-2 border-t border-slate-200/70 dark:border-slate-700/60">
+                    <a
+                      href={task.fileUrl.startsWith('http') ? task.fileUrl : `${import.meta.env.VITE_API_URL}${task.fileUrl}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 text-xs font-bold text-theme-primary hover:underline cursor-pointer"
                     >
-                      <ExternalLink size={14} /> View Work
+                      <FileTextIcon size={14} /> Download Task Instructions
+                    </a>
+                  </div>
+                ) : task.taskType === 'link' && task.linkUrl ? (
+                  <div className="pt-2 border-t border-slate-200/70 dark:border-slate-700/60">
+                    <a
+                      href={task.linkUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                    >
+                      <LinkIcon size={14} /> Open Task Reference Link
+                    </a>
+                  </div>
+                ) : (
+                  <div className="pt-2 border-t border-slate-200/70 dark:border-slate-700/60">
+                    <button
+                      type="button"
+                      onClick={() => handleViewTaskText(task)}
+                      className="inline-flex items-center gap-1.5 text-xs font-bold text-primary-600 dark:text-primary-400 hover:underline cursor-pointer"
+                    >
+                      <Eye size={14} /> View Task Instructions
                     </button>
-                    {(() => {
-                      const isCodingQueued =
-                        task.taskType === 'coding' &&
-                        submission.status !== 'graded' &&
-                        ['queued', 'compiling'].includes(submission.codingResult?.evaluationStatus);
-                      return (
-                        <span className={`px-4 py-2 text-xs font-black rounded-xl flex items-center gap-1.5 shadow-sm whitespace-nowrap ${
-                          submission.status === 'graded'
-                            ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/50'
-                            : isCodingQueued
-                              ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-700/60'
-                              : 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-400 border border-blue-200 dark:border-blue-800/50'
-                        }`}>
-                          {submission.status === 'graded'
-                            ? 'Graded'
-                            : isCodingQueued
-                              ? 'SaRu IDE Evaluating...'
-                              : 'Submitted'}
-                        </span>
-                      );
-                    })()}
+                  </div>
+                )}
+              </div>
+
+              {/* Clean Footer Bar: Due Date (Left) + Single Clear Primary CTA (Right) */}
+              <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-slate-800 mt-auto">
+                <div className={`inline-flex items-center gap-1.5 text-[11px] font-semibold ${
+                  isOverdue ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500 dark:text-slate-400'
+                }`}>
+                  <Calendar size={13} className="shrink-0" />
+                  <span>Due {formatDateTime(task.dueDate)}</span>
+                </div>
+
+                {isSubmitted ? (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {task.taskType === 'coding' ? (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenCodingIde(task._id, { enterFullscreen: false })}
+                        className="text-xs font-bold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 px-2.5 py-1.5 rounded-xl transition-colors flex items-center gap-1 cursor-pointer"
+                      >
+                        <ExternalLink size={12} /> Code
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => handleViewSubmission(submission)}
+                        className="text-xs font-bold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 px-2.5 py-1.5 rounded-xl transition-colors flex items-center gap-1 cursor-pointer"
+                      >
+                        <Eye size={12} /> View
+                      </button>
+                    )}
+                    <span className={`px-2.5 py-1.5 text-[11px] font-bold rounded-xl whitespace-nowrap ${
+                      submission.status === 'graded'
+                        ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/50'
+                        : isCodingQueued
+                          ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/50'
+                          : 'bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 border border-blue-200 dark:border-blue-800/50'
+                    }`}>
+                      {submission.status === 'graded'
+                        ? 'Graded'
+                        : isCodingQueued
+                          ? 'Grading...'
+                          : 'Submitted'}
+                    </span>
                   </div>
                 ) : task.taskType === 'coding' ? (
                   <button
                     type="button"
                     onClick={() => handleOpenCodingIde(task._id, { enterFullscreen: true })}
-                    className="bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 text-white font-bold py-2 px-5 text-sm rounded-xl flex items-center gap-2 shadow-lg shadow-indigo-500/25 transition-all hover:-translate-y-0.5 whitespace-nowrap cursor-pointer"
+                    className="bg-indigo-600 hover:bg-indigo-700 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white font-bold py-2 px-3.5 text-xs rounded-xl flex items-center gap-1.5 shadow-sm transition-colors whitespace-nowrap cursor-pointer shrink-0"
                   >
-                    <ExternalLink size={16} /> {submission?.status === 'resubmit' ? 'Open SaRu IDE & Resubmit' : 'Solve in SaRu IDE'}
+                    <ExternalLink size={13} /> {isResubmit ? 'Resubmit in IDE' : 'Solve in SaRu IDE'}
                   </button>
                 ) : (
-                  <button onClick={() => handleOpenSubmitModal(task)} className="bg-gradient-to-r from-primary-500 to-theme-accent hover:from-primary-600 hover:to-theme-accent text-white font-bold py-2 px-5 text-sm rounded-xl flex items-center gap-2 shadow-lg shadow-theme-primary/30 transition-all hover:-translate-y-0.5 whitespace-nowrap cursor-pointer">
-                    <Upload size={18} /> {submission?.status === 'resubmit' ? 'Resubmit Task' : 'View & Submit'}
+                  <button
+                    type="button"
+                    onClick={() => handleOpenSubmitModal(task)}
+                    className="bg-gradient-to-r from-primary-500 to-theme-accent hover:from-primary-600 hover:to-theme-accent text-white font-bold py-2 px-3.5 text-xs rounded-xl flex items-center gap-1.5 shadow-sm transition-all whitespace-nowrap cursor-pointer shrink-0"
+                  >
+                    <Upload size={13} /> {isResubmit ? 'Resubmit' : 'View & Submit'}
                   </button>
                 )}
               </div>

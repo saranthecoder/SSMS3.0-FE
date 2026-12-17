@@ -113,6 +113,12 @@ const ClusterBWeeklyWorkloadSection = ({
   }, [fetchWeeklyWorkload, tasksVersion]);
 
   useEffect(() => {
+    const sync = () => fetchWeeklyWorkload();
+    window.addEventListener('ssms_test_cluster_updated', sync);
+    return () => window.removeEventListener('ssms_test_cluster_updated', sync);
+  }, [fetchWeeklyWorkload]);
+
+  useEffect(() => {
     if (!socket) return;
     const sync = () => fetchWeeklyWorkload();
     socket.on('weekly_workload_published', sync);
