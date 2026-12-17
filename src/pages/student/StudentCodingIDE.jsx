@@ -43,7 +43,7 @@ import { isNodeEligible, normalizeUrl, sortNodesForLoadSpread } from '../../util
 const JAVA_LANG_META = { id: 'java', label: 'Java 21', monacoLang: 'java', ext: 'java', defaultFile: 'Main.java' };
 
 const DEFAULT_JAVA_TEMPLATE =
-  'import java.util.*;\n\npublic class Main {\n    public static void main(String[] args) {\n        Scanner sc = new Scanner(System.in);\n        // 1. Read STDIN via sc (e.g., sc.nextInt(), or while (sc.hasNextInt()) — [1,2,3] arrays auto-clean to numbers)\n        // 2. PRINT your answer using System.out.println(...) (Emmet: type `sout` + Tab)\n        // Note: Grading reads printed STDOUT, NOT a `return` value from main().\n    }\n}\n';
+  'import java.util.*;\n\npublic class Main {\n    public static void main(String[] args) {\n        Scanner sc = new Scanner(System.in);\n        \n    }\n}\n';
 
 const isJavaFile = (fname = '') => String(fname).toLowerCase().endsWith('.java');
 
@@ -86,10 +86,22 @@ const buildJavaGuideSnippet = (sampleCase) => {
   let inputShapeNote = '';
   const printTarget = 'ans';
 
+  const isArraySizeThenElements =
+    !is2DMatrix &&
+    !isTwoArrays &&
+    !isArrayPlusTarget &&
+    !isBracketArray &&
+    allNumericTokens &&
+    ((lines.length >= 2 && /^-?\d+$/.test(lines[0]) && Number(lines[0]) > 0 && Number(lines[0]) === normalizedTokens.length - 1) ||
+      (lines.length === 1 && /^-?\d+$/.test(normalizedTokens[0]) && Number(normalizedTokens[0]) > 0 && Number(normalizedTokens[0]) === normalizedTokens.length - 1));
+
   if (is2DMatrix) {
     readExample =
       'List<int[]> rows = new ArrayList<>();\nwhile (sc.hasNextLine()) {\n    String ln = sc.nextLine().trim();\n    if (ln.isEmpty()) continue;\n    Scanner ls = new Scanner(ln);\n    List<Integer> r = new ArrayList<>();\n    while (ls.hasNextInt()) r.add(ls.nextInt());\n    rows.add(r.stream().mapToInt(i -> i).toArray());\n}';
     inputShapeNote = 'No r/c dimensions in STDIN — read rows dynamically line-by-line (not int r = sc.nextInt()).';
+  } else if (isArraySizeThenElements) {
+    readExample = 'int n = sc.nextInt();\nint[] arr = new int[n];\nfor (int i = 0; i < n; i++) {\n    arr[i] = sc.nextInt();\n}';
+    inputShapeNote = 'Array size n comes first, followed by n elements — declare int[] arr = new int[n] and read one by one with sc.nextInt().';
   } else if (isTwoArrays) {
     readExample =
       'Scanner s1 = new Scanner(sc.nextLine());\nList<Integer> a = new ArrayList<>();\nwhile (s1.hasNextInt()) a.add(s1.nextInt());\nScanner s2 = new Scanner(sc.nextLine());\nList<Integer> b = new ArrayList<>();\nwhile (s2.hasNextInt()) b.add(s2.nextInt());';
@@ -105,7 +117,8 @@ const buildJavaGuideSnippet = (sampleCase) => {
       'List<Integer> list = new ArrayList<>();\nwhile (sc.hasNextInt()) list.add(sc.nextInt());\nint[] arr = list.stream().mapToInt(i -> i).toArray();';
     inputShapeNote = 'No size n in STDIN — only array elements are passed (use while (sc.hasNextInt()), NOT int n = sc.nextInt()).';
   } else if (lines.length >= 2 && /^-?\d+$/.test(normalizedTokens[0]) && normalizedTokens.length > 2) {
-    readExample = 'int n = sc.nextInt();\nint[] nums = new int[n];\nfor (int i = 0; i < n; i++) nums[i] = sc.nextInt();';
+    readExample = 'int n = sc.nextInt();\nint[] arr = new int[n];\nfor (int i = 0; i < n; i++) arr[i] = sc.nextInt();';
+    inputShapeNote = 'Size n comes first, followed by array elements — read int n = sc.nextInt() and loop to fill int[] arr = new int[n].';
   } else if (normalizedTokens.length === 1 && /^-?\d+$/.test(normalizedTokens[0])) {
     readExample = 'int n = sc.nextInt();';
   } else if (normalizedTokens.length === 2 && normalizedTokens.every((t) => /^-?\d+$/.test(t))) {
@@ -115,28 +128,48 @@ const buildJavaGuideSnippet = (sampleCase) => {
   return {
     readExample,
     inputShapeNote,
-    hasArraySyntax: is2DMatrix || isTwoArrays || isArrayPlusTarget || isBracketArray || (lines.length === 1 && allNumericTokens && normalizedTokens.length >= 3),
+    hasArraySyntax: is2DMatrix || isArraySizeThenElements || isTwoArrays || isArrayPlusTarget || isBracketArray || (lines.length === 1 && allNumericTokens && normalizedTokens.length >= 3),
     printExample: rawOut ? `System.out.println(${printTarget}); // outputs e.g. ${rawOut.split(/\r?\n/)[0].slice(0, 24)}` : `System.out.println(${printTarget});`
   };
 };
 
 const isStockJavaStarter = (content = '') =>
-  /\/\/\s*1\.\s*Read (?:STDIN|test input)/.test(String(content || ''));
+  /\/\/\s*(?:1\.\s*Read (?:STDIN|test input)|Input Guide:|How to read this input in Java:|Print final answer via)/i.test(
+    String(content || '')
+  );
 
-const buildTaskAwareJavaStarter = (starterFiles = [], sampleCase = null) => {
-  const guide = buildJavaGuideSnippet(sampleCase);
-  if (!guide.inputShapeNote) return starterFiles;
-  const indentedRead = guide.readExample
-    .split('\n')
-    .map((line) => `        //   ${line}`)
-    .join('\n');
-  const awareContent =
-    `import java.util.*;\n\npublic class Main {\n    public static void main(String[] args) {\n        Scanner sc = new Scanner(System.in);\n        // Input Guide: ${guide.inputShapeNote}\n        // How to read this input in Java:\n${indentedRead}\n        // Print final answer via System.out.println(...) (Emmet: type 'sout' + Tab)\n        \n    }\n}\n`;
+const stripStockInstructionComments = (content = '') => {
+  if (!isStockJavaStarter(content)) return content;
+  const lines = String(content).split('\n');
+  let strippingGuideBlock = false;
+  const cleaned = lines.filter((line) => {
+    const trimmed = line.trim();
+    if (/^\/\/\s*How to read this input in Java:/i.test(trimmed)) {
+      strippingGuideBlock = true;
+      return false;
+    }
+    if (strippingGuideBlock) {
+      if (trimmed.startsWith('//   ') || trimmed === '//') return false;
+      strippingGuideBlock = false;
+    }
+    if (
+      /^\/\/\s*(?:1\.\s*Read (?:STDIN|test input)|2\.\s*PRINT your answer|Note:\s*Grading reads|Input Guide:|Print final answer via)/i.test(
+        trimmed
+      )
+    ) {
+      return false;
+    }
+    return true;
+  });
+  return cleaned.join('\n').replace(/\n{3,}/g, '\n\n');
+};
+
+const sanitizeStarterFilesForEditor = (starterFiles = []) => {
   if (!Array.isArray(starterFiles) || starterFiles.length === 0) {
-    return [{ filename: JAVA_LANG_META.defaultFile, content: awareContent }];
+    return [{ filename: JAVA_LANG_META.defaultFile, content: DEFAULT_JAVA_TEMPLATE }];
   }
   return starterFiles.map((f, idx) =>
-    idx === 0 && isStockJavaStarter(f.content) ? { ...f, content: awareContent } : f
+    idx === 0 ? { ...f, content: stripStockInstructionComments(f.content) } : f
   );
 };
 
@@ -510,11 +543,10 @@ const StudentCodingIDE = () => {
 
         const spec = t?.codingSpec || {};
         const rawJavaStarters = filterJavaWorkspaceFiles(spec.starterFiles);
-        const starter = buildTaskAwareJavaStarter(
+        const starter = sanitizeStarterFilesForEditor(
           rawJavaStarters.length > 0
             ? rawJavaStarters
-            : [{ filename: JAVA_LANG_META.defaultFile, content: DEFAULT_JAVA_TEMPLATE }],
-          spec.testCases?.[0] || null
+            : [{ filename: JAVA_LANG_META.defaultFile, content: DEFAULT_JAVA_TEMPLATE }]
         );
 
         // Restore local Java draft if any (drop stale non-Java tabs like main.py)
@@ -522,7 +554,7 @@ const StudentCodingIDE = () => {
           const savedRaw = localStorage.getItem(storageKey);
           if (savedRaw) {
             const saved = JSON.parse(savedRaw);
-            const savedJavaFiles = filterJavaWorkspaceFiles(saved.files);
+            const savedJavaFiles = sanitizeStarterFilesForEditor(filterJavaWorkspaceFiles(saved.files));
             if (savedJavaFiles.length > 0) {
               skipPasteDetectionRef.current = true;
               setFiles(savedJavaFiles);
@@ -1792,6 +1824,9 @@ const StudentCodingIDE = () => {
                           </div>
                         </div>
                         <p className={`text-[10.5px] ${isDarkIde ? 'text-slate-300' : ui.muted}`}>
+                          Emmet Shortcuts: <code className="font-mono font-semibold text-[#007acc]">sout</code> • <code className="font-mono">psvm</code> • <code className="font-mono">fori</code> • <code className="font-mono">sc</code> • <code className="font-mono">list</code> • <code className="font-mono">map</code> • <code className="font-mono">stack</code> • <code className="font-mono">sb</code> (type keyword + Tab).
+                        </p>
+                        <p className={`text-[10.5px] ${isDarkIde ? 'text-slate-300' : ui.muted}`}>
                           Tip: Print only the final answer (no <code className="font-mono">&quot;Enter a:&quot;</code> prompts). Bracketed/comma array inputs like <code className="font-mono">[1,2,3]</code> are automatically converted to space-separated tokens so <code className="font-mono">sc.nextInt()</code> / <code className="font-mono">while (sc.hasNextInt())</code> work directly.
                         </p>
                       </div>
@@ -1912,9 +1947,6 @@ const StudentCodingIDE = () => {
                 </button>
               )}
             </div>
-            <span className={`text-[11px] font-mono px-2 hidden md:inline ${ui.muted}`}>
-              Emmet: sout • psvm • fori • sc • list • map • stack • sb
-            </span>
           </div>
 
           {/* Monaco Code Editor (isolated light/dark VS Code theme) */}

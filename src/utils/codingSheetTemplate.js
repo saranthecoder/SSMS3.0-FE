@@ -73,19 +73,33 @@ export const CODING_SHEET_COLUMNS = [
     key: 'SampleTestCases',
     aliases: 'Samples, VisibleTestCases (+ SampleInput1 / SampleOutput1)',
     required: true,
-    description: 'Visible test cases: input => expected ;; input2 => expected2 (use \\n for newlines).',
-    example: '4\\n2 7 11 15\\n9 => 0 1'
+    description: 'Visible test cases (arrays: size n on Line 1, then n space-separated elements on Line 2): input => expected ;; input2 => expected2.',
+    example: '5\\n1 2 3 4 5 => 3.00'
   },
   {
     key: 'HiddenTestCases',
     aliases: 'TestCases, Cases, EvaluationCases (+ HiddenInput1 / HiddenOutput1)',
     required: true,
-    description: 'Hidden evaluation cases separated by ;; or || or ---.',
-    example: '3\\n3 2 4\\n6 => 1 2 ;; 2\\n3 3\\n6 => 0 1'
+    description: 'Hidden cases separated by ;; or || or --- (keep array size n first, then elements so sc.nextInt() + new int[n] works).',
+    example: '4\\n10 20 30 40 => 25.00 ;; 3\\n-5 0 5 => 0.00 ;; 1\\n42 => 42.00'
   }
 ];
 
 export const CODING_SHEET_SAMPLE_ROWS = [
+  {
+    Title: 'Average of Array Elements',
+    Description: 'Given an integer n (array size) followed by n space-separated integers arr[0..n-1], declare an array of size n, read elements one by one, and print the average rounded to 2 decimal places.',
+    Constraints: '1 <= n <= 10^5, -10^9 <= arr[i] <= 10^9',
+    Difficulty: 'Easy',
+    Category: 'CW',
+    MaxMarks: '10',
+    Languages: 'java',
+    ExpectedTimeComplexity: 'O(N)',
+    ExpectedSpaceComplexity: 'O(N)',
+    OptimalApproach: 'Read n via sc.nextInt(), allocate int[] arr = new int[n], read elements one by one in a loop, sum as long/double, and print sum / n rounded to 2 decimals.',
+    SampleTestCases: '5\\n1 2 3 4 5 => 3.00',
+    HiddenTestCases: '4\\n10 20 30 40 => 25.00 ;; 3\\n-5 0 5 => 0.00 ;; 1\\n42 => 42.00'
+  },
   {
     Title: 'Two Sum',
     Description: 'Given an integer n, n space-separated integers nums, and an integer target k, print the 0-based indices i and j (i < j) such that nums[i] + nums[j] = k.',
@@ -147,6 +161,77 @@ export const buildCodingSheetCsv = () => {
     lines.push(CODING_HEADER_ORDER.map((key) => escapeCsvField(row[key])).join(','));
   });
   return lines.join('\n');
+};
+
+export const CODING_ARRAY_FORMAT_GUIDE_ROWS = [
+  {
+    ProblemType: '1D Array (Size + Elements)',
+    SampleInputFormat: '5\\n1 2 3 4 5',
+    SampleOutputFormat: '3.00',
+    SampleTestCasesCellValue: '5\\n1 2 3 4 5 => 3.00',
+    JavaReaderExample: 'int n = sc.nextInt(); int[] arr = new int[n]; for (int i = 0; i < n; i++) arr[i] = sc.nextInt();'
+  },
+  {
+    ProblemType: '1D Array + Target / Key',
+    SampleInputFormat: '4\\n2 7 11 15\\n9',
+    SampleOutputFormat: '0 1',
+    SampleTestCasesCellValue: '4\\n2 7 11 15\\n9 => 0 1',
+    JavaReaderExample: 'int n = sc.nextInt(); int[] arr = new int[n]; for (int i = 0; i < n; i++) arr[i] = sc.nextInt(); int target = sc.nextInt();'
+  },
+  {
+    ProblemType: 'Two Arrays (Sizes + Elements)',
+    SampleInputFormat: '3\\n1 3 5\\n3\\n2 4 6',
+    SampleOutputFormat: '1 2 3 4 5 6',
+    SampleTestCasesCellValue: '3\\n1 3 5\\n3\\n2 4 6 => 1 2 3 4 5 6',
+    JavaReaderExample: 'int n1 = sc.nextInt(); int[] a = new int[n1]; for (int i=0;i<n1;i++) a[i]=sc.nextInt(); int n2 = sc.nextInt(); int[] b = new int[n2]; for (int i=0;i<n2;i++) b[i]=sc.nextInt();'
+  },
+  {
+    ProblemType: '2D Matrix (Rows Cols + Elements)',
+    SampleInputFormat: '2 3\\n1 2 3\\n4 5 6',
+    SampleOutputFormat: '21',
+    SampleTestCasesCellValue: '2 3\\n1 2 3\\n4 5 6 => 21',
+    JavaReaderExample: 'int r = sc.nextInt(), c = sc.nextInt(); int[][] mat = new int[r][c]; for(int i=0;i<r;i++) for(int j=0;j<c;j++) mat[i][j]=sc.nextInt();'
+  }
+];
+
+export const downloadCodingSheetExcelTemplate = async () => {
+  const XLSX = await import('xlsx');
+  const wb = XLSX.utils.book_new();
+
+  const questionRows = CODING_SHEET_SAMPLE_ROWS.map((row) =>
+    CODING_HEADER_ORDER.reduce((acc, key) => {
+      acc[key] = row[key] ?? '';
+      return acc;
+    }, {})
+  );
+  const wsQuestions = XLSX.utils.json_to_sheet(questionRows, { header: CODING_HEADER_ORDER });
+  wsQuestions['!cols'] = [
+    { wch: 26 },
+    { wch: 52 },
+    { wch: 30 },
+    { wch: 12 },
+    { wch: 10 },
+    { wch: 10 },
+    { wch: 12 },
+    { wch: 16 },
+    { wch: 16 },
+    { wch: 44 },
+    { wch: 34 },
+    { wch: 46 }
+  ];
+  XLSX.utils.book_append_sheet(wb, wsQuestions, 'Coding Questions');
+
+  const wsGuide = XLSX.utils.json_to_sheet(CODING_ARRAY_FORMAT_GUIDE_ROWS);
+  wsGuide['!cols'] = [
+    { wch: 30 },
+    { wch: 22 },
+    { wch: 16 },
+    { wch: 34 },
+    { wch: 70 }
+  ];
+  XLSX.utils.book_append_sheet(wb, wsGuide, 'Array Input Guide');
+
+  XLSX.writeFile(wb, 'SRSMS_Coding_IDE_Template.xlsx');
 };
 
 export const downloadCodingSheetTemplate = () => {

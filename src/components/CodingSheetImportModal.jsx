@@ -28,6 +28,7 @@ import {
   CODING_SHEET_COLUMNS,
   buildCodingSheetTsvHeader,
   buildCodingSheetTsvSample,
+  downloadCodingSheetExcelTemplate,
   downloadCodingSheetTemplate,
   formatDatetimeLocalIST
 } from '../utils/codingSheetTemplate';
@@ -500,7 +501,7 @@ const CodingSheetImportModal = ({
                     Google Sheet &amp; CSV Template Format
                   </h4>
                   <p className="text-[11px] text-slate-600 dark:text-slate-400">
-                    Copy headers straight into Google Sheets row 1, or download/load the 2-question sample template below.
+                    Copy headers straight into Google Sheets row 1, or download the 3-question Excel (.xlsx) / CSV template (array inputs start with size <code>n</code> then elements).
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -529,8 +530,15 @@ const CodingSheetImportModal = ({
                   </button>
                   <button
                     type="button"
-                    onClick={downloadCodingSheetTemplate}
+                    onClick={downloadCodingSheetExcelTemplate}
                     className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold flex items-center gap-1 cursor-pointer"
+                  >
+                    <Download size={12} /> Download Sample .XLSX
+                  </button>
+                  <button
+                    type="button"
+                    onClick={downloadCodingSheetTemplate}
+                    className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-bold text-slate-700 dark:text-slate-200 hover:border-emerald-400 flex items-center gap-1 cursor-pointer"
                   >
                     <Download size={12} /> Download .CSV
                   </button>
@@ -573,6 +581,9 @@ const CodingSheetImportModal = ({
               <div className="p-2.5 rounded-xl bg-white/80 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700 text-[11px] text-slate-600 dark:text-slate-300 flex flex-wrap gap-x-4 gap-y-1">
                 <span>
                   <strong>Test Cases Syntax:</strong> <code>input =&gt; expected ;; nextInput =&gt; nextExpected</code>
+                </span>
+                <span>
+                  <strong>Array Structure (Size + Elements):</strong> Put <code>n</code> on line 1, then elements on line 2 (e.g. <code>5\n1 2 3 4 5 =&gt; 3.00</code>) so students can read <code>int n = sc.nextInt(); int[] arr = new int[n];</code> one by one.
                 </span>
                 <span>
                   <strong>Multi-line cells:</strong> Use <code>\n</code> or <code>Input: ... Output: ...</code> separated by <code>---</code>
