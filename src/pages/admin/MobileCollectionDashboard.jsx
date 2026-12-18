@@ -522,7 +522,7 @@ const MobileCollectionDashboard = () => {
       html: `<div class="text-left text-xs space-y-3 leading-relaxed">
         <div class="p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-950">
           <b>Option B — Personal Student Phones (Regular APK, No Usage Access Needed):</b>
-          <br/>Students open <b>SRSMS Mobile</b> → grant <b>Display Over Other Apps</b> once. Clicking <b>Unlock</b> unlocks the mobile and automatically holds On-Site Check-In; clicking <b>Lock</b> locks the mobile and resumes Check-In. Default 1-hour Offline Emergency PIN: <code style="font-weight:900;background:#1e293b;color:#fbbf24;padding:2px 6px;border-radius:4px;">06102004</code> (auto re-locks after 1 hour).
+          <br/>Students open <b>SRSMS Mobile</b> → grant <b>Display Over Other Apps</b> once. Clicking <b>Unlock</b> unlocks the mobile and automatically holds On-Site Check-In; clicking <b>Lock</b> locks the mobile and resumes Check-In. Default 1-hour Offline Emergency PIN: <code style="font-weight:900;background:#1e293b;color:#fbbf24;padding:2px 6px;border-radius:4px;">06102003</code> (auto re-locks after 1 hour).
         </div>
         <div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-950">
           <b>True OS Device Owner (Unbreakable Hardware Lock):</b>
