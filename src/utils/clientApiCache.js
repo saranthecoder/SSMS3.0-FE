@@ -129,10 +129,18 @@ export const shouldForceNetworkRefresh = (config = {}) => {
   return /[?&]refresh=(?:true|1)\b/i.test(rawUrl);
 };
 
+export const shouldEnableClientCacheForRole = (role = '') => {
+  const clean = String(role || '').trim().toLowerCase();
+  return !clean || clean === 'student';
+};
+
 export const shouldBypassClientCache = (config = {}) => {
   const method = String(config?.method || 'get').toLowerCase();
   if (method !== 'get') return true;
   if (config?._bypassCache || config?.headers?.['x-no-cache'] === '1') return true;
+  if (config?._clientCacheRole && !shouldEnableClientCacheForRole(config._clientCacheRole)) {
+    return true;
+  }
   if (config?.responseType && config.responseType !== 'json') return true;
 
   const normalized = normalizeApiRequestKey(config?.url, config?.params);

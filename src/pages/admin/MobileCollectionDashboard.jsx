@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import axios from 'axios';
 import QRCode from 'qrcode';
@@ -51,6 +51,41 @@ const STATUS_META = {
     badgeClass: 'bg-slate-500/10 text-slate-600 dark:text-slate-300 border-slate-500/20',
     icon: Smartphone
   }
+};
+
+const STAFF_ACTION_PIN = '0610';
+
+const confirmStaffActionWithPin = async ({
+  title,
+  text,
+  confirmButtonText,
+  confirmButtonColor,
+  icon = 'question'
+}) => {
+  const res = await Swal.fire({
+    title,
+    text,
+    icon,
+    input: 'password',
+    inputLabel: 'Enter Staff PIN (0610)',
+    inputPlaceholder: 'Enter 4-digit PIN',
+    inputAttributes: {
+      maxlength: '4',
+      autocapitalize: 'off',
+      autocorrect: 'off',
+      inputmode: 'numeric'
+    },
+    showCancelButton: true,
+    confirmButtonText,
+    confirmButtonColor,
+    inputValidator: (value) => {
+      if (!value || String(value).trim() !== STAFF_ACTION_PIN) {
+        return 'Invalid PIN! Enter 0610 to proceed.';
+      }
+      return null;
+    }
+  });
+  return Boolean(res.isConfirmed && String(res.value || '').trim() === STAFF_ACTION_PIN);
 };
 
 const formatISTTime = (iso) => {
@@ -129,6 +164,9 @@ const MobileCollectionDashboard = () => {
   const [kioskActionRowId, setKioskActionRowId] = useState('');
   const [kioskActionType, setKioskActionType] = useState(''); // 'lock' | 'unlock'
   const [kioskBulkReleasing, setKioskBulkReleasing] = useState(false);
+  const [bulkProgress, setBulkProgress] = useState(null); // { action, total, completed, failed, currentStudentId, currentStudentName, currentRollNumber, statusesById }
+  const bulkCancelRef = useRef(false);
+  const bulkActiveRef = useRef(false);
 
   // History tab state
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -327,12 +365,14 @@ const MobileCollectionDashboard = () => {
   useEffect(() => {
     if (!socket || !batchId) return;
     const handleUpdate = (payload) => {
+      if (bulkActiveRef.current) return;
       if (!payload?.batchId || String(payload.batchId) === String(batchId)) {
         fetchLiveDashboard(true);
         if (activeTab === 'history') fetchHistory();
       }
     };
     const handleKioskUpdate = () => {
+      if (bulkActiveRef.current) return;
       fetchLiveDashboard(true);
     };
     socket.on('mobile-collection-updated', handleUpdate);
@@ -369,19 +409,34 @@ const MobileCollectionDashboard = () => {
     if (!student?.studentId || kioskActionRowId) return;
     const rec = student.record;
     const isUnlock = targetAction === 'unlock';
+    const ok = await confirmStaffActionWithPin({
+      title: isUnlock
+        ? `Unlock & Release ${student.name || 'Student'}?`
+        : `Confirm Deposit & Lock ${student.name || 'Student'}?`,
+      text: isUnlock
+        ? 'Unlocks the mobile, releases for break, and puts On-Site Check-In on Hold until re-deposit & Lock.'
+        : 'Confirms mobile deposit, activates/resumes On-Site Check-In access, and locks the mobile.',
+      confirmButtonText: isUnlock ? 'Unlock & Hold Check-In' : 'Confirm & Lock Mobile',
+      confirmButtonColor: isUnlock ? '#0d9488' : '#e11d48',
+      icon: isUnlock ? 'warning' : 'question'
+    });
+    if (!ok) return;
+
     try {
       setKioskActionRowId(String(student.studentId));
       setKioskActionType(isUnlock ? 'unlock' : 'lock');
 
       if (isUnlock) {
         if (hasKioskEnrollment) {
-          const { data } = await axios.post(`/mobile-deposit/release/${student.studentId}`);
+          const { data } = await axios.post(`/mobile-deposit/release/${student.studentId}`, {
+            pin: STAFF_ACTION_PIN
+          });
           await fetchLiveDashboard(true);
           Swal.fire({
             toast: true,
             position: 'top-end',
             icon: 'success',
-            title: data?.message || 'Mobile Unlocked & Check-In on Hold',
+            title: data?.message || 'Mobile Unlocked & Released — Check-In on Hold',
             showConfirmButton: false,
             timer: 2600
           });
@@ -391,40 +446,44 @@ const MobileCollectionDashboard = () => {
             mode: 'lunch_break',
             recordIds: [rec._id],
             holdCheckIn: true,
-            note: 'Mobile unlocked — On-Site Check-In placed on Hold'
+            note: 'Mobile unlocked & released — On-Site Check-In placed on Hold',
+            pin: STAFF_ACTION_PIN
           });
           await fetchLiveDashboard(true);
           Swal.fire({
             toast: true,
             position: 'top-end',
             icon: 'success',
-            title: data?.message || 'Mobile Released & Check-In on Hold',
+            title: data?.message || 'Mobile Unlocked & Released — Check-In on Hold',
             showConfirmButton: false,
             timer: 2600
           });
         }
       } else {
         if (hasKioskEnrollment) {
-          const { data } = await axios.post(`/mobile-deposit/lock/${student.studentId}`);
+          const { data } = await axios.post(`/mobile-deposit/lock/${student.studentId}`, {
+            pin: STAFF_ACTION_PIN
+          });
           await fetchLiveDashboard(true);
           Swal.fire({
             toast: true,
             position: 'top-end',
             icon: 'success',
-            title: data?.message || 'Mobile Locked & Check-In Resumed',
+            title: data?.message || 'Deposit Confirmed, Phone Locked & Check-In Active',
             showConfirmButton: false,
             timer: 2600
           });
         } else if (rec?._id) {
           const { data } = await axios.post('/mobile-collection/confirm-deposit', {
-            recordId: rec._id
+            recordId: rec._id,
+            pin: STAFF_ACTION_PIN
           });
           await fetchLiveDashboard(true);
           Swal.fire({
             toast: true,
             position: 'top-end',
             icon: 'success',
-            title: data?.resumedTimerCount > 0 ? 'Mobile Locked & Check-In Timer Resumed' : 'Mobile Locked / Re-Deposited',
+            title: data?.resumedTimerCount > 0 ? 'Phone Locked & Check-In Timer Resumed' : 'Deposit Confirmed & Check-In Unlocked',
             showConfirmButton: false,
             timer: 2600
           });
@@ -442,6 +501,153 @@ const MobileCollectionDashboard = () => {
     }
   };
 
+  const runSequentialLockOrUnlock = async ({ action, targets }) => {
+    const isLock = action === 'lock';
+    const initialStatuses = {};
+    targets.forEach((s) => { initialStatuses[String(s.studentId)] = 'pending'; });
+
+    bulkCancelRef.current = false;
+    bulkActiveRef.current = true;
+    if (isLock) setLockingBulk(true);
+    else setReleasingLunch(true);
+
+    setBulkProgress({
+      action,
+      total: targets.length,
+      completed: 0,
+      failed: 0,
+      currentStudentId: '',
+      currentStudentName: '',
+      currentRollNumber: '',
+      statusesById: initialStatuses
+    });
+
+    const stats = { completed: 0, failed: 0 };
+
+    try {
+      for (const student of targets) {
+        if (bulkCancelRef.current) break;
+        const sid = String(student.studentId);
+        const kiosk = kioskByStudentMap.get(sid) || null;
+        const hasKioskEnrollment =
+          kiosk?.deviceEnrollmentStatus === 'DEVICE_OWNER_ENROLLED' ||
+          kiosk?.deviceEnrollmentStatus === 'HYBRID_OVERLAY_ENROLLED';
+
+        setKioskActionRowId(sid);
+        setKioskActionType(action);
+        setBulkProgress((prev) => prev ? {
+          ...prev,
+          currentStudentId: sid,
+          currentStudentName: student.name || 'Student',
+          currentRollNumber: student.rollNumber || '',
+          statusesById: { ...prev.statusesById, [sid]: 'processing' }
+        } : prev);
+
+        let rowOk = false;
+        try {
+          if (isLock) {
+            if (hasKioskEnrollment) {
+              await axios.post(`/mobile-deposit/lock/${sid}`, { pin: STAFF_ACTION_PIN });
+            } else if (student.record?._id) {
+              await axios.post('/mobile-collection/confirm-deposit', { recordId: student.record._id, pin: STAFF_ACTION_PIN });
+            } else {
+              await axios.post('/mobile-deposit/lock-bulk', { batchId, studentIds: [sid], pin: STAFF_ACTION_PIN });
+            }
+          } else {
+            if (hasKioskEnrollment) {
+              await axios.post(`/mobile-deposit/release/${sid}`, { pin: STAFF_ACTION_PIN });
+            } else if (student.record?._id) {
+              await axios.post('/mobile-collection/release', {
+                batchId,
+                mode: 'lunch_break',
+                recordIds: [student.record._id],
+                holdCheckIn: true,
+                note: 'Mobile unlocked & released — On-Site Check-In placed on Hold',
+                pin: STAFF_ACTION_PIN
+              });
+            } else {
+              await axios.post('/mobile-deposit/release-bulk', { batchId, studentIds: [sid], pin: STAFF_ACTION_PIN });
+            }
+          }
+          rowOk = true;
+          stats.completed += 1;
+
+          const nextRecStatus = isLock ? 'deposited' : 'released_for_break';
+          const nextHoldState = !isLock;
+          const nextDepositStatus = isLock ? 'PENDING_LOCK' : 'PENDING_RELEASE';
+
+          setLiveData((prev) => {
+            if (!prev || !Array.isArray(prev.students)) return prev;
+            return {
+              ...prev,
+              students: prev.students.map((row) =>
+                String(row.studentId) === sid
+                  ? {
+                      ...row,
+                      status: nextRecStatus,
+                      record: row.record ? { ...row.record, status: nextRecStatus, checkInOnHold: nextHoldState } : row.record
+                    }
+                  : row
+              )
+            };
+          });
+          setKioskData((prev) => {
+            if (!prev || !Array.isArray(prev.students)) return prev;
+            return {
+              ...prev,
+              students: prev.students.map((row) =>
+                String(row.studentId) === sid
+                  ? { ...row, depositStatus: nextDepositStatus, isKioskLocked: isLock }
+                  : row
+              )
+            };
+          });
+        } catch {
+          stats.failed += 1;
+        }
+
+        const snapCompleted = stats.completed;
+        const snapFailed = stats.failed;
+        const snapStatus = rowOk ? 'done' : 'failed';
+        setBulkProgress((prev) => prev ? {
+          ...prev,
+          completed: snapCompleted,
+          failed: snapFailed,
+          statusesById: { ...prev.statusesById, [sid]: snapStatus }
+        } : prev);
+      }
+
+      setSelectedStudentIds([]);
+      bulkActiveRef.current = false;
+      await fetchLiveDashboard(true);
+      const verbPast = isLock ? 'Locked' : 'Unlocked';
+      const verbIng = isLock ? 'locking' : 'unlocking';
+      Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon: stats.failed > 0 && stats.completed === 0 ? 'error' : 'success',
+        title: bulkCancelRef.current
+          ? `Stopped after ${verbIng} ${stats.completed} of ${targets.length} mobile(s)`
+          : stats.failed > 0
+          ? `${verbPast} ${stats.completed} mobile(s) (${stats.failed} skipped/failed)`
+          : isLock
+          ? `Locked ${stats.completed} mobile(s) & resumed Check-In`
+          : `Unlocked & released ${stats.completed} mobile(s) — Check-In on Hold`,
+        showConfirmButton: false,
+        timer: 2800
+      });
+    } catch (err) {
+      Swal.fire(isLock ? 'Lock Failed' : 'Unlock Failed', err.response?.data?.message || `Unable to ${action} devices.`, 'error');
+    } finally {
+      bulkActiveRef.current = false;
+      setKioskActionRowId('');
+      setKioskActionType('');
+      if (isLock) setLockingBulk(false);
+      else setReleasingLunch(false);
+      setTimeout(() => setBulkProgress(null), 1200);
+    }
+  };
+
   const handleBulkLockAndResume = async (explicitStudentIds = null) => {
     const targetIds = Array.isArray(explicitStudentIds) && explicitStudentIds.length > 0
       ? explicitStudentIds
@@ -449,39 +655,20 @@ const MobileCollectionDashboard = () => {
     const isSelected = Array.isArray(explicitStudentIds) && explicitStudentIds.length > 0;
     if (targetIds.length === 0 || lockingBulk || releasingLunch || kioskBulkReleasing) return;
 
-    const confirm = await Swal.fire({
+    const ok = await confirmStaffActionWithPin({
       title: isSelected
-        ? `Lock ${targetIds.length} Selected Mobile(s) & Resume Check-In?`
-        : `Lock All ${targetIds.length} Mobile(s) & Resume Check-In?`,
-      text: 'This locks the phones, confirms physical deposit, enables initial On-Site Check-In access if missing, and continues any Check-In timer currently on Hold.',
-      icon: 'question',
-      showCancelButton: true,
+        ? `Confirm & Lock ${targetIds.length} Selected Mobile(s)?`
+        : `Confirm & Lock All ${targetIds.length} Submitted Mobile(s)?`,
+      text: 'Confirms physical deposit, locks each mobile one by one, enables initial On-Site Check-In access, and resumes any Check-In timer currently on Hold.',
       confirmButtonText: isSelected ? `Lock Selected (${targetIds.length})` : `Lock All (${targetIds.length})`,
-      confirmButtonColor: '#e11d48'
+      confirmButtonColor: '#e11d48',
+      icon: 'question'
     });
-    if (!confirm.isConfirmed) return;
+    if (!ok) return;
 
-    try {
-      setLockingBulk(true);
-      const { data } = await axios.post('/mobile-deposit/lock-bulk', {
-        batchId,
-        studentIds: targetIds
-      });
-      setSelectedStudentIds([]);
-      await fetchLiveDashboard(true);
-      Swal.fire({
-        toast: true,
-        position: 'top-end',
-        icon: 'success',
-        title: data?.message || `Locked ${targetIds.length} mobile(s) & resumed Check-In`,
-        showConfirmButton: false,
-        timer: 2800
-      });
-    } catch (err) {
-      Swal.fire('Lock Failed', err.response?.data?.message || 'Unable to lock devices.', 'error');
-    } finally {
-      setLockingBulk(false);
-    }
+    const studentMap = new Map(studentsList.map((s) => [String(s.studentId), s]));
+    const targets = targetIds.map((id) => studentMap.get(String(id)) || { studentId: id, name: 'Student', rollNumber: '' });
+    await runSequentialLockOrUnlock({ action: 'lock', targets });
   };
 
   const handleBulkUnlockAndHold = async (explicitStudentIds = null) => {
@@ -489,39 +676,20 @@ const MobileCollectionDashboard = () => {
     const targetIds = isSelected ? explicitStudentIds : allLockedStudentIds;
     if (targetIds.length === 0 || releasingLunch || kioskBulkReleasing || lockingBulk) return;
 
-    const confirm = await Swal.fire({
+    const ok = await confirmStaffActionWithPin({
       title: isSelected
-        ? `Unlock ${targetIds.length} Selected Mobile(s) & Hold Check-In?`
-        : `Unlock All ${targetIds.length} Locked Mobile(s) & Hold Check-In?`,
-      text: 'This unlocks the phones and automatically puts active On-Site Check-In on Hold until you click Lock again.',
-      icon: 'warning',
-      showCancelButton: true,
+        ? `Unlock & Release ${targetIds.length} Selected Mobile(s)?`
+        : `Unlock & Release All ${targetIds.length} Locked Mobile(s)?`,
+      text: 'Unlocks & releases the phones one by one and automatically places On-Site Check-In on Hold until students submit re-deposit and you Lock again.',
       confirmButtonText: isSelected ? `Unlock Selected (${targetIds.length})` : `Unlock All (${targetIds.length})`,
-      confirmButtonColor: '#d97706'
+      confirmButtonColor: '#0d9488',
+      icon: 'warning'
     });
-    if (!confirm.isConfirmed) return;
+    if (!ok) return;
 
-    try {
-      setReleasingLunch(true);
-      const { data } = await axios.post('/mobile-deposit/release-bulk', {
-        batchId,
-        studentIds: targetIds
-      });
-      setSelectedStudentIds([]);
-      await fetchLiveDashboard(true);
-      Swal.fire({
-        toast: true,
-        position: 'top-end',
-        icon: 'success',
-        title: data?.message || `Unlocked ${targetIds.length} mobile(s) & placed Check-In on Hold`,
-        showConfirmButton: false,
-        timer: 2800
-      });
-    } catch (err) {
-      Swal.fire('Unlock Failed', err.response?.data?.message || 'Unable to unlock devices.', 'error');
-    } finally {
-      setReleasingLunch(false);
-    }
+    const studentMap = new Map(studentsList.map((s) => [String(s.studentId), s]));
+    const targets = targetIds.map((id) => studentMap.get(String(id)) || { studentId: id, name: 'Student', rollNumber: '' });
+    await runSequentialLockOrUnlock({ action: 'unlock', targets });
   };
 
   const handleShowAdbSetupGuide = () => {
@@ -923,6 +1091,13 @@ const MobileCollectionDashboard = () => {
   };
 
   const activeOperationLabel = useMemo(() => {
+    if (bulkProgress) {
+      const verb = bulkProgress.action === 'lock' ? 'Locking' : 'Unlocking';
+      const stepNum = Math.min(bulkProgress.total, bulkProgress.completed + bulkProgress.failed + 1);
+      return bulkProgress.currentStudentName
+        ? `${verb} ${stepNum}/${bulkProgress.total}: ${bulkProgress.currentStudentName}`
+        : `${verb} ${bulkProgress.completed}/${bulkProgress.total}...`;
+    }
     if (confirmingBulk) return 'Confirming selected deposits...';
     if (lockingBulk) return 'Locking phones & resuming check-in...';
     if (releasingLunch) return 'Unlocking phones & holding check-in...';
@@ -938,6 +1113,7 @@ const MobileCollectionDashboard = () => {
     if (refreshing || (loading && !liveData)) return 'Syncing live statuses...';
     return '';
   }, [
+    bulkProgress,
     confirmingBulk,
     confirmingRowId,
     generatingQr,
@@ -1043,15 +1219,28 @@ const MobileCollectionDashboard = () => {
     return Boolean(!isReleasedOrUnlocking && (isKioskLockedNow || s.status === 'deposited'));
   }, [kioskByStudentMap]);
 
+  const isStudentLockableState = useCallback((s) => {
+    const kiosk = kioskByStudentMap.get(String(s.studentId)) || null;
+    const isEmergencyUnlockedNow = Boolean(
+      kiosk?.depositStatus === 'EMERGENCY_UNLOCKED' &&
+      kiosk?.emergencyUnlockUntil &&
+      new Date(kiosk.emergencyUnlockUntil).getTime() > Date.now()
+    );
+    // Lock option appears ONLY after student clicks Deposit or Re-Deposit (awaiting_deposit),
+    // or if an already-deposited phone was temporarily unlocked via 1h Emergency PIN.
+    return Boolean(
+      s.status === 'awaiting_deposit' ||
+      (s.status === 'deposited' && isEmergencyUnlockedNow)
+    );
+  }, [kioskByStudentMap]);
+
   const {
-    selectedNonDepositedIds,
     selectedLockedStudentIds,
     selectedUnlockedStudentIds,
     allLockedStudentIds,
     allUnlockedStudentIds
   } = useMemo(() => {
     const set = new Set(selectedStudentIds.map(String));
-    const nonDeposited = [];
     const selLocked = [];
     const selUnlocked = [];
     const allLocked = [];
@@ -1061,25 +1250,25 @@ const MobileCollectionDashboard = () => {
       if (s.status === 'not_brought_approved') continue;
       const sid = String(s.studentId);
       const lockedNow = isStudentLockedState(s);
+      const lockableNow = isStudentLockableState(s);
       if (lockedNow) allLocked.push(s.studentId);
-      else allUnlocked.push(s.studentId);
+      if (lockableNow) allUnlocked.push(s.studentId);
 
       if (!set.has(sid)) continue;
       if (lockedNow) {
         selLocked.push(s.studentId);
-      } else {
+      }
+      if (lockableNow) {
         selUnlocked.push(s.studentId);
-        nonDeposited.push(s.studentId);
       }
     }
     return {
-      selectedNonDepositedIds: nonDeposited,
       selectedLockedStudentIds: selLocked,
       selectedUnlockedStudentIds: selUnlocked,
       allLockedStudentIds: allLocked,
       allUnlockedStudentIds: allUnlocked
     };
-  }, [studentsList, selectedStudentIds, isStudentLockedState]);
+  }, [studentsList, selectedStudentIds, isStudentLockedState, isStudentLockableState]);
 
   const toggleSelectAll = () => {
     if (selectedStudentIds.length === selectableRows.length && selectableRows.length > 0) {
@@ -1515,26 +1704,13 @@ const MobileCollectionDashboard = () => {
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {selectedNonDepositedIds.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleBulkConfirm}
-                    disabled={confirmingBulk || lockingBulk || releasingLunch}
-                    className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black flex items-center gap-1.5 shadow-md cursor-pointer disabled:opacity-60 shrink-0"
-                    title="Confirm selected deposits & grant initial Check-In / resume Hold"
-                  >
-                    {confirmingBulk ? <Loader2 size={13} className="animate-spin" /> : <CheckCircle2 size={13} />}
-                    Confirm ({selectedNonDepositedIds.length})
-                  </button>
-                )}
-
                 {selectedUnlockedStudentIds.length > 0 && (
                   <button
                     type="button"
                     onClick={() => handleBulkLockAndResume(selectedUnlockedStudentIds)}
                     disabled={lockingBulk || releasingLunch || confirmingBulk}
                     className="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black flex items-center gap-1.5 shadow-md cursor-pointer disabled:opacity-60 shrink-0"
-                    title="Lock selected mobiles, grant initial Check-In & continue held Check-In"
+                    title="Confirm deposit, grant/resume Check-In & lock selected mobiles (PIN 0610)"
                   >
                     {lockingBulk ? <Loader2 size={13} className="animate-spin" /> : <Lock size={13} />}
                     Lock Selected ({selectedUnlockedStudentIds.length})
@@ -1546,11 +1722,11 @@ const MobileCollectionDashboard = () => {
                     type="button"
                     onClick={() => handleBulkUnlockAndHold(selectedLockedStudentIds)}
                     disabled={releasingLunch || lockingBulk || confirmingBulk}
-                    className="px-3.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-black flex items-center gap-1.5 shadow-md cursor-pointer disabled:opacity-60 shrink-0"
-                    title="Unlock selected mobiles & automatically put Check-In on Hold"
+                    className="px-3.5 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-black flex items-center gap-1.5 shadow-md cursor-pointer disabled:opacity-60 shrink-0"
+                    title="Unlock & release selected mobiles and hold Check-In (PIN 0610)"
                   >
                     {releasingLunch ? <Loader2 size={13} className="animate-spin" /> : <Unlock size={13} />}
-                    Unlock Selected ({selectedLockedStudentIds.length})
+                    Unlock / Release Selected ({selectedLockedStudentIds.length})
                   </button>
                 )}
 
@@ -1560,7 +1736,7 @@ const MobileCollectionDashboard = () => {
                     onClick={() => handleBulkLockAndResume(allUnlockedStudentIds)}
                     disabled={lockingBulk || releasingLunch || confirmingBulk}
                     className="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black flex items-center gap-1.5 shadow-md cursor-pointer disabled:opacity-60 shrink-0"
-                    title="Lock all unlocked mobiles, enable initial Check-In & continue held Check-In"
+                    title="Confirm deposit, activate/resume Check-In & lock all submitted mobiles (PIN 0610)"
                   >
                     {lockingBulk ? <Loader2 size={13} className="animate-spin" /> : <Lock size={13} />}
                     Lock All ({allUnlockedStudentIds.length})
@@ -1573,10 +1749,10 @@ const MobileCollectionDashboard = () => {
                     onClick={() => handleBulkUnlockAndHold(allLockedStudentIds)}
                     disabled={releasingLunch || kioskBulkReleasing || lockingBulk}
                     className="px-3.5 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-black flex items-center gap-1.5 shadow-md cursor-pointer disabled:opacity-60 shrink-0"
-                    title="Unlock all locked mobiles & automatically put Check-In on Hold"
+                    title="Unlock & release all locked mobiles and put Check-In on Hold (PIN 0610)"
                   >
                     {(releasingLunch || kioskBulkReleasing) ? <Loader2 size={13} className="animate-spin" /> : <Unlock size={13} />}
-                    Unlock All ({allLockedStudentIds.length})
+                    Unlock / Release All ({allLockedStudentIds.length})
                   </button>
                 )}
               </div>
@@ -1625,18 +1801,66 @@ const MobileCollectionDashboard = () => {
               </div>
             </div>
 
+            {/* Live One-by-One Locking / Unlocking Progress Banner */}
+            {bulkProgress && (
+              <div className={`rounded-xl px-3.5 py-2.5 border text-xs flex flex-col gap-2 ${
+                bulkProgress.action === 'lock'
+                  ? 'bg-rose-50/90 dark:bg-rose-950/30 border-rose-200 dark:border-rose-800/60'
+                  : 'bg-teal-50/90 dark:bg-teal-950/30 border-teal-200 dark:border-teal-800/60'
+              }`}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Loader2 size={14} className={`animate-spin shrink-0 ${
+                      bulkProgress.action === 'lock' ? 'text-rose-600 dark:text-rose-400' : 'text-teal-600 dark:text-teal-400'
+                    }`} />
+                    <span className="font-black text-slate-900 dark:text-white truncate">
+                      {bulkProgress.action === 'lock' ? 'Locking' : 'Unlocking'}{' '}
+                      {Math.min(bulkProgress.total, bulkProgress.completed + bulkProgress.failed + 1)} of {bulkProgress.total}:{' '}
+                      <span className={bulkProgress.action === 'lock' ? 'text-rose-600 dark:text-rose-300' : 'text-teal-700 dark:text-teal-300'}>
+                        {bulkProgress.currentStudentName || 'Starting...'}
+                      </span>
+                      {bulkProgress.currentRollNumber ? (
+                        <span className="ml-1 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                          ({bulkProgress.currentRollNumber})
+                        </span>
+                      ) : null}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="font-mono text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                      {bulkProgress.completed}/{bulkProgress.total} done
+                      {bulkProgress.failed > 0 ? ` • ${bulkProgress.failed} skipped` : ''}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => { bulkCancelRef.current = true; }}
+                      className="px-2 py-0.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px] font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 cursor-pointer"
+                    >
+                      Stop
+                    </button>
+                  </div>
+                </div>
+                <div className="w-full h-1.5 rounded-full bg-slate-200/80 dark:bg-slate-800 overflow-hidden">
+                  <div
+                    className={`h-full transition-all duration-200 rounded-full ${
+                      bulkProgress.action === 'lock' ? 'bg-rose-600' : 'bg-teal-600'
+                    }`}
+                    style={{
+                      width: `${Math.min(100, Math.round(((bulkProgress.completed + bulkProgress.failed) / Math.max(1, bulkProgress.total)) * 100))}%`
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+
             {/* Internal Scroller Roster Table with Internal Loader */}
             <div className="relative rounded-2xl border border-slate-200/80 dark:border-slate-800 overflow-hidden">
-              {(refreshing || (loading && !liveData) || confirmingBulk || lockingBulk || releasingLunch || kioskBulkReleasing) && (
+              {(refreshing || (loading && !liveData) || confirmingBulk || kioskBulkReleasing) && !bulkProgress && (
                 <div className="absolute inset-0 z-20 bg-white/75 dark:bg-slate-900/80 backdrop-blur-[2px] flex flex-col items-center justify-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300">
                   <Loader2 size={24} className="animate-spin text-emerald-500" />
                   <span>
                     {confirmingBulk
                       ? 'Confirming selected deposits...'
-                      : lockingBulk
-                      ? 'Locking phones & resuming Check-In...'
-                      : releasingLunch
-                      ? 'Unlocking phones & holding Check-In...'
                       : kioskBulkReleasing
                       ? 'Sending remote unlock to all locked phones...'
                       : 'Loading student statuses...'}
@@ -1704,22 +1928,35 @@ const MobileCollectionDashboard = () => {
                     const depositRounds = Number(rec?.depositCount || 0);
                     const nextRoundNum = depositRounds + 1;
                     const isRedepositAwaiting = s.status === 'awaiting_deposit' && depositRounds >= 1;
+                    const cycleEntries = rec ? buildMobileCycleEntries(rec) : [];
+                    const latestCycle = cycleEntries.length > 0 ? cycleEntries[cycleEntries.length - 1] : null;
+                    const deviceLabel = rec?.deviceTag || kiosk?.deviceModel || '';
+                    const rowProgressState = bulkProgress?.statusesById?.[String(s.studentId)] || '';
 
                     return (
-                      <tr key={s.studentId} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors">
-                        <td className="py-3 px-3 align-top">
+                      <tr
+                        key={s.studentId}
+                        className={`transition-colors ${
+                          rowProgressState === 'processing'
+                            ? bulkProgress?.action === 'lock'
+                              ? 'bg-rose-50/90 dark:bg-rose-950/30 ring-1 ring-inset ring-rose-300 dark:ring-rose-800/70'
+                              : 'bg-teal-50/90 dark:bg-teal-950/30 ring-1 ring-inset ring-teal-300 dark:ring-teal-800/70'
+                            : 'hover:bg-slate-50/80 dark:hover:bg-slate-800/40'
+                        }`}
+                      >
+                        <td className="py-2.5 px-3 align-middle">
                           {canSelect && (
                             <button
                               type="button"
                               onClick={() => toggleSelectOne(s.studentId)}
-                              className="mt-1 text-slate-400 hover:text-emerald-600 cursor-pointer"
+                              className="text-slate-400 hover:text-emerald-600 cursor-pointer flex items-center justify-center"
                             >
                               {isSelected ? <CheckSquare size={16} className="text-emerald-600" /> : <Square size={16} />}
                             </button>
                           )}
                         </td>
-                        <td className="py-3 px-3 align-top">
-                          <div className="flex items-start gap-2.5">
+                        <td className="py-2.5 px-3 align-middle">
+                          <div className="flex items-center gap-2.5">
                             <img
                               src={resolveMediaUrl(s.equippedAvatar || s.profileImage, { fallback: '/logo.png' })}
                               alt={s.name}
@@ -1727,142 +1964,146 @@ const MobileCollectionDashboard = () => {
                               className="w-8 h-8 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
                             />
                             <div className="min-w-0">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="font-bold text-slate-900 dark:text-white">{s.name}</span>
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="font-bold text-slate-900 dark:text-white truncate max-w-[170px]">{s.name}</span>
                                 {s.clusterName && <ClusterBadge name={s.clusterName} color={s.clusterColor} />}
+                                {rowProgressState === 'processing' && (
+                                  <span className={`px-1.5 py-0.5 rounded text-[10px] font-black flex items-center gap-1 ${
+                                    bulkProgress?.action === 'lock'
+                                      ? 'bg-rose-600 text-white'
+                                      : 'bg-teal-600 text-white'
+                                  }`}>
+                                    <Loader2 size={9} className="animate-spin" />
+                                    {bulkProgress?.action === 'lock' ? 'Locking...' : 'Unlocking...'}
+                                  </span>
+                                )}
+                                {rowProgressState === 'pending' && (
+                                  <span className="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-[10px] font-bold">
+                                    Queued
+                                  </span>
+                                )}
+                                {rowProgressState === 'done' && (
+                                  <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-black">
+                                    {bulkProgress?.action === 'lock' ? 'Locked ✓' : 'Unlocked ✓'}
+                                  </span>
+                                )}
+                                {rowProgressState === 'failed' && (
+                                  <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-800 dark:text-amber-300 text-[10px] font-bold">
+                                    Skipped
+                                  </span>
+                                )}
+                                {s.onApprovedLeave && (
+                                  <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-600 dark:text-sky-300 text-[10px] font-bold">
+                                    Leave
+                                  </span>
+                                )}
                               </div>
-                              <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                              <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
                                 {s.rollNumber || s.email}
                               </p>
-                              {s.onApprovedLeave && (
-                                <span className="inline-block mt-1 px-2 py-0.5 rounded bg-sky-500/15 text-sky-600 dark:text-sky-300 text-[10px] font-bold">
-                                  On Approved Leave
-                                </span>
-                              )}
                             </div>
                           </div>
                         </td>
-                        <td className="py-3 px-3 align-top space-y-1">
-                          <div className="flex flex-wrap items-center gap-1">
-                            <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-black border ${meta.badgeClass}`}>
-                              <StatusIcon size={12} />
+                        <td className="py-2.5 px-3 align-middle">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-black border ${meta.badgeClass}`}>
+                              <StatusIcon size={11} />
                               {meta.label}
                             </span>
-                            {(depositRounds > 1 || isRedepositAwaiting) && (
-                              <span className="px-1.5 py-0.5 rounded bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 text-[10px] font-bold">
-                                #{isRedepositAwaiting ? nextRoundNum : depositRounds}
+                            {rec?.checkInOnHold && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-800 dark:text-amber-300 text-[10px] font-bold border border-amber-500/35">
+                                <Pause size={9} /> Hold
+                              </span>
+                            )}
+                            {kiosk && hasKioskEnrollment && (isKioskLockedNow || isPendingReleaseNow || isEmergencyUnlockedNow) && (
+                              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                isKioskLockedNow
+                                  ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30'
+                                  : 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/35'
+                              }`}>
+                                {isKioskLockedNow ? <Lock size={9} /> : <Unlock size={9} />}
+                                {isKioskLockedNow
+                                  ? 'Locked'
+                                  : isPendingReleaseNow
+                                  ? 'Syncing Unlock'
+                                  : `1h Pin (${emergencyRemainingMins}m)`}
                               </span>
                             )}
                           </div>
-                          {rec?.deviceTag && (
-                            <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                              {rec.deviceTag}
-                            </p>
-                          )}
-                          {rec?.checkInOnHold && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/20 text-amber-800 dark:text-amber-300 text-[10px] font-black border border-amber-500/40">
-                              <Pause size={10} /> Check-In On Hold
-                            </span>
-                          )}
-                          {kiosk && hasKioskEnrollment && (isKioskLockedNow || isPendingReleaseNow || isEmergencyUnlockedNow || Number(kiosk.tamperCount || 0) > 0) && (
-                            <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                              {(isKioskLockedNow || isPendingReleaseNow || isEmergencyUnlockedNow) && (
-                                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold ${
-                                  isKioskLockedNow
-                                    ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30'
-                                    : 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/35'
-                                }`}>
-                                  {isKioskLockedNow ? <Lock size={10} /> : <Unlock size={10} />}
-                                  {isKioskLockedNow
-                                    ? 'Phone Locked'
-                                    : isPendingReleaseNow
-                                    ? 'Unlocked (Syncing)'
-                                    : `1h Unlock (${emergencyRemainingMins}m)`}
+                          {(deviceLabel || depositRounds > 1 || isRedepositAwaiting || (kiosk && Number(kiosk.tamperCount || 0) > 0) || (!s.isCheckedInActive && !(s.status === 'deposited' || s.status === 'not_brought_approved' || rec?.initialCheckInGranted) && session?.isEnforced !== false)) && (
+                            <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[10px] text-slate-500 dark:text-slate-400">
+                              {deviceLabel && (
+                                <span className="font-mono truncate max-w-[130px]" title={deviceLabel}>{deviceLabel}</span>
+                              )}
+                              {(depositRounds > 1 || isRedepositAwaiting) && (
+                                <span className="px-1.5 py-0.5 rounded bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 font-bold">
+                                  Round #{isRedepositAwaiting ? nextRoundNum : depositRounds}
                                 </span>
                               )}
-                              {Number(kiosk.tamperCount || 0) > 0 && (
+                              {kiosk && Number(kiosk.tamperCount || 0) > 0 && (
                                 <span
-                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/20 text-amber-800 dark:text-amber-300 text-[10px] font-black border border-amber-500/40"
+                                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 font-bold"
                                   title={kiosk.lastTamperReason || 'Tamper detected'}
                                 >
-                                  <AlertTriangle size={10} />
-                                  Tamper x{kiosk.tamperCount}
+                                  <AlertTriangle size={9} /> {kiosk.tamperCount}
+                                </span>
+                              )}
+                              {!s.isCheckedInActive &&
+                                !(s.status === 'deposited' || s.status === 'not_brought_approved' || rec?.initialCheckInGranted) &&
+                                session?.isEnforced !== false && (
+                                <span className="px-1.5 py-0.5 rounded bg-slate-500/10 text-slate-500 dark:text-slate-400 font-semibold">
+                                  Check-In Blocked
                                 </span>
                               )}
                             </div>
                           )}
-                          {!s.isCheckedInActive &&
-                            !(s.status === 'deposited' || s.status === 'not_brought_approved' || rec?.initialCheckInGranted) &&
-                            session?.isEnforced !== false && (
-                            <span className="inline-block px-2 py-0.5 rounded bg-slate-500/10 text-slate-500 dark:text-slate-400 text-[10px] font-bold">
-                              Check-In Blocked
-                            </span>
-                          )}
                         </td>
-                        <td className="py-3 px-3 align-top text-[11px] text-slate-600 dark:text-slate-300 space-y-1">
-                          {rec?.scannedAt && (
-                            <p>Scanned: <strong className="font-mono">{formatISTTime(rec.scannedAt)}</strong></p>
-                          )}
-                          {rec?.confirmedAt && (
-                            <p>
-                              Confirmed: <strong className="font-mono">{formatISTTime(rec.confirmedAt)}</strong>
-                              {rec.confirmedBy?.name ? ` (${rec.confirmedBy.name})` : ''}
-                            </p>
-                          )}
-                          {rec && buildMobileCycleEntries(rec).length > 0 && (
-                            <div className="space-y-0.5 pt-0.5">
-                              {buildMobileCycleEntries(rec).map((c) => (
-                                <p key={c.cycleNumber} className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
-                                  R{c.cycleNumber}: {c.confirmedAt ? `${formatISTTime(c.confirmedAt)} In` : 'Pending'}
-                                  {c.releasedAt ? ` → ${formatISTTime(c.releasedAt)} Taken` : ''}
+                        <td className="py-2.5 px-3 align-middle text-[11px] text-slate-600 dark:text-slate-300">
+                          {rec ? (
+                            <div className="space-y-0.5">
+                              {rec.confirmedAt ? (
+                                <p className="whitespace-nowrap">
+                                  In: <strong className="font-mono text-slate-800 dark:text-slate-100">{formatISTTime(rec.confirmedAt)}</strong>
+                                  {rec.confirmedBy?.name ? (
+                                    <span className="text-[10px] text-slate-400 ml-1">• {rec.confirmedBy.name.split(' ')[0]}</span>
+                                  ) : null}
                                 </p>
-                              ))}
+                              ) : rec.scannedAt ? (
+                                <p className="whitespace-nowrap">
+                                  Scanned: <strong className="font-mono text-slate-800 dark:text-slate-100">{formatISTTime(rec.scannedAt)}</strong>
+                                </p>
+                              ) : null}
+                              {latestCycle?.releasedAt && (
+                                <p className="whitespace-nowrap text-[10px] text-indigo-600 dark:text-indigo-300 font-medium">
+                                  Out: <span className="font-mono font-bold">{formatISTTime(latestCycle.releasedAt)}</span>
+                                </p>
+                              )}
+                              {cycleEntries.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setAuditModalRecord({ ...rec, studentName: s.name, studentRoll: s.rollNumber })}
+                                  className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                                >
+                                  +{cycleEntries.length - 1} earlier round{cycleEntries.length - 1 > 1 ? 's' : ''} →
+                                </button>
+                              )}
+                              {rec.notBroughtReason && (
+                                <p className="text-[10px] text-rose-600 dark:text-rose-300 truncate max-w-[180px]" title={rec.notBroughtReason}>
+                                  Reason: &ldquo;{rec.notBroughtReason}&rdquo;
+                                </p>
+                              )}
+                              {rec.adminReviewNote && (
+                                <p className="text-[10px] text-sky-600 dark:text-sky-300 truncate max-w-[180px]" title={rec.adminReviewNote}>
+                                  Note: {rec.adminReviewNote}
+                                </p>
+                              )}
                             </div>
+                          ) : (
+                            <span className="text-slate-400 text-[11px]">Waiting for scan</span>
                           )}
-                          {rec?.notBroughtReason && (
-                            <p className="text-rose-600 dark:text-rose-300 max-w-xs">
-                              Reason: &ldquo;{rec.notBroughtReason}&rdquo;
-                            </p>
-                          )}
-                          {rec?.adminReviewNote && (
-                            <p className="text-sky-600 dark:text-sky-300 max-w-xs">
-                              Admin Note: {rec.adminReviewNote}
-                            </p>
-                          )}
-                          {!rec && <span className="text-slate-400">Waiting for scan</span>}
                         </td>
-                        <td className="py-3 px-3 align-top text-right">
+                        <td className="py-2.5 px-3 align-middle text-right">
                           <div className="flex flex-wrap items-center justify-end gap-1.5">
-                            {/* Confirm Deposit button (Mentor/Admin) */}
-                            {s.status === 'awaiting_deposit' && (
-                              <button
-                                type="button"
-                                onClick={() => handleConfirmSingle(s)}
-                                disabled={confirmingRowId === s.studentId}
-                                className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-black text-[11px] flex items-center gap-1 cursor-pointer disabled:opacity-60"
-                              >
-                                {confirmingRowId === s.studentId ? <Loader2 size={12} className="animate-spin" /> : <CheckCircle2 size={12} />}
-                                {confirmingRowId === s.studentId
-                                  ? 'Confirming...'
-                                  : isRedepositAwaiting
-                                  ? `Confirm #${nextRoundNum}`
-                                  : 'Confirm Deposit'}
-                              </button>
-                            )}
-
-                            {/* Walk-up direct confirm for Not Scanned (only if no kiosk lock/unlock flow applies) */}
-                            {s.status === 'not_scanned' && !hasKioskEnrollment && (
-                              <button
-                                type="button"
-                                onClick={() => handleConfirmSingle(s)}
-                                disabled={confirmingRowId === s.studentId}
-                                className="px-2.5 py-1.5 rounded-lg bg-slate-800 dark:bg-slate-700 hover:bg-emerald-600 text-white font-bold text-[11px] flex items-center gap-1 cursor-pointer disabled:opacity-60 transition-colors"
-                              >
-                                {confirmingRowId === s.studentId ? <Loader2 size={12} className="animate-spin" /> : <CheckCircle2 size={12} />}
-                                {confirmingRowId === s.studentId ? 'Confirming...' : 'Desk Confirm'}
-                              </button>
-                            )}
-
                             {/* Admin-only Mobile Not Brought Review */}
                             {s.status === 'not_brought_pending' && (
                               isAdmin ? (
@@ -1893,39 +2134,61 @@ const MobileCollectionDashboard = () => {
                               )
                             )}
 
-                            {/* Single Unified Lock / Unlock Toggle (Unlock auto-holds Check-In; Lock resumes Check-In) */}
+                            {/* Lock appears ONLY after student clicks Deposit or Re-Deposit (awaiting_deposit); Unlock & Release are unified */}
                             {(() => {
                               const isLockedState = Boolean(!isReleasedOrUnlocking && (isKioskLockedNow || s.status === 'deposited'));
-                              const canToggle = Boolean(isLockedState || hasKioskEnrollment || isReleasedOrUnlocking);
-                              if (!canToggle) return null;
-                              const isBusy = kioskActionRowId === String(s.studentId);
-                              return isLockedState ? (
-                                <button
-                                  type="button"
-                                  onClick={() => handleToggleLockUnlock(s, 'unlock', hasKioskEnrollment)}
-                                  disabled={isBusy}
-                                  className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white font-black text-[11px] flex items-center gap-1 cursor-pointer disabled:opacity-60 transition-colors"
-                                  title="Unlock mobile & automatically place Check-In on Hold"
-                                >
-                                  {isBusy && kioskActionType === 'unlock'
-                                    ? <Loader2 size={12} className="animate-spin" />
-                                    : <Unlock size={12} />}
-                                  {isBusy && kioskActionType === 'unlock' ? 'Unlocking...' : 'Unlock'}
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => handleToggleLockUnlock(s, 'lock', hasKioskEnrollment)}
-                                  disabled={isBusy}
-                                  className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-black text-[11px] flex items-center gap-1 cursor-pointer disabled:opacity-60 transition-colors"
-                                  title="Lock mobile & resume Check-In"
-                                >
-                                  {isBusy && kioskActionType === 'lock'
-                                    ? <Loader2 size={12} className="animate-spin" />
-                                    : <Lock size={12} />}
-                                  {isBusy && kioskActionType === 'lock' ? 'Locking...' : 'Lock'}
-                                </button>
+                              const isLockableState = Boolean(
+                                s.status === 'awaiting_deposit' ||
+                                (s.status === 'deposited' && isEmergencyUnlockedNow)
                               );
+                              const isBusy = kioskActionRowId === String(s.studentId);
+
+                              if (isLockableState) {
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleLockUnlock(s, 'lock', hasKioskEnrollment)}
+                                    disabled={isBusy}
+                                    className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-black text-[11px] flex items-center gap-1 cursor-pointer disabled:opacity-60 transition-colors"
+                                    title="Confirm deposit, grant/resume Check-In & lock mobile (PIN 0610)"
+                                  >
+                                    {isBusy && kioskActionType === 'lock'
+                                      ? <Loader2 size={12} className="animate-spin" />
+                                      : <Lock size={12} />}
+                                    {isBusy && kioskActionType === 'lock'
+                                      ? 'Locking...'
+                                      : isRedepositAwaiting
+                                      ? `Lock #${nextRoundNum}`
+                                      : 'Lock'}
+                                  </button>
+                                );
+                              }
+
+                              if (isLockedState) {
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleLockUnlock(s, 'unlock', hasKioskEnrollment)}
+                                    disabled={isBusy}
+                                    className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white font-black text-[11px] flex items-center gap-1 cursor-pointer disabled:opacity-60 transition-colors"
+                                    title="Unlock & release mobile for break and put Check-In on Hold (PIN 0610)"
+                                  >
+                                    {isBusy && kioskActionType === 'unlock'
+                                      ? <Loader2 size={12} className="animate-spin" />
+                                      : <Unlock size={12} />}
+                                    {isBusy && kioskActionType === 'unlock' ? 'Unlocking...' : 'Unlock'}
+                                  </button>
+                                );
+                              }
+
+                              if (s.status === 'released_for_break' || s.status === 'not_scanned') {
+                                return (
+                                  <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 px-1.5">
+                                    {s.status === 'released_for_break' ? 'Awaiting Re-Deposit' : 'Awaiting Submit'}
+                                  </span>
+                                );
+                              }
+                              return null;
                             })()}
 
                             {rec && (
@@ -2183,6 +2446,23 @@ const MobileCollectionDashboard = () => {
                 Close
               </button>
             </div>
+
+            {buildMobileCycleEntries(auditModalRecord).length > 0 && (
+              <div className="p-3 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/80 dark:border-indigo-800/60 space-y-1.5">
+                <p className="text-[11px] font-black uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
+                  Today&apos;s Deposit &amp; Release Rounds ({buildMobileCycleEntries(auditModalRecord).length})
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {buildMobileCycleEntries(auditModalRecord).map((c) => (
+                    <div key={c.cycleNumber} className="px-2.5 py-1.5 rounded-xl bg-white/80 dark:bg-slate-900/70 border border-indigo-100 dark:border-indigo-900/50 text-[11px] font-mono text-slate-700 dark:text-slate-200">
+                      <span className="font-bold text-indigo-600 dark:text-indigo-300 mr-1.5">R{c.cycleNumber}:</span>
+                      {c.confirmedAt ? `${formatISTTime(c.confirmedAt)} In` : 'Pending'}
+                      {c.releasedAt ? ` → ${formatISTTime(c.releasedAt)} Out` : ''}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="space-y-2.5">
               {(auditModalRecord.auditLogs || []).slice().reverse().map((log, idx) => (

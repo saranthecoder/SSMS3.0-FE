@@ -590,19 +590,33 @@ export const AuthProvider = ({ children }) => {
     // 1. Request Interceptor
     const requestInterceptor = axios.interceptors.request.use((config) => {
       // Preserve explicit x-user-id when supplied (e.g. launching an isolated test-student tab from staff credentials)
-      if (!config.headers['x-user-id']) {
-        const storedUser = getActiveStoredUserRaw();
-        if (storedUser) {
-          try {
-            const parsed = JSON.parse(storedUser);
-            if (parsed && parsed._id) {
-              config.headers['x-user-id'] = parsed._id;
-            }
-          } catch (e) {}
-        }
+      let parsedStoredUser = null;
+      const storedUser = getActiveStoredUserRaw();
+      if (storedUser) {
+        try {
+          parsedStoredUser = JSON.parse(storedUser);
+        } catch (e) {}
+      }
+      if (!config.headers['x-user-id'] && parsedStoredUser?._id) {
+        config.headers['x-user-id'] = parsedStoredUser._id;
       }
 
       const activeCacheUserId = config.headers['x-user-id'] || userIdRefForRefresh.current || '';
+      const activeUserRole = String(
+        config._clientCacheRole ||
+          (config.headers['x-user-id'] && parsedStoredUser?._id && String(config.headers['x-user-id']) === String(parsedStoredUser._id)
+            ? parsedStoredUser.role
+            : '') ||
+          userRoleRef.current ||
+          parsedStoredUser?.role ||
+          ''
+      ).trim().toLowerCase();
+
+      config._clientCacheRole = activeUserRole;
+      // Admin and mentor panels always fetch dynamic live data (client cache is reserved for students only)
+      if (activeUserRole === 'admin' || activeUserRole === 'mentor') {
+        config._bypassCache = true;
+      }
 
       // Serve GET responses from in-memory session cache on sidebar switches unless bypassed or manually reloaded
       if (!config._retryCount && !shouldBypassClientCache(config)) {
@@ -1339,6 +1353,14 @@ export const AuthProvider = ({ children }) => {
 
   const userIdRefForRefresh = useRef(user?._id || '');
   userIdRefForRefresh.current = user?._id || '';
+  const userRoleRef = useRef(user?.role || '');
+  userRoleRef.current = user?.role || '';
+
+  useEffect(() => {
+    if (user?.role === 'admin' || user?.role === 'mentor') {
+      clearAllClientApiCache(user._id);
+    }
+  }, [user?._id, user?.role]);
 
   const refreshUser = useCallback(async () => {
     const storedUser = getActiveStoredUserRaw();

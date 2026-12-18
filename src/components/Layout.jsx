@@ -3871,6 +3871,7 @@ const Layout = () => {
               )}
               <KeepAliveOutlet
                 userId={user?._id}
+                enabled={user?.role === 'student'}
                 routeNonces={routeReloadNonces}
                 context={{
                   sessionActive, sessionOnHold, sessionHoldReason, startSession, endSession, sessionSeconds, onsiteSeconds, wfhSeconds, currentAccessType, checkInAccess, attendanceLimits, syncAttendanceSession, formatTime, isCheckingIn, activeLeaveStatus, isSyncing, attendanceSynced,

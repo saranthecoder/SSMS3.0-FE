@@ -20,11 +20,11 @@ const shouldKeepAliveRoute = (pathname = '') =>
  * so switching sidebar tabs is instantaneous with zero loader flash or redundant backend fetches
  * until the user clicks the top-bar Reload button (which increments routeNonces[pathname] and remounts).
  */
-const KeepAliveOutlet = ({ userId = '', routeNonces = {}, context }) => {
+const KeepAliveOutlet = ({ userId = '', enabled = true, routeNonces = {}, context }) => {
   const location = useLocation();
   const outlet = useOutlet(context);
   const pathname = location.pathname || '/';
-  const keepAlive = shouldKeepAliveRoute(pathname);
+  const keepAlive = Boolean(enabled) && shouldKeepAliveRoute(pathname);
   const routeNonce = Number(routeNonces[pathname] || 0);
   const scopeUser = userId ? String(userId) : 'anon';
   const cacheKey = `${scopeUser}::${pathname}::${routeNonce}`;
@@ -33,10 +33,13 @@ const KeepAliveOutlet = ({ userId = '', routeNonces = {}, context }) => {
   const [trackedScope, setTrackedScope] = useState(scopeUser);
   const frozenContextByKeyRef = useRef(new Map());
 
-  let renderTabs = tabs;
+  let renderTabs = enabled ? tabs : [];
 
-  // Reset all kept-alive tabs cleanly when user session switches (logout / Test Student)
-  if (trackedScope !== scopeUser) {
+  // Clear kept-alive tabs when disabled (admin/mentor panels stay dynamic) or user switches
+  if (!enabled && tabs.length > 0) {
+    frozenContextByKeyRef.current.clear();
+    setTabs([]);
+  } else if (trackedScope !== scopeUser) {
     renderTabs = [];
     frozenContextByKeyRef.current.clear();
     setTrackedScope(scopeUser);

@@ -42,6 +42,11 @@ test('caches GET per userId, honors real-time bypass allowlist, and respects _fo
   assert.equal(shouldBypassClientCache({ method: 'get', url: '/auth/profile' }), true);
   assert.equal(shouldBypassClientCache({ method: 'get', url: '/tasks/my-tasks' }), false);
 
+  // Admin and mentor panels always stay dynamic (never cached); student panel uses cache
+  assert.equal(shouldBypassClientCache({ method: 'get', url: '/mobile-collection/live', _clientCacheRole: 'admin' }), true);
+  assert.equal(shouldBypassClientCache({ method: 'get', url: '/mobile-collection/live', _clientCacheRole: 'mentor' }), true);
+  assert.equal(shouldBypassClientCache({ method: 'get', url: '/tasks/my-tasks', _clientCacheRole: 'student' }), false);
+
   clearAllClientApiCache();
 });
 

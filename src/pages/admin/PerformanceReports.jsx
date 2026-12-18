@@ -97,34 +97,10 @@ const PerformanceReports = () => {
   const fetchBatchReports = async ({ refresh = false, periodOverride = undefined } = {}) => {
     if (!activeBatchId) return;
     const requestedPeriod = periodOverride !== undefined ? periodOverride : selectedPeriodKey;
-    const cacheKey = `ssms_batch_reports_v2_${activeBatchId}_${reportType || 'all'}_${requestedPeriod || 'latest'}`;
-    let hasCached = false;
-    if (!refresh) {
-      try {
-        const cachedRaw = sessionStorage.getItem(cacheKey);
-        if (cachedRaw) {
-          const parsed = JSON.parse(cachedRaw);
-          if (parsed && Array.isArray(parsed.reports)) {
-            setReports(parsed.reports);
-            setBatchAnalytics(parsed.batchAnalytics || null);
-            if (Array.isArray(parsed.availablePeriods)) setAvailablePeriods(parsed.availablePeriods);
-            if (parsed.effectivePeriodKey !== undefined) {
-              setSelectedPeriodKey(parsed.effectivePeriodKey || (requestedPeriod === 'all' ? 'all' : ''));
-            }
-            hasCached = true;
-          }
-        }
-      } catch {}
-    }
-
-    if (refresh) {
-      fullReportCacheRef.current.clear();
-    }
-    if (!hasCached) {
-      setReports([]);
-      setBatchAnalytics(null);
-      setLoading(true);
-    }
+    fullReportCacheRef.current.clear();
+    setReports([]);
+    setBatchAnalytics(null);
+    setLoading(true);
 
     try {
       const params = new URLSearchParams();
@@ -148,14 +124,6 @@ const PerformanceReports = () => {
       setAvailablePeriods(nextPeriods);
       setSelectedPeriodKey(nextEffectivePeriod);
       setSelectedIds([]);
-      try {
-        sessionStorage.setItem(cacheKey, JSON.stringify({
-          reports: nextReports,
-          batchAnalytics: nextAnalytics,
-          availablePeriods: nextPeriods,
-          effectivePeriodKey: nextEffectivePeriod
-        }));
-      } catch {}
     } catch (err) {
       console.error('Failed to fetch batch reports:', err);
     } finally {
@@ -185,19 +153,12 @@ const PerformanceReports = () => {
 
   const handleOpenReportViewer = async (rep) => {
     if (!rep?._id) return;
-    const cachedFull = fullReportCacheRef.current.get(rep._id);
-    if (cachedFull) {
-      setLoadingReportDetails(false);
-      setActiveReport(cachedFull);
-      return;
-    }
     setActiveReport(rep);
     if (!Array.isArray(rep?.dataSnapshot?.tasks?.details)) {
       setLoadingReportDetails(true);
       try {
         const { data } = await axios.get(`/reports/${rep._id}`);
         if (data?._id) {
-          fullReportCacheRef.current.set(data._id, data);
           setActiveReport(curr => (curr?._id === data._id ? data : curr));
         }
       } catch (err) {
@@ -211,18 +172,13 @@ const PerformanceReports = () => {
   };
 
   const handleExportSinglePDF = async (rep) => {
-    if (rep?._id) {
-      const cachedFull = fullReportCacheRef.current.get(rep._id);
-      if (cachedFull) return exportStudentReportPDF(cachedFull);
-      if (!Array.isArray(rep?.dataSnapshot?.tasks?.details)) {
-        try {
-          const { data } = await axios.get(`/reports/${rep._id}`);
-          if (data?._id) {
-            fullReportCacheRef.current.set(data._id, data);
-            return exportStudentReportPDF(data);
-          }
-        } catch {}
-      }
+    if (rep?._id && !Array.isArray(rep?.dataSnapshot?.tasks?.details)) {
+      try {
+        const { data } = await axios.get(`/reports/${rep._id}`);
+        if (data?._id) {
+          return exportStudentReportPDF(data);
+        }
+      } catch {}
     }
     return exportStudentReportPDF(rep);
   };
