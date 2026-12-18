@@ -360,7 +360,7 @@ const MobileCollectionDashboard = () => {
       if (!r?.studentId || releasedStudentSet.has(String(r.studentId))) return false;
       const st = String(r.depositStatus || '');
       if (st === 'RELEASED' || st === 'PENDING_RELEASE' || st === 'EMERGENCY_UNLOCKED') return false;
-      return Boolean(r.isKioskLocked || st === 'DEPOSITED');
+      return Boolean(r.isKioskLocked || st === 'DEPOSITED' || st === 'PENDING_LOCK');
     }).length;
   }, [kioskData?.students, liveData?.students]);
 
@@ -481,8 +481,21 @@ const MobileCollectionDashboard = () => {
             note: 'All mobiles unlocked — On-Site Check-In on Hold'
           });
         }
-        if (isAdmin && kioskLockedCount > 0) {
-          await axios.post('/mobile-deposit/release-all', { batchId }).catch(() => {});
+        if (kioskLockedCount > 0) {
+          if (isAdmin) {
+            await axios.post('/mobile-deposit/release-all', { batchId }).catch(() => {});
+          } else {
+            const batchStudentIds = new Set((liveData?.students || []).map((s) => String(s.studentId)));
+            const remainingLocked = (kioskData?.students || []).filter((r) => {
+              if (!r?.studentId || !batchStudentIds.has(String(r.studentId))) return false;
+              const st = String(r.depositStatus || '');
+              return !['RELEASED', 'PENDING_RELEASE', 'EMERGENCY_UNLOCKED', 'NOT_DEPOSITED'].includes(st) &&
+                Boolean(r.isKioskLocked || st === 'DEPOSITED' || st === 'PENDING_LOCK');
+            });
+            await Promise.all(
+              remainingLocked.map((r) => axios.post(`/mobile-deposit/release/${r.studentId}`).catch(() => {}))
+            );
+          }
         }
       }
       setSelectedStudentIds([]);
@@ -1598,7 +1611,7 @@ const MobileCollectionDashboard = () => {
                     );
                     const isKioskLockedNow = Boolean(
                       !isReleasedOrUnlocking &&
-                      (kiosk?.isKioskLocked || kiosk?.depositStatus === 'DEPOSITED')
+                      (kiosk?.isKioskLocked || kiosk?.depositStatus === 'DEPOSITED' || kiosk?.depositStatus === 'PENDING_LOCK')
                     );
                     const hasKioskEnrollment =
                       kiosk?.deviceEnrollmentStatus === 'DEVICE_OWNER_ENROLLED' ||
