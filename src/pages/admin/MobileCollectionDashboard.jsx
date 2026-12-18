@@ -119,6 +119,7 @@ const MobileCollectionDashboard = () => {
   const [selectedStudentIds, setSelectedStudentIds] = useState([]);
   const [confirmingBulk, setConfirmingBulk] = useState(false);
   const [releasingLunch, setReleasingLunch] = useState(false);
+  const [lockingBulk, setLockingBulk] = useState(false);
   const [confirmingRowId, setConfirmingRowId] = useState('');
   const [releasingRowId, setReleasingRowId] = useState('');
   const [returningRowId, setReturningRowId] = useState('');
@@ -441,72 +442,80 @@ const MobileCollectionDashboard = () => {
     }
   };
 
-  const handleBulkUnlockAndHold = async (explicitRecordIds = null) => {
-    const targetRecordIds = Array.isArray(explicitRecordIds) && explicitRecordIds.length > 0
-      ? explicitRecordIds
-      : selectedDepositedRecordIds;
-    const isSelected = targetRecordIds.length > 0;
-    const countLabel = isSelected ? targetRecordIds.length : Math.max(counts.deposited, kioskLockedCount);
-    if (!countLabel || releasingLunch || kioskBulkReleasing) return;
+  const handleBulkLockAndResume = async (explicitStudentIds = null) => {
+    const targetIds = Array.isArray(explicitStudentIds) && explicitStudentIds.length > 0
+      ? explicitStudentIds
+      : allUnlockedStudentIds;
+    const isSelected = Array.isArray(explicitStudentIds) && explicitStudentIds.length > 0;
+    if (targetIds.length === 0 || lockingBulk || releasingLunch || kioskBulkReleasing) return;
 
     const confirm = await Swal.fire({
       title: isSelected
-        ? `Unlock ${countLabel} Selected Mobile(s) & Hold Check-In?`
-        : `Unlock All ${countLabel} Locked Mobile(s) & Hold Check-In?`,
-      text: 'This unlocks the phones and automatically puts active On-Site Check-In on Hold until you click Lock again.',
-      icon: 'warning',
+        ? `Lock ${targetIds.length} Selected Mobile(s) & Resume Check-In?`
+        : `Lock All ${targetIds.length} Mobile(s) & Resume Check-In?`,
+      text: 'This locks the phones, confirms physical deposit, enables initial On-Site Check-In access if missing, and continues any Check-In timer currently on Hold.',
+      icon: 'question',
       showCancelButton: true,
-      confirmButtonText: 'Unlock & Hold Check-In',
-      confirmButtonColor: '#d97706'
+      confirmButtonText: isSelected ? `Lock Selected (${targetIds.length})` : `Lock All (${targetIds.length})`,
+      confirmButtonColor: '#e11d48'
     });
     if (!confirm.isConfirmed) return;
 
     try {
-      setReleasingLunch(true);
-      if (isSelected) {
-        await axios.post('/mobile-collection/release', {
-          batchId,
-          mode: 'lunch_break',
-          recordIds: targetRecordIds,
-          holdCheckIn: true,
-          note: 'Selected mobiles unlocked — On-Site Check-In on Hold'
-        });
-      } else {
-        if (counts.deposited > 0) {
-          await axios.post('/mobile-collection/release', {
-            batchId,
-            mode: 'lunch_break',
-            releaseAllDeposited: true,
-            holdCheckIn: true,
-            note: 'All mobiles unlocked — On-Site Check-In on Hold'
-          });
-        }
-        if (kioskLockedCount > 0) {
-          if (isAdmin) {
-            await axios.post('/mobile-deposit/release-all', { batchId }).catch(() => {});
-          } else {
-            const batchStudentIds = new Set((liveData?.students || []).map((s) => String(s.studentId)));
-            const remainingLocked = (kioskData?.students || []).filter((r) => {
-              if (!r?.studentId || !batchStudentIds.has(String(r.studentId))) return false;
-              const st = String(r.depositStatus || '');
-              return !['RELEASED', 'PENDING_RELEASE', 'EMERGENCY_UNLOCKED', 'NOT_DEPOSITED'].includes(st) &&
-                Boolean(r.isKioskLocked || st === 'DEPOSITED' || st === 'PENDING_LOCK');
-            });
-            await Promise.all(
-              remainingLocked.map((r) => axios.post(`/mobile-deposit/release/${r.studentId}`).catch(() => {}))
-            );
-          }
-        }
-      }
+      setLockingBulk(true);
+      const { data } = await axios.post('/mobile-deposit/lock-bulk', {
+        batchId,
+        studentIds: targetIds
+      });
       setSelectedStudentIds([]);
       await fetchLiveDashboard(true);
       Swal.fire({
         toast: true,
         position: 'top-end',
         icon: 'success',
-        title: `Unlocked ${countLabel} mobile(s) & placed Check-In on Hold`,
+        title: data?.message || `Locked ${targetIds.length} mobile(s) & resumed Check-In`,
         showConfirmButton: false,
-        timer: 2600
+        timer: 2800
+      });
+    } catch (err) {
+      Swal.fire('Lock Failed', err.response?.data?.message || 'Unable to lock devices.', 'error');
+    } finally {
+      setLockingBulk(false);
+    }
+  };
+
+  const handleBulkUnlockAndHold = async (explicitStudentIds = null) => {
+    const isSelected = Array.isArray(explicitStudentIds) && explicitStudentIds.length > 0;
+    const targetIds = isSelected ? explicitStudentIds : allLockedStudentIds;
+    if (targetIds.length === 0 || releasingLunch || kioskBulkReleasing || lockingBulk) return;
+
+    const confirm = await Swal.fire({
+      title: isSelected
+        ? `Unlock ${targetIds.length} Selected Mobile(s) & Hold Check-In?`
+        : `Unlock All ${targetIds.length} Locked Mobile(s) & Hold Check-In?`,
+      text: 'This unlocks the phones and automatically puts active On-Site Check-In on Hold until you click Lock again.',
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonText: isSelected ? `Unlock Selected (${targetIds.length})` : `Unlock All (${targetIds.length})`,
+      confirmButtonColor: '#d97706'
+    });
+    if (!confirm.isConfirmed) return;
+
+    try {
+      setReleasingLunch(true);
+      const { data } = await axios.post('/mobile-deposit/release-bulk', {
+        batchId,
+        studentIds: targetIds
+      });
+      setSelectedStudentIds([]);
+      await fetchLiveDashboard(true);
+      Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon: 'success',
+        title: data?.message || `Unlocked ${targetIds.length} mobile(s) & placed Check-In on Hold`,
+        showConfirmButton: false,
+        timer: 2800
       });
     } catch (err) {
       Swal.fire('Unlock Failed', err.response?.data?.message || 'Unable to unlock devices.', 'error');
@@ -714,7 +723,9 @@ const MobileCollectionDashboard = () => {
   const handleReleaseForLunch = async (explicitRecordIds = null, defaultHoldCheckIn = false) => {
     const targetRecordIds = Array.isArray(explicitRecordIds) && explicitRecordIds.length > 0
       ? explicitRecordIds
-      : selectedDepositedRecordIds;
+      : studentsList
+          .filter((s) => selectedLockedStudentIds.includes(s.studentId) && s.record?._id)
+          .map((s) => s.record._id);
     const isAllHeld = targetRecordIds.length === 0;
     const countLabel = isAllHeld ? counts.deposited : targetRecordIds.length;
     if (!countLabel) return;
@@ -913,7 +924,8 @@ const MobileCollectionDashboard = () => {
 
   const activeOperationLabel = useMemo(() => {
     if (confirmingBulk) return 'Confirming selected deposits...';
-    if (releasingLunch) return 'Releasing selected mobiles...';
+    if (lockingBulk) return 'Locking phones & resuming check-in...';
+    if (releasingLunch) return 'Unlocking phones & holding check-in...';
     if (kioskBulkReleasing) return 'Unlocking batch devices...';
     if (generatingQr) return 'Generating dynamic QR...';
     if (togglingSession || togglingBatchPolicy) return 'Saving QR & check-in rule...';
@@ -934,6 +946,7 @@ const MobileCollectionDashboard = () => {
     kioskBulkReleasing,
     liveData,
     loading,
+    lockingBulk,
     refreshing,
     releasingLunch,
     releasingRowId,
@@ -1009,23 +1022,64 @@ const MobileCollectionDashboard = () => {
     [filteredStudents]
   );
 
-  const { selectedNonDepositedIds, selectedDepositedRecordIds } = useMemo(() => {
+  const isStudentLockedState = useCallback((s) => {
+    const kiosk = kioskByStudentMap.get(String(s.studentId)) || null;
+    const isEmergencyUnlockedNow = Boolean(
+      kiosk?.depositStatus === 'EMERGENCY_UNLOCKED' &&
+      kiosk?.emergencyUnlockUntil &&
+      new Date(kiosk.emergencyUnlockUntil).getTime() > Date.now()
+    );
+    const isPendingReleaseNow = kiosk?.depositStatus === 'PENDING_RELEASE';
+    const isReleasedOrUnlocking = Boolean(
+      s.status === 'released_for_break' ||
+      kiosk?.depositStatus === 'RELEASED' ||
+      isPendingReleaseNow ||
+      isEmergencyUnlockedNow
+    );
+    const isKioskLockedNow = Boolean(
+      !isReleasedOrUnlocking &&
+      (kiosk?.isKioskLocked || kiosk?.depositStatus === 'DEPOSITED' || kiosk?.depositStatus === 'PENDING_LOCK')
+    );
+    return Boolean(!isReleasedOrUnlocking && (isKioskLockedNow || s.status === 'deposited'));
+  }, [kioskByStudentMap]);
+
+  const {
+    selectedNonDepositedIds,
+    selectedLockedStudentIds,
+    selectedUnlockedStudentIds,
+    allLockedStudentIds,
+    allUnlockedStudentIds
+  } = useMemo(() => {
     const set = new Set(selectedStudentIds.map(String));
     const nonDeposited = [];
-    const depositedRecIds = [];
+    const selLocked = [];
+    const selUnlocked = [];
+    const allLocked = [];
+    const allUnlocked = [];
+
     for (const s of studentsList) {
-      if (!set.has(String(s.studentId))) continue;
-      if (s.status === 'deposited' && s.record?._id) {
-        depositedRecIds.push(s.record._id);
-      } else if (s.status !== 'deposited' && s.status !== 'not_brought_approved') {
+      if (s.status === 'not_brought_approved') continue;
+      const sid = String(s.studentId);
+      const lockedNow = isStudentLockedState(s);
+      if (lockedNow) allLocked.push(s.studentId);
+      else allUnlocked.push(s.studentId);
+
+      if (!set.has(sid)) continue;
+      if (lockedNow) {
+        selLocked.push(s.studentId);
+      } else {
+        selUnlocked.push(s.studentId);
         nonDeposited.push(s.studentId);
       }
     }
     return {
       selectedNonDepositedIds: nonDeposited,
-      selectedDepositedRecordIds: depositedRecIds
+      selectedLockedStudentIds: selLocked,
+      selectedUnlockedStudentIds: selUnlocked,
+      allLockedStudentIds: allLocked,
+      allUnlockedStudentIds: allUnlocked
     };
-  }, [studentsList, selectedStudentIds]);
+  }, [studentsList, selectedStudentIds, isStudentLockedState]);
 
   const toggleSelectAll = () => {
     if (selectedStudentIds.length === selectableRows.length && selectableRows.length > 0) {
@@ -1465,37 +1519,64 @@ const MobileCollectionDashboard = () => {
                   <button
                     type="button"
                     onClick={handleBulkConfirm}
-                    disabled={confirmingBulk}
+                    disabled={confirmingBulk || lockingBulk || releasingLunch}
                     className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black flex items-center gap-1.5 shadow-md cursor-pointer disabled:opacity-60 shrink-0"
+                    title="Confirm selected deposits & grant initial Check-In / resume Hold"
                   >
                     {confirmingBulk ? <Loader2 size={13} className="animate-spin" /> : <CheckCircle2 size={13} />}
                     Confirm ({selectedNonDepositedIds.length})
                   </button>
                 )}
 
-                {selectedDepositedRecordIds.length > 0 && (
+                {selectedUnlockedStudentIds.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => handleBulkUnlockAndHold(selectedDepositedRecordIds)}
-                    disabled={releasingLunch}
+                    onClick={() => handleBulkLockAndResume(selectedUnlockedStudentIds)}
+                    disabled={lockingBulk || releasingLunch || confirmingBulk}
+                    className="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black flex items-center gap-1.5 shadow-md cursor-pointer disabled:opacity-60 shrink-0"
+                    title="Lock selected mobiles, grant initial Check-In & continue held Check-In"
+                  >
+                    {lockingBulk ? <Loader2 size={13} className="animate-spin" /> : <Lock size={13} />}
+                    Lock Selected ({selectedUnlockedStudentIds.length})
+                  </button>
+                )}
+
+                {selectedLockedStudentIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handleBulkUnlockAndHold(selectedLockedStudentIds)}
+                    disabled={releasingLunch || lockingBulk || confirmingBulk}
                     className="px-3.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-black flex items-center gap-1.5 shadow-md cursor-pointer disabled:opacity-60 shrink-0"
                     title="Unlock selected mobiles & automatically put Check-In on Hold"
                   >
                     {releasingLunch ? <Loader2 size={13} className="animate-spin" /> : <Unlock size={13} />}
-                    Unlock Selected ({selectedDepositedRecordIds.length})
+                    Unlock Selected ({selectedLockedStudentIds.length})
                   </button>
                 )}
 
-                {(counts.deposited > 0 || kioskLockedCount > 0) && selectedDepositedRecordIds.length === 0 && (
+                {selectedStudentIds.length === 0 && allUnlockedStudentIds.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => handleBulkUnlockAndHold(null)}
-                    disabled={releasingLunch || kioskBulkReleasing}
+                    onClick={() => handleBulkLockAndResume(allUnlockedStudentIds)}
+                    disabled={lockingBulk || releasingLunch || confirmingBulk}
+                    className="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black flex items-center gap-1.5 shadow-md cursor-pointer disabled:opacity-60 shrink-0"
+                    title="Lock all unlocked mobiles, enable initial Check-In & continue held Check-In"
+                  >
+                    {lockingBulk ? <Loader2 size={13} className="animate-spin" /> : <Lock size={13} />}
+                    Lock All ({allUnlockedStudentIds.length})
+                  </button>
+                )}
+
+                {selectedStudentIds.length === 0 && allLockedStudentIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handleBulkUnlockAndHold(allLockedStudentIds)}
+                    disabled={releasingLunch || kioskBulkReleasing || lockingBulk}
                     className="px-3.5 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-black flex items-center gap-1.5 shadow-md cursor-pointer disabled:opacity-60 shrink-0"
                     title="Unlock all locked mobiles & automatically put Check-In on Hold"
                   >
                     {(releasingLunch || kioskBulkReleasing) ? <Loader2 size={13} className="animate-spin" /> : <Unlock size={13} />}
-                    Unlock All ({counts.deposited || kioskLockedCount})
+                    Unlock All ({allLockedStudentIds.length})
                   </button>
                 )}
               </div>
@@ -1546,14 +1627,16 @@ const MobileCollectionDashboard = () => {
 
             {/* Internal Scroller Roster Table with Internal Loader */}
             <div className="relative rounded-2xl border border-slate-200/80 dark:border-slate-800 overflow-hidden">
-              {(refreshing || (loading && !liveData) || confirmingBulk || releasingLunch || kioskBulkReleasing) && (
+              {(refreshing || (loading && !liveData) || confirmingBulk || lockingBulk || releasingLunch || kioskBulkReleasing) && (
                 <div className="absolute inset-0 z-20 bg-white/75 dark:bg-slate-900/80 backdrop-blur-[2px] flex flex-col items-center justify-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300">
                   <Loader2 size={24} className="animate-spin text-emerald-500" />
                   <span>
                     {confirmingBulk
                       ? 'Confirming selected deposits...'
+                      : lockingBulk
+                      ? 'Locking phones & resuming Check-In...'
                       : releasingLunch
-                      ? 'Releasing selected mobiles...'
+                      ? 'Unlocking phones & holding Check-In...'
                       : kioskBulkReleasing
                       ? 'Sending remote unlock to all locked phones...'
                       : 'Loading student statuses...'}
