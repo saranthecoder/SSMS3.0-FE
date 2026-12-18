@@ -7,7 +7,7 @@ import {
   Smartphone, QrCode, RefreshCw, CheckCircle2, Clock, AlertTriangle, Users,
   ShieldCheck, ShieldAlert, Search, Maximize2, Minimize2, Pause, Play,
   History, Download, Eye, Undo2, CheckSquare, Square, Lock, Unlock, XCircle,
-  Loader2, Sparkles, Copy, Check, Utensils
+  Loader2, Sparkles, Copy, Check, Utensils, KeyRound, Terminal
 } from 'lucide-react';
 import Loader from '../../components/Loader';
 import ClusterBadge from '../../components/ClusterBadge';
@@ -124,6 +124,9 @@ const MobileCollectionDashboard = () => {
   const [returningRowId, setReturningRowId] = useState('');
   const [reviewingId, setReviewingId] = useState('');
   const [auditModalRecord, setAuditModalRecord] = useState(null);
+  const [kioskData, setKioskData] = useState(null);
+  const [kioskActionRowId, setKioskActionRowId] = useState('');
+  const [kioskBulkReleasing, setKioskBulkReleasing] = useState(false);
 
   // History tab state
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -200,10 +203,15 @@ const MobileCollectionDashboard = () => {
     if (!batchId) return;
     try {
       if (!silent) setRefreshing(true);
-      const { data } = await axios.get('/mobile-collection/session/live', {
-        params: { batchId }
-      });
+      const [liveRes, kioskRes] = await Promise.all([
+        axios.get('/mobile-collection/session/live', { params: { batchId } }),
+        axios.get('/mobile-deposit/all', { params: { batchId } }).catch(() => ({ data: null }))
+      ]);
+      const data = liveRes.data;
       setLiveData(data);
+      if (kioskRes?.data) {
+        setKioskData(kioskRes.data);
+      }
       if (data?.session?.rotationIntervalSeconds) {
         setRotationInterval(data.session.rotationIntervalSeconds);
       }
@@ -322,11 +330,136 @@ const MobileCollectionDashboard = () => {
         if (activeTab === 'history') fetchHistory();
       }
     };
+    const handleKioskUpdate = () => {
+      fetchLiveDashboard(true);
+    };
     socket.on('mobile-collection-updated', handleUpdate);
+    socket.on('mobile-deposit-updated', handleKioskUpdate);
     return () => {
       socket.off('mobile-collection-updated', handleUpdate);
+      socket.off('mobile-deposit-updated', handleKioskUpdate);
     };
   }, [socket, batchId, activeTab, fetchLiveDashboard, fetchHistory]);
+
+  const kioskByStudentMap = useMemo(() => {
+    const map = new Map();
+    for (const row of kioskData?.students || []) {
+      if (row?.studentId) map.set(String(row.studentId), row);
+    }
+    return map;
+  }, [kioskData?.students]);
+
+  const kioskLockedCount = useMemo(
+    () => (kioskData?.students || []).filter((r) => r.isKioskLocked || r.depositStatus === 'DEPOSITED' || r.depositStatus === 'PENDING_RELEASE').length,
+    [kioskData?.students]
+  );
+
+  const handleRemoteLockKiosk = async (student) => {
+    if (!student?.studentId || kioskActionRowId) return;
+    try {
+      setKioskActionRowId(String(student.studentId));
+      const { data } = await axios.post(`/mobile-deposit/lock/${student.studentId}`);
+      await fetchLiveDashboard(true);
+      Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon: 'success',
+        title: data?.message || 'Remote Lock Sent',
+        showConfirmButton: false,
+        timer: 2600
+      });
+    } catch (err) {
+      Swal.fire('Lock Failed', err.response?.data?.message || 'Unable to send remote lock command.', 'error');
+    } finally {
+      setKioskActionRowId('');
+    }
+  };
+
+  const handleRemoteReleaseKiosk = async (student) => {
+    if (!student?.studentId || kioskActionRowId) return;
+    try {
+      setKioskActionRowId(String(student.studentId));
+      const { data } = await axios.post(`/mobile-deposit/release/${student.studentId}`);
+      await fetchLiveDashboard(true);
+      Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon: 'success',
+        title: data?.message || 'Unlock Command Sent',
+        showConfirmButton: false,
+        timer: 2600
+      });
+    } catch (err) {
+      Swal.fire('Unlock Failed', err.response?.data?.message || 'Unable to send remote unlock command.', 'error');
+    } finally {
+      setKioskActionRowId('');
+    }
+  };
+
+  const handleShowOfflinePin = async (student) => {
+    if (!student?.studentId || kioskActionRowId) return;
+    try {
+      setKioskActionRowId(String(student.studentId));
+      const { data } = await axios.get(`/mobile-deposit/offline-pin/${student.studentId}`);
+      await Swal.fire({
+        icon: 'info',
+        title: `Offline Unlock PIN — ${student.name}`,
+        html: `<div class="space-y-2 text-sm">
+          <p class="text-slate-600">Use only if the student's phone has <b>no internet connection</b> to receive the remote unlock.</p>
+          <div style="font-size:32px;font-weight:900;letter-spacing:8px;padding:12px;border-radius:14px;background:#0f172a;color:#34d399;font-family:monospace;">${data.pin}</div>
+          <p class="text-xs text-slate-500">Valid on <b>${data.dateStr}</b> (IST) for Device ID: <code>${data.deviceId}</code></p>
+        </div>`,
+        confirmButtonColor: '#10b981'
+      });
+    } catch (err) {
+      Swal.fire('Offline PIN Unavailable', err.response?.data?.message || 'Device must sync at least once first.', 'error');
+    } finally {
+      setKioskActionRowId('');
+    }
+  };
+
+  const handleRemoteReleaseAllKiosk = async () => {
+    if (!isAdmin || !batchId || kioskBulkReleasing) return;
+    const confirm = await Swal.fire({
+      title: `Unlock All Locked Android Phones (${kioskLockedCount})?`,
+      text: 'This sends remote unlock commands to every locked SRSMS Mobile app in this batch.',
+      icon: 'question',
+      showCancelButton: true,
+      confirmButtonText: 'Unlock All Phones',
+      confirmButtonColor: '#10b981'
+    });
+    if (!confirm.isConfirmed) return;
+    try {
+      setKioskBulkReleasing(true);
+      const { data } = await axios.post('/mobile-deposit/release-all', { batchId });
+      await fetchLiveDashboard(true);
+      Swal.fire('Bulk Unlock Queued', data?.message || 'Release commands sent.', 'success');
+    } catch (err) {
+      Swal.fire('Bulk Unlock Error', err.response?.data?.message || 'Unable to release all devices.', 'error');
+    } finally {
+      setKioskBulkReleasing(false);
+    }
+  };
+
+  const handleShowAdbSetupGuide = () => {
+    Swal.fire({
+      title: 'Android Full Kiosk Lock Modes',
+      width: 620,
+      html: `<div class="text-left text-xs space-y-3 leading-relaxed">
+        <div class="p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-950">
+          <b>Option B — Personal Student Phones (No Factory Reset / Regular APK):</b>
+          <br/>Students open <b>SRSMS Mobile</b> &rarr; grant <b>Display Over Other Apps</b> + <b>App Usage Guard</b> once. Tapping <b>Submit &amp; Lock Mobile</b> immediately blocks all other apps, detects switches/reboots, and stays locked until you click <b>Unlock</b> (or read them today's <b>Offline PIN</b>).
+        </div>
+        <div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-950">
+          <b>Option A — True OS Device Owner (Unbreakable Hardware Lock):</b>
+          <br/>For college-managed or ADB-enrolled Android phones (after temporarily removing existing accounts), plug in USB and run once:
+          <pre style="margin-top:6px;padding:8px;border-radius:8px;background:#0f172a;color:#e2e8f0;overflow-x:auto;">adb shell dpm set-device-owner com.srsms.mobiledeposit/com.srsms.kioskguard.SaruDeviceAdminReceiver</pre>
+        </div>
+      </div>`,
+      confirmButtonText: 'Got It',
+      confirmButtonColor: '#4f46e5'
+    });
+  };
 
   const handleGenerateQr = async (regenerate = true) => {
     if (!batchId) {
@@ -1248,6 +1381,29 @@ const MobileCollectionDashboard = () => {
                     Release for Lunch ({counts.deposited})
                   </button>
                 )}
+
+                {isAdmin && kioskLockedCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleRemoteReleaseAllKiosk}
+                    disabled={kioskBulkReleasing}
+                    className="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-black flex items-center gap-1.5 shadow-md cursor-pointer disabled:opacity-60 shrink-0"
+                    title="Send remote unlock to all locked Android apps in this batch"
+                  >
+                    {kioskBulkReleasing ? <Loader2 size={13} className="animate-spin" /> : <Unlock size={13} />}
+                    Unlock All Apps ({kioskLockedCount})
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={handleShowAdbSetupGuide}
+                  className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0 border border-slate-200 dark:border-slate-700"
+                  title="View Android Hybrid & Device Owner kiosk setup guide"
+                >
+                  <Terminal size={13} />
+                  Kiosk Guide
+                </button>
               </div>
             </div>
 
@@ -1342,6 +1498,15 @@ const MobileCollectionDashboard = () => {
                     const meta = STATUS_META[s.status] || STATUS_META.not_scanned;
                     const StatusIcon = meta.icon;
                     const rec = s.record;
+                    const kiosk = kioskByStudentMap.get(String(s.studentId)) || null;
+                    const isKioskLockedNow = Boolean(
+                      kiosk?.isKioskLocked ||
+                      kiosk?.depositStatus === 'DEPOSITED' ||
+                      kiosk?.depositStatus === 'PENDING_RELEASE'
+                    );
+                    const hasKioskEnrollment =
+                      kiosk?.deviceEnrollmentStatus === 'DEVICE_OWNER_ENROLLED' ||
+                      kiosk?.deviceEnrollmentStatus === 'HYBRID_OVERLAY_ENROLLED';
                     const canSelect = s.status !== 'not_brought_approved';
                     const isSelected = selectedStudentIds.includes(s.studentId);
                     const depositRounds = Number(rec?.depositCount || 0);
@@ -1408,6 +1573,31 @@ const MobileCollectionDashboard = () => {
                             <p className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
                               {s.status === 'released_for_break' ? 'Lunch Release @' : 'Returned @'} {formatISTTime(rec.returnedAt)}
                             </p>
+                          )}
+                          {kiosk && hasKioskEnrollment && (
+                            <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold ${
+                                isKioskLockedNow
+                                  ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30'
+                                  : 'bg-teal-500/10 text-teal-700 dark:text-teal-300 border border-teal-500/25'
+                              }`}>
+                                {isKioskLockedNow ? <Lock size={10} /> : <Unlock size={10} />}
+                                {isKioskLockedNow
+                                  ? (kiosk.depositStatus === 'PENDING_RELEASE' ? 'Unlock Queued' : 'Phone Locked')
+                                  : 'App Unlocked'}
+                                {' • '}
+                                {kiosk.deviceEnrollmentStatus === 'DEVICE_OWNER_ENROLLED' ? 'Device Owner' : 'Hybrid Guard'}
+                              </span>
+                              {Number(kiosk.tamperCount || 0) > 0 && (
+                                <span
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/20 text-amber-800 dark:text-amber-300 text-[10px] font-black border border-amber-500/40"
+                                  title={kiosk.lastTamperReason || 'App switch / overlay tamper detected'}
+                                >
+                                  <AlertTriangle size={10} />
+                                  Tamper x{kiosk.tamperCount}
+                                </span>
+                              )}
+                            </div>
                           )}
                           {s.isCheckedInActive ? (
                             <span className="inline-block px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
@@ -1569,6 +1759,43 @@ const MobileCollectionDashboard = () => {
                               >
                                 <Eye size={13} />
                               </button>
+                            )}
+
+                            {hasKioskEnrollment && (
+                              isKioskLockedNow ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoteReleaseKiosk(s)}
+                                    disabled={kioskActionRowId === String(s.studentId)}
+                                    className="px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white font-black text-[11px] flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                                    title="Release & unlock student's locked SRSMS mobile app"
+                                  >
+                                    {kioskActionRowId === String(s.studentId) ? <Loader2 size={12} className="animate-spin" /> : <Unlock size={12} />}
+                                    Unlock
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleShowOfflinePin(s)}
+                                    disabled={kioskActionRowId === String(s.studentId)}
+                                    className="px-2 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500 hover:text-white text-amber-700 dark:text-amber-300 border border-amber-500/35 font-bold text-[11px] flex items-center gap-1 cursor-pointer disabled:opacity-60 transition-colors"
+                                    title="Show 6-digit Offline Emergency Unlock PIN"
+                                  >
+                                    <KeyRound size={12} /> PIN
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoteLockKiosk(s)}
+                                  disabled={kioskActionRowId === String(s.studentId)}
+                                  className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-black text-[11px] flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                                  title="Remotely lock student's SRSMS Android phone"
+                                >
+                                  {kioskActionRowId === String(s.studentId) ? <Loader2 size={12} className="animate-spin" /> : <Lock size={12} />}
+                                  Lock
+                                </button>
+                              )
                             )}
                           </div>
                         </td>
