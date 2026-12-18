@@ -26,7 +26,8 @@ import {
   CheckSquare,
   Square,
   CalendarClock,
-  Trash2
+  Trash2,
+  CheckCircle2
 } from 'lucide-react';
 import SkeletonLoader from '../../components/SkeletonLoader';
 import ClusterBadge from '../../components/ClusterBadge';
@@ -107,7 +108,9 @@ const SaruWorkloadDashboard = () => {
   const [splitPreviewData, setSplitPreviewData] = useState(null);
   const [previewingSplit, setPreviewingSplit] = useState(false);
   const [assigningSplit, setAssigningSplit] = useState(false);
+  const [assignProgress, setAssignProgress] = useState(null);
   const [deletingClusterBLoads, setDeletingClusterBLoads] = useState(false);
+  const assignOpIdRef = useRef('');
 
   const fetchDashboard = useCallback(async (isBg = false) => {
     try {
@@ -139,11 +142,25 @@ const SaruWorkloadDashboard = () => {
   useEffect(() => {
     if (!socket) return;
     const sync = () => fetchDashboard(true);
+    const onAssignProgress = (ev) => {
+      if (!ev) return;
+      if (assignOpIdRef.current && ev.operationId && ev.operationId !== assignOpIdRef.current) return;
+      setAssignProgress((prev) => {
+        const nextPct = Math.max(prev?.percent || 0, Number(ev.percent || 0));
+        return {
+          ...(prev || {}),
+          ...ev,
+          percent: nextPct
+        };
+      });
+    };
     socket.on('weekly_workload_published', sync);
     socket.on('clusters_updated', sync);
+    socket.on('workload-split-assign-progress', onAssignProgress);
     return () => {
       socket.off('weekly_workload_published', sync);
       socket.off('clusters_updated', sync);
+      socket.off('workload-split-assign-progress', onAssignProgress);
     };
   }, [socket, fetchDashboard]);
 
@@ -324,7 +341,54 @@ const SaruWorkloadDashboard = () => {
     });
     if (!ask.isConfirmed) return;
 
+    const opId = `split_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    assignOpIdRef.current = opId;
+
+    const previewFlatTasks = [];
+    for (const t of (splitPreviewData?.tierSummaries || [])) {
+      for (const taskItem of (t.tasks || [])) {
+        previewFlatTasks.push({
+          tierPercent: Number(t.percent),
+          title: taskItem.allocatedTitle || taskItem.title || 'Scheduled Task'
+        });
+      }
+    }
+
     setAssigningSplit(true);
+    setAssignProgress({
+      operationId: opId,
+      phase: 'validating',
+      percent: 8,
+      tierPercent: previewFlatTasks[0]?.tierPercent || null,
+      currentTaskTitle: previewFlatTasks[0]?.title || 'Preparing Cluster B workload split...',
+      completedTasksCount: 0,
+      totalTasksCount: previewFlatTasks.length,
+      completedStudents: 0,
+      totalStudents: totalStudentsTargeted,
+      message: 'Starting task allocation across Cluster B % tiers...'
+    });
+
+    let visualStepIdx = 0;
+    const visualTimer = previewFlatTasks.length > 0
+      ? setInterval(() => {
+          visualStepIdx = Math.min(previewFlatTasks.length - 1, visualStepIdx + 1);
+          const curItem = previewFlatTasks[visualStepIdx];
+          setAssignProgress((prev) => {
+            if (!prev) return prev;
+            const visualPct = Math.min(92, Math.max(prev.percent || 0, Math.round(((visualStepIdx + 1) / previewFlatTasks.length) * 85)));
+            return {
+              ...prev,
+              phase: prev.phase === 'completed' ? 'completed' : 'allocating',
+              percent: visualPct,
+              tierPercent: prev.tierPercent && prev.phase === 'allocating' && prev.studentName ? prev.tierPercent : curItem.tierPercent,
+              currentTaskTitle: prev.currentTaskTitle && prev.phase === 'allocating' && prev.studentName ? prev.currentTaskTitle : curItem.title,
+              completedTasksCount: Math.max(prev.completedTasksCount || 0, visualStepIdx),
+              totalTasksCount: previewFlatTasks.length
+            };
+          });
+        }, 260)
+      : null;
+
     try {
       const { data } = await axios.post('/workload-publications/daily-split-assign', {
         batchId: plannerBatchId,
@@ -333,7 +397,21 @@ const SaruWorkloadDashboard = () => {
         scheduleMode,
         startTime: customStartTime,
         endTime: scheduleMode === 'custom_window' ? customEndTime : '',
-        roundingRule: 'round'
+        roundingRule: 'round',
+        operationId: opId
+      });
+      if (visualTimer) clearInterval(visualTimer);
+      setAssignProgress({
+        operationId: opId,
+        phase: 'completed',
+        percent: 100,
+        tierPercent: null,
+        currentTaskTitle: 'All Cluster B tasks allocated successfully!',
+        completedTasksCount: previewFlatTasks.length,
+        totalTasksCount: previewFlatTasks.length,
+        completedStudents: totalStudentsTargeted,
+        totalStudents: totalStudentsTargeted,
+        message: data?.message || 'All Cluster B workloads assigned!'
       });
       const assignedIds = [...selectedSourceTaskIds];
       setSelectedSourceTaskIds([]);
@@ -357,9 +435,13 @@ const SaruWorkloadDashboard = () => {
         navigate('/tasks?tab=scheduled');
       }
     } catch (err) {
+      if (visualTimer) clearInterval(visualTimer);
       Swal.fire('Assign Error', err.response?.data?.message || 'Could not assign Cluster B workloads.', 'error');
     } finally {
+      if (visualTimer) clearInterval(visualTimer);
+      assignOpIdRef.current = '';
       setAssigningSplit(false);
+      setAssignProgress(null);
     }
   };
 
@@ -970,51 +1052,175 @@ const SaruWorkloadDashboard = () => {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
-                  {splitPreviewData.tierSummaries.map(tier => (
-                    <div
-                      key={tier.percent}
-                      className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 p-3 flex flex-col justify-between space-y-2.5"
-                    >
-                      <div>
-                        <div className="flex items-center justify-between gap-2 mb-1.5">
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-black bg-indigo-600 text-white">
-                            {tier.percent}% Load
-                          </span>
-                          <span className="text-[11px] font-extrabold text-slate-600 dark:text-slate-300">
-                            {tier.studentCount} Student{tier.studentCount === 1 ? '' : 's'}
-                          </span>
+                {/* Live Allocation Progress Banner inside Preview Section */}
+                {assigningSplit && assignProgress && (
+                  <div className="rounded-2xl border border-indigo-400/50 dark:border-indigo-500/40 bg-indigo-50/90 dark:bg-indigo-950/55 p-3.5 shadow-sm space-y-2.5 animate-fadeIn">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+                          {assignProgress.phase === 'completed'
+                            ? <CheckCircle2 size={16} />
+                            : <Loader2 size={16} className="animate-spin" />}
                         </div>
-
-                        <div className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300 bg-indigo-500/10 border border-indigo-500/20 rounded-lg px-2 py-1 mb-2 flex items-center justify-between gap-2">
-                          <span>{tier.windowLabel ? `${tier.windowLabel} (${tier.allocatedWorkingHours || 0}h)` : 'No scheduled slots'}</span>
-                          <span className="shrink-0 font-black">{tier.tasksPerStudent ?? tier.tasks.length} task{(tier.tasksPerStudent ?? tier.tasks.length) === 1 ? '' : 's'}</span>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-black text-indigo-950 dark:text-white">
+                              {assignProgress.phase === 'completed'
+                                ? 'Allocation Complete'
+                                : 'Allocating Cluster B Tasks — Please Wait...'}
+                            </span>
+                            {assignProgress.tierPercent && (
+                              <span className="px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-black">
+                                {assignProgress.tierPercent}% Tier
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] font-bold text-indigo-700 dark:text-indigo-200 truncate">
+                            {assignProgress.currentTaskTitle
+                              ? `Currently Allocating: ${assignProgress.currentTaskTitle}`
+                              : assignProgress.message}
+                          </p>
                         </div>
-
-                        {tier.tasks.length === 0 ? (
-                          <div className="text-[11px] text-slate-400 italic py-3 text-center">
-                            {tier.studentCount === 0 ? 'No students in this % tier' : '0 tasks (excluded or 0 quota)'}
-                          </div>
-                        ) : (
-                          <div className="space-y-1.5 max-h-44 overflow-y-auto pr-0.5">
-                            {tier.tasks.map((t, idx) => (
-                              <div
-                                key={`${tier.percent}_${t.taskId}_${idx}`}
-                                className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700/70 text-[11px]"
-                              >
-                                <div className="font-black text-slate-900 dark:text-white truncate" title={t.allocatedTitle}>
-                                  {t.allocatedTitle}
-                                </div>
-                                <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                                  {t.scheduleSlotLabel || 'Scheduled'}
-                                </div>
-                              </div>
-                            ))}
-                          </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <span className="text-sm font-black text-indigo-700 dark:text-indigo-300 tabular-nums">
+                          {assignProgress.percent || 0}%
+                        </span>
+                        {assignProgress.totalStudents > 0 && (
+                          <p className="text-[10px] font-bold text-slate-500 dark:text-slate-400 tabular-nums">
+                            {assignProgress.completedStudents || 0}/{assignProgress.totalStudents} students
+                          </p>
                         )}
                       </div>
                     </div>
-                  ))}
+
+                    <div className="w-full h-2 rounded-full bg-indigo-200/70 dark:bg-slate-800 overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-indigo-600 via-violet-500 to-emerald-500 transition-all duration-300"
+                        style={{ width: `${Math.min(100, Math.max(5, assignProgress.percent || 0))}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+                  {splitPreviewData.tierSummaries.map(tier => {
+                    const activeTierPct = Number(assignProgress?.tierPercent || 0);
+                    const tierListOrder = [100, 75, 50, 25];
+                    const activeTierIdx = tierListOrder.indexOf(activeTierPct);
+                    const thisTierIdx = tierListOrder.indexOf(Number(tier.percent));
+                    const isTierAllocating = Boolean(assigningSplit && tier.tasks.length > 0 && activeTierPct === Number(tier.percent));
+                    const isTierDone = Boolean(
+                      assigningSplit && tier.tasks.length > 0 && (
+                        assignProgress?.phase === 'completed' ||
+                        (activeTierIdx > -1 && thisTierIdx < activeTierIdx)
+                      )
+                    );
+
+                    return (
+                      <div
+                        key={tier.percent}
+                        className={`rounded-xl border p-3 flex flex-col justify-between space-y-2.5 transition-all ${
+                          isTierAllocating
+                            ? 'border-indigo-500 ring-2 ring-indigo-500/35 bg-indigo-50/60 dark:bg-indigo-950/35'
+                            : isTierDone
+                            ? 'border-emerald-500/60 bg-emerald-50/40 dark:bg-emerald-950/20'
+                            : 'border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40'
+                        }`}
+                      >
+                        <div>
+                          <div className="flex items-center justify-between gap-2 mb-1.5">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-black bg-indigo-600 text-white">
+                              {tier.percent}% Load
+                            </span>
+                            {isTierAllocating ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-700 dark:text-indigo-200 text-[10px] font-black">
+                                <Loader2 size={10} className="animate-spin" /> Allocating...
+                              </span>
+                            ) : isTierDone ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-[10px] font-black">
+                                <CheckCircle2 size={10} /> Allocated
+                              </span>
+                            ) : assigningSplit && tier.tasks.length > 0 ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-[10px] font-bold">
+                                Queued
+                              </span>
+                            ) : (
+                              <span className="text-[11px] font-extrabold text-slate-600 dark:text-slate-300">
+                                {tier.studentCount} Student{tier.studentCount === 1 ? '' : 's'}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300 bg-indigo-500/10 border border-indigo-500/20 rounded-lg px-2 py-1 mb-2 flex items-center justify-between gap-2">
+                            <span>{tier.windowLabel ? `${tier.windowLabel} (${tier.allocatedWorkingHours || 0}h)` : 'No scheduled slots'}</span>
+                            <span className="shrink-0 font-black">{tier.tasksPerStudent ?? tier.tasks.length} task{(tier.tasksPerStudent ?? tier.tasks.length) === 1 ? '' : 's'}</span>
+                          </div>
+
+                          {tier.tasks.length === 0 ? (
+                            <div className="text-[11px] text-slate-400 italic py-3 text-center">
+                              {tier.studentCount === 0 ? 'No students in this % tier' : '0 tasks (excluded or 0 quota)'}
+                            </div>
+                          ) : (
+                            <div className="space-y-1.5 max-h-44 overflow-y-auto pr-0.5">
+                              {tier.tasks.map((t, idx) => {
+                                const taskTitle = t.allocatedTitle || t.title || '';
+                                const isTaskActive = Boolean(
+                                  isTierAllocating &&
+                                  (assignProgress?.currentTaskTitle === taskTitle || (!assignProgress?.studentName && idx === 0))
+                                );
+                                const completedCountInTier = assignProgress?.completedTasksCount || 0;
+                                const tierPriorTasks = (splitPreviewData.tierSummaries || [])
+                                  .filter(x => Number(x.percent) > Number(tier.percent))
+                                  .reduce((acc, x) => acc + (x.tasks?.length || 0), 0);
+                                const globalTaskIdx = tierPriorTasks + idx;
+                                const isTaskDone = Boolean(
+                                  assigningSplit && (isTierDone || assignProgress?.phase === 'completed' || globalTaskIdx < completedCountInTier)
+                                );
+                                const isTaskSteppingNow = Boolean(
+                                  assigningSplit && !isTaskDone && (isTaskActive || globalTaskIdx === completedCountInTier)
+                                );
+
+                                return (
+                                  <div
+                                    key={`${tier.percent}_${t.taskId}_${idx}`}
+                                    className={`p-2 rounded-lg border text-[11px] transition-all ${
+                                      isTaskSteppingNow
+                                        ? 'bg-indigo-600/15 border-indigo-500 shadow-xs'
+                                        : isTaskDone
+                                        ? 'bg-emerald-500/10 border-emerald-500/40'
+                                        : 'bg-white dark:bg-slate-900 border-slate-200/80 dark:border-slate-700/70'
+                                    }`}
+                                  >
+                                    <div className="flex items-center justify-between gap-1.5">
+                                      <div className="font-black text-slate-900 dark:text-white truncate flex-1" title={taskTitle}>
+                                        {taskTitle}
+                                      </div>
+                                      {isTaskSteppingNow && (
+                                        <span className="inline-flex items-center gap-1 text-[10px] font-black text-indigo-600 dark:text-indigo-300 shrink-0">
+                                          <Loader2 size={11} className="animate-spin" />
+                                          Allocating
+                                        </span>
+                                      )}
+                                      {isTaskDone && !isTaskSteppingNow && (
+                                        <span className="inline-flex items-center gap-1 text-[10px] font-black text-emerald-600 dark:text-emerald-400 shrink-0">
+                                          <CheckCircle2 size={11} />
+                                          Done
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                                      {t.scheduleSlotLabel || 'Scheduled'}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}

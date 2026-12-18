@@ -19,6 +19,7 @@ const BYPASS_CACHE_PATTERNS = [
   /\/focus-mode(?:$|\/|\?)/,
   /^\/mobile-collection\//,
   /^\/mobile-deposit\//,
+  /^\/gamification\/bank\/student-transactions\//,
   /^\/quizzes\/[^/]+\/(?:attempt|start|submit|live)/,
   /^\/mock-drives\/[^/]+\/(?:attempt|live)/
 ];

@@ -1,4 +1,6 @@
 const MAX_LABEL_LEN = 50;
+const MAX_SECTION_LEN = 40;
+const MAX_CUSTOM_SECTIONS = 10;
 
 export const getSidebarStorageKey = (user) => {
   if (!user) return 'ssms_sidebar_prefs_guest';
@@ -70,23 +72,57 @@ export const normalizeSidebarPreferences = (raw) => {
     }
   }
 
+  const customSections = Array.isArray(raw.customSections)
+    ? Array.from(
+        new Set(
+          raw.customSections
+            .filter(s => typeof s === 'string' && s.trim().startsWith('custom_'))
+            .map(s => s.trim().slice(0, MAX_SECTION_LEN))
+        )
+      ).slice(0, MAX_CUSTOM_SECTIONS)
+    : [];
+
+  const customSectionNames = {};
+  if (raw.customSectionNames && typeof raw.customSectionNames === 'object' && !Array.isArray(raw.customSectionNames)) {
+    for (const [secKey, nameVal] of Object.entries(raw.customSectionNames)) {
+      if (typeof secKey !== 'string' || typeof nameVal !== 'string') continue;
+      const cleanSec = secKey.trim().slice(0, MAX_SECTION_LEN);
+      const cleanName = nameVal.replace(/\s+/g, ' ').trim().slice(0, MAX_SECTION_LEN);
+      if (cleanSec && cleanName) customSectionNames[cleanSec] = cleanName;
+    }
+  }
+
+  const sectionAssignments = {};
+  if (raw.sectionAssignments && typeof raw.sectionAssignments === 'object' && !Array.isArray(raw.sectionAssignments)) {
+    for (const [pathKey, secKey] of Object.entries(raw.sectionAssignments)) {
+      if (typeof pathKey !== 'string' || !pathKey.startsWith('/') || typeof secKey !== 'string') continue;
+      const cleanSec = secKey.trim().slice(0, MAX_SECTION_LEN);
+      if (cleanSec) sectionAssignments[pathKey] = cleanSec;
+    }
+  }
+
   const orderedPathsBySection = {};
   if (raw.orderedPathsBySection && typeof raw.orderedPathsBySection === 'object' && !Array.isArray(raw.orderedPathsBySection)) {
     for (const [sec, paths] of Object.entries(raw.orderedPathsBySection)) {
       if (typeof sec !== 'string' || !Array.isArray(paths)) continue;
+      const cleanSec = sec.trim().slice(0, MAX_SECTION_LEN);
+      if (!cleanSec) continue;
       const cleanPaths = Array.from(new Set(paths.filter(p => typeof p === 'string' && p.startsWith('/'))));
-      if (cleanPaths.length > 0) orderedPathsBySection[sec] = cleanPaths;
+      if (cleanPaths.length > 0) orderedPathsBySection[cleanSec] = cleanPaths;
     }
   }
 
   const sectionOrder = Array.isArray(raw.sectionOrder)
-    ? Array.from(new Set(raw.sectionOrder.filter(s => typeof s === 'string' && s.trim())))
+    ? Array.from(new Set(raw.sectionOrder.filter(s => typeof s === 'string' && s.trim()).map(s => s.trim().slice(0, MAX_SECTION_LEN))))
     : [];
 
   const isEmpty =
     pinnedPaths.length === 0 &&
     hiddenPaths.length === 0 &&
     Object.keys(customLabels).length === 0 &&
+    customSections.length === 0 &&
+    Object.keys(customSectionNames).length === 0 &&
+    Object.keys(sectionAssignments).length === 0 &&
     Object.keys(orderedPathsBySection).length === 0 &&
     sectionOrder.length === 0;
 
@@ -96,6 +132,9 @@ export const normalizeSidebarPreferences = (raw) => {
     pinnedPaths,
     hiddenPaths,
     customLabels,
+    customSections,
+    customSectionNames,
+    sectionAssignments,
     orderedPathsBySection,
     sectionOrder
   };
@@ -103,20 +142,45 @@ export const normalizeSidebarPreferences = (raw) => {
 
 /**
  * Applies user sidebar customizations (Quick Access pins, hidden buttons, custom labels,
- * per-section button order, and section order) on top of default role sections.
+ * custom sections, renamed sections, cross-section button shifts, per-section button order, and section order).
  */
 export const applySidebarCustomization = (baseSections = [], rawPreferences = null) => {
   const safeBase = Array.isArray(baseSections) ? baseSections : [];
   const prefs = normalizeSidebarPreferences(rawPreferences);
   if (!prefs) return safeBase;
 
+  const baseSectionByKey = new Map();
+  const baseKeys = [];
   const linkByPath = new Map();
+  const allBaseLinksOrdered = [];
+
   for (const sec of safeBase) {
+    if (!sec?.label) continue;
+    baseKeys.push(sec.label);
+    baseSectionByKey.set(sec.label, sec);
     for (const link of sec.links || []) {
       if (link?.path && !linkByPath.has(link.path)) {
-        linkByPath.set(link.path, link);
+        const entry = { link, defaultSection: sec.label };
+        linkByPath.set(link.path, entry);
+        allBaseLinksOrdered.push(entry);
       }
     }
+  }
+
+  const baseKeySet = new Set(baseKeys);
+  const customKeys = prefs.customSections.filter(k => !baseKeySet.has(k));
+  const allSectionKeys = [...baseKeys, ...customKeys];
+  const validSectionSet = new Set(allSectionKeys);
+
+  // Group every link into its assigned section (or default section if not shifted)
+  const linksByTargetSection = new Map(allSectionKeys.map(k => [k, []]));
+  for (const { link, defaultSection } of allBaseLinksOrdered) {
+    const assigned = prefs.sectionAssignments[link.path];
+    const targetKey = assigned && validSectionSet.has(assigned) ? assigned : defaultSection;
+    if (!linksByTargetSection.has(targetKey)) {
+      linksByTargetSection.set(targetKey, []);
+    }
+    linksByTargetSection.get(targetKey).push(link);
   }
 
   const applyLabel = (link) => {
@@ -126,29 +190,29 @@ export const applySidebarCustomization = (baseSections = [], rawPreferences = nu
       : link;
   };
 
-  // Order sections cleanly, appending any newly released sections at the end
-  const secOrderIdx = new Map(prefs.sectionOrder.map((label, idx) => [label, idx]));
-  const orderedSections = [...safeBase].sort((a, b) => {
-    const idxA = secOrderIdx.has(a.label) ? secOrderIdx.get(a.label) : Number.MAX_SAFE_INTEGER;
-    const idxB = secOrderIdx.has(b.label) ? secOrderIdx.get(b.label) : Number.MAX_SAFE_INTEGER;
+  // Order all sections (base + custom), appending newly added sections cleanly
+  const secOrderIdx = new Map(prefs.sectionOrder.map((key, idx) => [key, idx]));
+  const orderedSectionKeys = [...allSectionKeys].sort((a, b) => {
+    const idxA = secOrderIdx.has(a) ? secOrderIdx.get(a) : Number.MAX_SAFE_INTEGER;
+    const idxB = secOrderIdx.has(b) ? secOrderIdx.get(b) : Number.MAX_SAFE_INTEGER;
     if (idxA !== idxB) return idxA - idxB;
-    return safeBase.indexOf(a) - safeBase.indexOf(b);
+    return allSectionKeys.indexOf(a) - allSectionKeys.indexOf(b);
   });
 
   const hiddenSet = new Set(prefs.hiddenPaths);
 
-  const builtSections = orderedSections
-    .map(section => {
-      const baseLinks = section.links || [];
-      const customPathOrder = prefs.orderedPathsBySection[section.label];
-      let orderedLinks = baseLinks;
+  const builtSections = orderedSectionKeys
+    .map(secKey => {
+      const assignedLinks = linksByTargetSection.get(secKey) || [];
+      const customPathOrder = prefs.orderedPathsBySection[secKey];
+      let orderedLinks = assignedLinks;
       if (Array.isArray(customPathOrder) && customPathOrder.length > 0) {
         const orderIdx = new Map(customPathOrder.map((p, i) => [p, i]));
-        orderedLinks = [...baseLinks].sort((a, b) => {
+        orderedLinks = [...assignedLinks].sort((a, b) => {
           const iA = orderIdx.has(a.path) ? orderIdx.get(a.path) : Number.MAX_SAFE_INTEGER;
           const iB = orderIdx.has(b.path) ? orderIdx.get(b.path) : Number.MAX_SAFE_INTEGER;
           if (iA !== iB) return iA - iB;
-          return baseLinks.indexOf(a) - baseLinks.indexOf(b);
+          return assignedLinks.indexOf(a) - assignedLinks.indexOf(b);
         });
       }
 
@@ -157,8 +221,13 @@ export const applySidebarCustomization = (baseSections = [], rawPreferences = nu
         .map(applyLabel);
 
       if (visibleLinks.length === 0) return null;
+      const baseMeta = baseSectionByKey.get(secKey) || {};
+      const displayLabel = prefs.customSectionNames[secKey] || secKey;
       return {
-        ...section,
+        ...baseMeta,
+        sectionKey: secKey,
+        originalLabel: secKey,
+        label: displayLabel,
         links: visibleLinks
       };
     })
@@ -168,13 +237,14 @@ export const applySidebarCustomization = (baseSections = [], rawPreferences = nu
   if (builtSections.length === 0 && safeBase[0]?.links?.length > 0) {
     builtSections.push({
       ...safeBase[0],
+      label: prefs.customSectionNames[safeBase[0].label] || safeBase[0].label,
       links: [applyLabel(safeBase[0].links[0])]
     });
   }
 
   // Build pinned Quick Access section at the top if any pinned paths match valid links
   const pinnedLinks = prefs.pinnedPaths
-    .map(p => linkByPath.get(p))
+    .map(p => linkByPath.get(p)?.link)
     .filter(Boolean)
     .map(link => ({ ...applyLabel(link), isPinnedQuickLink: true }));
 

@@ -126,6 +126,7 @@ const MobileCollectionDashboard = () => {
   const [auditModalRecord, setAuditModalRecord] = useState(null);
   const [kioskData, setKioskData] = useState(null);
   const [kioskActionRowId, setKioskActionRowId] = useState('');
+  const [kioskActionType, setKioskActionType] = useState(''); // 'lock' | 'unlock'
   const [kioskBulkReleasing, setKioskBulkReleasing] = useState(false);
 
   // History tab state
@@ -349,109 +350,169 @@ const MobileCollectionDashboard = () => {
     return map;
   }, [kioskData?.students]);
 
-  const kioskLockedCount = useMemo(
-    () => (kioskData?.students || []).filter((r) => r.isKioskLocked || r.depositStatus === 'DEPOSITED' || r.depositStatus === 'PENDING_RELEASE').length,
-    [kioskData?.students]
-  );
+  const kioskLockedCount = useMemo(() => {
+    const releasedStudentSet = new Set(
+      (liveData?.students || [])
+        .filter((s) => s?.status === 'released_for_break')
+        .map((s) => String(s.studentId))
+    );
+    return (kioskData?.students || []).filter((r) => {
+      if (!r?.studentId || releasedStudentSet.has(String(r.studentId))) return false;
+      const st = String(r.depositStatus || '');
+      if (st === 'RELEASED' || st === 'PENDING_RELEASE' || st === 'EMERGENCY_UNLOCKED') return false;
+      return Boolean(r.isKioskLocked || st === 'DEPOSITED');
+    }).length;
+  }, [kioskData?.students, liveData?.students]);
 
-  const handleRemoteLockKiosk = async (student) => {
+  const handleToggleLockUnlock = async (student, targetAction, hasKioskEnrollment) => {
     if (!student?.studentId || kioskActionRowId) return;
+    const rec = student.record;
+    const isUnlock = targetAction === 'unlock';
     try {
       setKioskActionRowId(String(student.studentId));
-      const { data } = await axios.post(`/mobile-deposit/lock/${student.studentId}`);
-      await fetchLiveDashboard(true);
-      Swal.fire({
-        toast: true,
-        position: 'top-end',
-        icon: 'success',
-        title: data?.message || 'Remote Lock Sent',
-        showConfirmButton: false,
-        timer: 2600
-      });
+      setKioskActionType(isUnlock ? 'unlock' : 'lock');
+
+      if (isUnlock) {
+        if (hasKioskEnrollment) {
+          const { data } = await axios.post(`/mobile-deposit/release/${student.studentId}`);
+          await fetchLiveDashboard(true);
+          Swal.fire({
+            toast: true,
+            position: 'top-end',
+            icon: 'success',
+            title: data?.message || 'Mobile Unlocked & Check-In on Hold',
+            showConfirmButton: false,
+            timer: 2600
+          });
+        } else if (rec?._id) {
+          const { data } = await axios.post('/mobile-collection/release', {
+            batchId,
+            mode: 'lunch_break',
+            recordIds: [rec._id],
+            holdCheckIn: true,
+            note: 'Mobile unlocked — On-Site Check-In placed on Hold'
+          });
+          await fetchLiveDashboard(true);
+          Swal.fire({
+            toast: true,
+            position: 'top-end',
+            icon: 'success',
+            title: data?.message || 'Mobile Released & Check-In on Hold',
+            showConfirmButton: false,
+            timer: 2600
+          });
+        }
+      } else {
+        if (hasKioskEnrollment) {
+          const { data } = await axios.post(`/mobile-deposit/lock/${student.studentId}`);
+          await fetchLiveDashboard(true);
+          Swal.fire({
+            toast: true,
+            position: 'top-end',
+            icon: 'success',
+            title: data?.message || 'Mobile Locked & Check-In Resumed',
+            showConfirmButton: false,
+            timer: 2600
+          });
+        } else if (rec?._id) {
+          const { data } = await axios.post('/mobile-collection/confirm-deposit', {
+            recordId: rec._id
+          });
+          await fetchLiveDashboard(true);
+          Swal.fire({
+            toast: true,
+            position: 'top-end',
+            icon: 'success',
+            title: data?.resumedTimerCount > 0 ? 'Mobile Locked & Check-In Timer Resumed' : 'Mobile Locked / Re-Deposited',
+            showConfirmButton: false,
+            timer: 2600
+          });
+        }
+      }
     } catch (err) {
-      Swal.fire('Lock Failed', err.response?.data?.message || 'Unable to send remote lock command.', 'error');
+      Swal.fire(
+        isUnlock ? 'Unlock Failed' : 'Lock Failed',
+        err.response?.data?.message || `Unable to ${isUnlock ? 'unlock' : 'lock'} device.`,
+        'error'
+      );
     } finally {
       setKioskActionRowId('');
+      setKioskActionType('');
     }
   };
 
-  const handleRemoteReleaseKiosk = async (student) => {
-    if (!student?.studentId || kioskActionRowId) return;
-    try {
-      setKioskActionRowId(String(student.studentId));
-      const { data } = await axios.post(`/mobile-deposit/release/${student.studentId}`);
-      await fetchLiveDashboard(true);
-      Swal.fire({
-        toast: true,
-        position: 'top-end',
-        icon: 'success',
-        title: data?.message || 'Unlock Command Sent',
-        showConfirmButton: false,
-        timer: 2600
-      });
-    } catch (err) {
-      Swal.fire('Unlock Failed', err.response?.data?.message || 'Unable to send remote unlock command.', 'error');
-    } finally {
-      setKioskActionRowId('');
-    }
-  };
+  const handleBulkUnlockAndHold = async (explicitRecordIds = null) => {
+    const targetRecordIds = Array.isArray(explicitRecordIds) && explicitRecordIds.length > 0
+      ? explicitRecordIds
+      : selectedDepositedRecordIds;
+    const isSelected = targetRecordIds.length > 0;
+    const countLabel = isSelected ? targetRecordIds.length : Math.max(counts.deposited, kioskLockedCount);
+    if (!countLabel || releasingLunch || kioskBulkReleasing) return;
 
-  const handleShowOfflinePin = async (student) => {
-    if (!student?.studentId || kioskActionRowId) return;
-    try {
-      setKioskActionRowId(String(student.studentId));
-      const { data } = await axios.get(`/mobile-deposit/offline-pin/${student.studentId}`);
-      await Swal.fire({
-        icon: 'info',
-        title: `Offline Unlock PIN — ${student.name}`,
-        html: `<div class="space-y-2 text-sm">
-          <p class="text-slate-600">Use only if the student's phone has <b>no internet connection</b> to receive the remote unlock.</p>
-          <div style="font-size:32px;font-weight:900;letter-spacing:8px;padding:12px;border-radius:14px;background:#0f172a;color:#34d399;font-family:monospace;">${data.pin}</div>
-          <p class="text-xs text-slate-500">Valid on <b>${data.dateStr}</b> (IST) for Device ID: <code>${data.deviceId}</code></p>
-        </div>`,
-        confirmButtonColor: '#10b981'
-      });
-    } catch (err) {
-      Swal.fire('Offline PIN Unavailable', err.response?.data?.message || 'Device must sync at least once first.', 'error');
-    } finally {
-      setKioskActionRowId('');
-    }
-  };
-
-  const handleRemoteReleaseAllKiosk = async () => {
-    if (!isAdmin || !batchId || kioskBulkReleasing) return;
     const confirm = await Swal.fire({
-      title: `Unlock All Locked Android Phones (${kioskLockedCount})?`,
-      text: 'This sends remote unlock commands to every locked SRSMS Mobile app in this batch.',
-      icon: 'question',
+      title: isSelected
+        ? `Unlock ${countLabel} Selected Mobile(s) & Hold Check-In?`
+        : `Unlock All ${countLabel} Locked Mobile(s) & Hold Check-In?`,
+      text: 'This unlocks the phones and automatically puts active On-Site Check-In on Hold until you click Lock again.',
+      icon: 'warning',
       showCancelButton: true,
-      confirmButtonText: 'Unlock All Phones',
-      confirmButtonColor: '#10b981'
+      confirmButtonText: 'Unlock & Hold Check-In',
+      confirmButtonColor: '#d97706'
     });
     if (!confirm.isConfirmed) return;
+
     try {
-      setKioskBulkReleasing(true);
-      const { data } = await axios.post('/mobile-deposit/release-all', { batchId });
+      setReleasingLunch(true);
+      if (isSelected) {
+        await axios.post('/mobile-collection/release', {
+          batchId,
+          mode: 'lunch_break',
+          recordIds: targetRecordIds,
+          holdCheckIn: true,
+          note: 'Selected mobiles unlocked — On-Site Check-In on Hold'
+        });
+      } else {
+        if (counts.deposited > 0) {
+          await axios.post('/mobile-collection/release', {
+            batchId,
+            mode: 'lunch_break',
+            releaseAllDeposited: true,
+            holdCheckIn: true,
+            note: 'All mobiles unlocked — On-Site Check-In on Hold'
+          });
+        }
+        if (isAdmin && kioskLockedCount > 0) {
+          await axios.post('/mobile-deposit/release-all', { batchId }).catch(() => {});
+        }
+      }
+      setSelectedStudentIds([]);
       await fetchLiveDashboard(true);
-      Swal.fire('Bulk Unlock Queued', data?.message || 'Release commands sent.', 'success');
+      Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon: 'success',
+        title: `Unlocked ${countLabel} mobile(s) & placed Check-In on Hold`,
+        showConfirmButton: false,
+        timer: 2600
+      });
     } catch (err) {
-      Swal.fire('Bulk Unlock Error', err.response?.data?.message || 'Unable to release all devices.', 'error');
+      Swal.fire('Unlock Failed', err.response?.data?.message || 'Unable to unlock devices.', 'error');
     } finally {
-      setKioskBulkReleasing(false);
+      setReleasingLunch(false);
     }
   };
 
   const handleShowAdbSetupGuide = () => {
     Swal.fire({
       title: 'Android Full Kiosk Lock Modes',
-      width: 620,
+      width: 640,
       html: `<div class="text-left text-xs space-y-3 leading-relaxed">
         <div class="p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-950">
-          <b>Option B — Personal Student Phones (No Factory Reset / Regular APK):</b>
-          <br/>Students open <b>SRSMS Mobile</b> &rarr; grant <b>Display Over Other Apps</b> + <b>App Usage Guard</b> once. Tapping <b>Submit &amp; Lock Mobile</b> immediately blocks all other apps, detects switches/reboots, and stays locked until you click <b>Unlock</b> (or read them today's <b>Offline PIN</b>).
+          <b>Option B — Personal Student Phones (Regular APK, No Usage Access Needed):</b>
+          <br/>Students open <b>SRSMS Mobile</b> → grant <b>Display Over Other Apps</b> once. Clicking <b>Unlock</b> unlocks the mobile and automatically holds On-Site Check-In; clicking <b>Lock</b> locks the mobile and resumes Check-In. Default 1-hour Offline Emergency PIN: <code style="font-weight:900;background:#1e293b;color:#fbbf24;padding:2px 6px;border-radius:4px;">06102004</code> (auto re-locks after 1 hour).
         </div>
         <div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-950">
-          <b>Option A — True OS Device Owner (Unbreakable Hardware Lock):</b>
+          <b>True OS Device Owner (Unbreakable Hardware Lock):</b>
           <br/>For college-managed or ADB-enrolled Android phones (after temporarily removing existing accounts), plug in USB and run once:
           <pre style="margin-top:6px;padding:8px;border-radius:8px;background:#0f172a;color:#e2e8f0;overflow-x:auto;">adb shell dpm set-device-owner com.srsms.mobiledeposit/com.srsms.kioskguard.SaruDeviceAdminReceiver</pre>
         </div>
@@ -637,7 +698,7 @@ const MobileCollectionDashboard = () => {
     }
   };
 
-  const handleReleaseForLunch = async (explicitRecordIds = null) => {
+  const handleReleaseForLunch = async (explicitRecordIds = null, defaultHoldCheckIn = false) => {
     const targetRecordIds = Array.isArray(explicitRecordIds) && explicitRecordIds.length > 0
       ? explicitRecordIds
       : selectedDepositedRecordIds;
@@ -647,17 +708,37 @@ const MobileCollectionDashboard = () => {
 
     try {
       const prompt = await Swal.fire({
-        title: isAllHeld ? `Release All ${countLabel} Mobile(s) for Lunch?` : `Release ${countLabel} Selected Mobile(s) for Lunch?`,
-        html: `<p class="text-sm text-slate-600 mb-2">Students will take their mobiles for lunch/break and re-scan the QR to deposit again upon return.<br/><strong class="text-indigo-600">Their ongoing On-Site attendance &amp; workload will continue undisturbed.</strong></p>`,
-        input: 'text',
-        inputLabel: 'Break / Release Note (Optional)',
-        inputValue: 'Lunch Break',
-        icon: 'question',
+        title: defaultHoldCheckIn
+          ? (isAllHeld ? `Hold Check-In & Release All ${countLabel} Mobile(s)?` : `Hold Check-In & Release ${countLabel} Mobile(s)?`)
+          : (isAllHeld ? `Release All ${countLabel} Mobile(s) for Lunch?` : `Release ${countLabel} Selected Mobile(s) for Lunch?`),
+        html: `<div class="text-left text-xs space-y-3">
+          <p class="text-slate-600">Students take their mobiles for lunch/break and submit/scan again upon return.</p>
+          <div class="p-3 rounded-xl border border-amber-200 bg-amber-50/70">
+            <label class="flex items-start gap-2.5 cursor-pointer select-none">
+              <input id="holdCheckInCheckbox" type="checkbox" ${defaultHoldCheckIn ? 'checked' : ''} class="mt-0.5 w-4 h-4 accent-amber-600" />
+              <span>
+                <strong class="block text-slate-900 text-xs">Check-In Hold (Stop On-Site Timer)</strong>
+                <span class="text-[11px] text-slate-600">Pauses student's On-Site check-in &amp; timer immediately. Once they submit &amp; confirm their mobile again, timer continues from the saved point.</span>
+              </span>
+            </label>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-700 mb-1">Break / Release Note (Optional)</label>
+            <input id="releaseNoteInput" type="text" value="Lunch Break" class="swal2-input !m-0 !w-full !text-sm !h-9" />
+          </div>
+        </div>`,
+        icon: defaultHoldCheckIn ? 'warning' : 'question',
         showCancelButton: true,
-        confirmButtonText: 'Release Mobiles for Lunch',
-        confirmButtonColor: '#4f46e5'
+        confirmButtonText: defaultHoldCheckIn ? 'Hold Timer & Release Mobiles' : 'Release Mobiles',
+        confirmButtonColor: defaultHoldCheckIn ? '#d97706' : '#4f46e5',
+        preConfirm: () => ({
+          holdCheckIn: Boolean(document.getElementById('holdCheckInCheckbox')?.checked),
+          note: String(document.getElementById('releaseNoteInput')?.value || '').trim() || 'Lunch Break'
+        })
       });
       if (!prompt.isConfirmed) return;
+
+      const { holdCheckIn, note } = prompt.value || { holdCheckIn: defaultHoldCheckIn, note: 'Lunch Break' };
 
       if (Array.isArray(explicitRecordIds) && explicitRecordIds.length === 1) {
         setReleasingRowId(explicitRecordIds[0]);
@@ -669,15 +750,16 @@ const MobileCollectionDashboard = () => {
         mode: 'lunch_break',
         releaseAllDeposited: isAllHeld,
         ...(isAllHeld ? {} : { recordIds: targetRecordIds }),
-        note: prompt.value || 'Lunch Break'
+        holdCheckIn: Boolean(holdCheckIn),
+        note
       });
       setSelectedStudentIds([]);
       await fetchLiveDashboard(true);
       Swal.fire({
         icon: 'success',
-        title: 'Mobiles Released for Lunch',
-        text: data?.message || 'Students can re-scan the QR code when returning from lunch.',
-        timer: 2600,
+        title: holdCheckIn ? 'Released & Check-In Placed on Hold' : 'Mobiles Released for Lunch',
+        text: data?.message || 'Students can re-submit when returning from break.',
+        timer: 2800,
         showConfirmButton: false
       });
     } catch (err) {
@@ -816,6 +898,37 @@ const MobileCollectionDashboard = () => {
     URL.revokeObjectURL(url);
   };
 
+  const activeOperationLabel = useMemo(() => {
+    if (confirmingBulk) return 'Confirming selected deposits...';
+    if (releasingLunch) return 'Releasing selected mobiles...';
+    if (kioskBulkReleasing) return 'Unlocking batch devices...';
+    if (generatingQr) return 'Generating dynamic QR...';
+    if (togglingSession || togglingBatchPolicy) return 'Saving QR & check-in rule...';
+    if (confirmingRowId) return 'Confirming student deposit...';
+    if (releasingRowId) return 'Releasing student mobile...';
+    if (reviewingId) return 'Updating Admin review...';
+    if (kioskActionRowId) {
+      return kioskActionType === 'lock' ? 'Locking mobile & resuming check-in...' : 'Unlocking mobile & holding check-in...';
+    }
+    if (refreshing || (loading && !liveData)) return 'Syncing live statuses...';
+    return '';
+  }, [
+    confirmingBulk,
+    confirmingRowId,
+    generatingQr,
+    kioskActionRowId,
+    kioskActionType,
+    kioskBulkReleasing,
+    liveData,
+    loading,
+    refreshing,
+    releasingLunch,
+    releasingRowId,
+    reviewingId,
+    togglingBatchPolicy,
+    togglingSession
+  ]);
+
   const studentsList = useMemo(() => liveData?.students || [], [liveData]);
   const counts = (() => {
     const base = liveData?.counts || {
@@ -948,7 +1061,7 @@ const MobileCollectionDashboard = () => {
               )}
             </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-              Dynamic classroom QR, front-bench deposit confirmation before check-in &amp; Admin exceptions.
+              Classroom QR, deposit confirmation &amp; mobile lock release controls.
             </p>
           </div>
         </div>
@@ -956,11 +1069,12 @@ const MobileCollectionDashboard = () => {
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <select
             value={batchId}
+            disabled={refreshing || loading}
             onChange={(e) => {
               setBatchId(e.target.value);
               if (setSelectedBatchId) setSelectedBatchId(e.target.value);
             }}
-            className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 max-w-[230px]"
+            className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 max-w-[230px] disabled:opacity-60"
           >
             {batches.map(b => (
               <option key={b._id} value={b._id}>
@@ -997,11 +1111,12 @@ const MobileCollectionDashboard = () => {
               if (activeTab === 'live') await fetchLiveDashboard(false);
               else await fetchHistory();
             }}
-            disabled={refreshing}
-            className="p-1.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 cursor-pointer"
+            disabled={refreshing || historyLoading}
+            className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 cursor-pointer flex items-center gap-1.5 text-xs font-bold disabled:opacity-60"
             title="Refresh"
           >
-            <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} />
+            <RefreshCw size={13} className={(refreshing || historyLoading) ? 'animate-spin text-emerald-500' : ''} />
+            {(refreshing || historyLoading) && <span className="hidden sm:inline">Syncing...</span>}
           </button>
         </div>
       </div>
@@ -1075,27 +1190,25 @@ const MobileCollectionDashboard = () => {
           <div className="flex items-baseline justify-between gap-2 mt-1">
             <p className="text-xl sm:text-2xl font-black text-rose-600 dark:text-rose-300 leading-none">{counts.notBrought}</p>
             <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-              {counts.notBroughtPending}P • {counts.notBroughtApproved}A
+              {counts.notBroughtPending > 0 ? `${counts.notBroughtPending} pending` : 'Exceptions'}
             </p>
           </div>
         </div>
 
         <div
-          onClick={() => { setActiveTab('live'); setStatusFilter('pending_bench'); }}
+          onClick={() => { setActiveTab('live'); setStatusFilter('not_scanned'); }}
           className={`glass-panel rounded-xl px-3.5 py-2.5 border cursor-pointer transition-all hover:-translate-y-0.5 col-span-2 sm:col-span-1 ${
-            (statusFilter === 'pending_bench' || statusFilter === 'not_scanned') && activeTab === 'live' ? 'ring-2 ring-slate-500 border-slate-400/40' : 'border-slate-200/70 dark:border-white/10'
+            statusFilter === 'not_scanned' && activeTab === 'live' ? 'ring-2 ring-slate-500 border-slate-400/40' : 'border-slate-200/70 dark:border-white/10'
           }`}
         >
           <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            <span>Not at Bench</span>
+            <span>Not Scanned</span>
             <Smartphone size={14} />
           </div>
           <div className="flex items-baseline justify-between gap-2 mt-1">
-            <p className="text-xl sm:text-2xl font-black text-slate-700 dark:text-slate-200 leading-none">{counts.pendingBench ?? counts.notScanned}</p>
+            <p className="text-xl sm:text-2xl font-black text-slate-700 dark:text-slate-200 leading-none">{counts.notScanned}</p>
             <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-              {counts.releasedForBreak > 0
-                ? `${counts.notScanned} scan • ${counts.releasedForBreak} lunch`
-                : 'Not Scanned'}
+              {counts.releasedForBreak > 0 ? `${counts.releasedForBreak} on break` : 'Pending'}
             </p>
           </div>
         </div>
@@ -1129,7 +1242,13 @@ const MobileCollectionDashboard = () => {
             </div>
 
             {!session && !generatingQr ? (
-              <div className="rounded-2xl border-2 border-dashed border-slate-300 dark:border-slate-700 p-5 text-center space-y-2.5 bg-slate-50/60 dark:bg-slate-900/40">
+              <div className="relative rounded-2xl border-2 border-dashed border-slate-300 dark:border-slate-700 p-5 text-center space-y-2.5 bg-slate-50/60 dark:bg-slate-900/40 overflow-hidden">
+                {(refreshing || (loading && !liveData) || togglingBatchPolicy) && (
+                  <div className="absolute inset-0 z-10 bg-white/80 dark:bg-slate-950/80 backdrop-blur-[2px] flex flex-col items-center justify-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300">
+                    <Loader2 size={22} className="animate-spin text-emerald-500" />
+                    <span>{togglingBatchPolicy ? 'Updating check-in lock policy...' : 'Checking daily QR session...'}</span>
+                  </div>
+                )}
                 <div className="w-12 h-12 mx-auto rounded-2xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
                   <QrCode size={24} />
                 </div>
@@ -1152,7 +1271,11 @@ const MobileCollectionDashboard = () => {
                 </button>
                 <label className="mt-2 pt-2.5 border-t border-slate-200/80 dark:border-slate-700/70 flex items-center justify-between text-left text-[11px] cursor-pointer">
                   <span className="font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
-                    {liveData?.batch?.requireMobileCollection ? <Lock size={12} className="text-rose-500 shrink-0" /> : <Unlock size={12} className="text-slate-400 shrink-0" />}
+                    {togglingBatchPolicy
+                      ? <Loader2 size={12} className="animate-spin text-emerald-500 shrink-0" />
+                      : liveData?.batch?.requireMobileCollection
+                        ? <Lock size={12} className="text-rose-500 shrink-0" />
+                        : <Unlock size={12} className="text-slate-400 shrink-0" />}
                     <span>Lock Morning On-Site Check-In Until Deposit</span>
                   </span>
                   <input
@@ -1244,20 +1367,13 @@ const MobileCollectionDashboard = () => {
                   </button>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={handleCopyToken}
-                  disabled={!resolvedScanUrl && !liveData?.qr?.token}
-                  className="w-full py-2 px-3 rounded-xl bg-slate-100 dark:bg-slate-800/80 hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer border border-slate-200 dark:border-slate-700 disabled:opacity-50"
-                >
-                  {copiedToken ? <Check size={13} className="text-emerald-500" /> : <Copy size={13} />}
-                  {copiedToken ? 'Copied Live Scan Link!' : 'Copy Live QR Scan Link (Fallback)'}
-                </button>
-
-                {/* Session Configuration Controls */}
-                <div className="rounded-2xl bg-slate-50/80 dark:bg-slate-900/50 border border-slate-200/80 dark:border-slate-800 p-3.5 space-y-2.5 text-xs">
+                {/* Minimal Session Controls */}
+                <div className="rounded-2xl bg-slate-50/80 dark:bg-slate-900/50 border border-slate-200/80 dark:border-slate-800 p-3 space-y-2.5 text-xs">
                   <div className="flex items-center justify-between">
-                    <span className="font-bold text-slate-700 dark:text-slate-200">QR Rotation Interval</span>
+                    <span className="font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                      QR Rotation
+                      {togglingSession && <Loader2 size={11} className="animate-spin text-indigo-500" />}
+                    </span>
                     <select
                       disabled={!session || togglingSession}
                       value={session?.rotationIntervalSeconds || rotationInterval || 300}
@@ -1269,7 +1385,7 @@ const MobileCollectionDashboard = () => {
                       className="px-2 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-bold text-xs disabled:opacity-60"
                     >
                       {![60, 120, 180, 300, 600, 900, 1800].includes(Number(session?.rotationIntervalSeconds)) && session?.rotationIntervalSeconds && (
-                        <option value={session.rotationIntervalSeconds}>Every {session.rotationIntervalSeconds}s (Legacy)</option>
+                        <option value={session.rotationIntervalSeconds}>Every {session.rotationIntervalSeconds}s</option>
                       )}
                       <option value={60}>Every 1 min</option>
                       <option value={120}>Every 2 min</option>
@@ -1283,47 +1399,25 @@ const MobileCollectionDashboard = () => {
 
                   <label className="flex items-center justify-between cursor-pointer pt-1">
                     <span className="font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
-                      {session?.isEnforced !== false ? <Lock size={13} className="text-rose-500" /> : <Unlock size={13} className="text-slate-400" />}
-                      Block On-Site Check-In Until Confirmed
+                      {(togglingBatchPolicy || togglingSession)
+                        ? <Loader2 size={13} className="animate-spin text-emerald-500" />
+                        : session?.isEnforced !== false
+                          ? <Lock size={13} className="text-rose-500" />
+                          : <Unlock size={13} className="text-slate-400" />}
+                      Require Deposit Before Check-In
                     </span>
                     <input
                       type="checkbox"
-                      disabled={!session || togglingSession}
+                      disabled={!session || togglingSession || togglingBatchPolicy}
                       checked={session?.isEnforced !== false}
-                      onChange={(e) => handleToggleSessionField({ isEnforced: e.target.checked })}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        handleToggleSessionField({ isEnforced: checked });
+                        handleToggleBatchEnforcement(checked);
+                      }}
                       className="w-4 h-4 accent-emerald-600 disabled:opacity-50"
                     />
                   </label>
-
-                  <label className="flex items-center justify-between cursor-pointer">
-                    <span className="font-bold text-slate-700 dark:text-slate-200">
-                      Auto-Enable On-Site Check-In on Confirm
-                    </span>
-                    <input
-                      type="checkbox"
-                      disabled={!session || togglingSession}
-                      checked={session?.autoEnableCheckInOnConfirm !== false}
-                      onChange={(e) => handleToggleSessionField({ autoEnableCheckInOnConfirm: e.target.checked })}
-                      className="w-4 h-4 accent-emerald-600 disabled:opacity-50"
-                    />
-                  </label>
-
-                  <label className="flex items-center justify-between cursor-pointer">
-                    <span className="font-bold text-slate-700 dark:text-slate-200">
-                      Enforce Morning Lock Every Day
-                    </span>
-                    <input
-                      type="checkbox"
-                      disabled={togglingBatchPolicy}
-                      checked={Boolean(liveData?.batch?.requireMobileCollection)}
-                      onChange={(e) => handleToggleBatchEnforcement(e.target.checked)}
-                      className="w-4 h-4 accent-emerald-600 disabled:opacity-50"
-                    />
-                  </label>
-
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed pt-1 border-t border-slate-200/70 dark:border-slate-800">
-                    Security rule: Scanning the QR sets status to <strong>Awaiting Deposit</strong> only. Student On-Site check-in stays blocked on the backend until physical deposit is confirmed.
-                  </p>
                 </div>
               </div>
             )}
@@ -1332,16 +1426,25 @@ const MobileCollectionDashboard = () => {
           {/* Right Panel: Live Verification & Approval Queue */}
           <div className="xl:col-span-8 glass-panel rounded-2xl p-4 border border-slate-200/70 dark:border-white/10 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div>
+              <div className="flex flex-wrap items-center gap-2">
                 <h2 className="font-black text-sm sm:text-base text-slate-900 dark:text-white flex items-center gap-1.5">
                   <ShieldCheck size={16} className="text-emerald-600 dark:text-emerald-400" />
-                  Front-Bench Confirmation &amp; Student Statuses
+                  Student Deposits &amp; Lock Controls
                 </h2>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {isAdmin
-                    ? 'Confirm physical mobile deposits and approve/reject Admin "Mobile Not Brought" requests.'
-                    : 'Mentors confirm physical deposits. "Mobile Not Brought" requires Admin approval.'}
-                </p>
+                <button
+                  type="button"
+                  onClick={handleShowAdbSetupGuide}
+                  className="p-1 rounded-lg text-slate-400 hover:text-indigo-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  title="Android Kiosk Setup Guide"
+                >
+                  <Terminal size={13} />
+                </button>
+                {activeOperationLabel && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 border border-indigo-500/30 text-[10px] font-bold">
+                    <Loader2 size={10} className="animate-spin" />
+                    {activeOperationLabel}
+                  </span>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
@@ -1353,57 +1456,35 @@ const MobileCollectionDashboard = () => {
                     className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black flex items-center gap-1.5 shadow-md cursor-pointer disabled:opacity-60 shrink-0"
                   >
                     {confirmingBulk ? <Loader2 size={13} className="animate-spin" /> : <CheckCircle2 size={13} />}
-                    Confirm Deposit ({selectedNonDepositedIds.length})
+                    Confirm ({selectedNonDepositedIds.length})
                   </button>
                 )}
 
                 {selectedDepositedRecordIds.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => handleReleaseForLunch(selectedDepositedRecordIds)}
+                    onClick={() => handleBulkUnlockAndHold(selectedDepositedRecordIds)}
                     disabled={releasingLunch}
-                    className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black flex items-center gap-1.5 shadow-md cursor-pointer disabled:opacity-60 shrink-0"
+                    className="px-3.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-black flex items-center gap-1.5 shadow-md cursor-pointer disabled:opacity-60 shrink-0"
+                    title="Unlock selected mobiles & automatically put Check-In on Hold"
                   >
-                    {releasingLunch ? <Loader2 size={13} className="animate-spin" /> : <Utensils size={13} />}
-                    Release Selected ({selectedDepositedRecordIds.length})
+                    {releasingLunch ? <Loader2 size={13} className="animate-spin" /> : <Unlock size={13} />}
+                    Unlock Selected ({selectedDepositedRecordIds.length})
                   </button>
                 )}
 
-                {counts.deposited > 0 && selectedDepositedRecordIds.length === 0 && (
+                {(counts.deposited > 0 || kioskLockedCount > 0) && selectedDepositedRecordIds.length === 0 && (
                   <button
                     type="button"
-                    onClick={() => handleReleaseForLunch(null)}
-                    disabled={releasingLunch}
-                    className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black flex items-center gap-1.5 shadow-md cursor-pointer disabled:opacity-60 shrink-0"
-                    title="Release all currently deposited mobiles for lunch/break (students re-scan QR on return; workload continues)"
+                    onClick={() => handleBulkUnlockAndHold(null)}
+                    disabled={releasingLunch || kioskBulkReleasing}
+                    className="px-3.5 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-black flex items-center gap-1.5 shadow-md cursor-pointer disabled:opacity-60 shrink-0"
+                    title="Unlock all locked mobiles & automatically put Check-In on Hold"
                   >
-                    {releasingLunch ? <Loader2 size={13} className="animate-spin" /> : <Utensils size={13} />}
-                    Release for Lunch ({counts.deposited})
+                    {(releasingLunch || kioskBulkReleasing) ? <Loader2 size={13} className="animate-spin" /> : <Unlock size={13} />}
+                    Unlock All ({counts.deposited || kioskLockedCount})
                   </button>
                 )}
-
-                {isAdmin && kioskLockedCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleRemoteReleaseAllKiosk}
-                    disabled={kioskBulkReleasing}
-                    className="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-black flex items-center gap-1.5 shadow-md cursor-pointer disabled:opacity-60 shrink-0"
-                    title="Send remote unlock to all locked Android apps in this batch"
-                  >
-                    {kioskBulkReleasing ? <Loader2 size={13} className="animate-spin" /> : <Unlock size={13} />}
-                    Unlock All Apps ({kioskLockedCount})
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={handleShowAdbSetupGuide}
-                  className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0 border border-slate-200 dark:border-slate-700"
-                  title="View Android Hybrid & Device Owner kiosk setup guide"
-                >
-                  <Terminal size={13} />
-                  Kiosk Guide
-                </button>
               </div>
             </div>
 
@@ -1412,10 +1493,9 @@ const MobileCollectionDashboard = () => {
               <div className="flex flex-wrap items-center gap-1">
                 {[
                   { id: 'all', label: `All (${counts.totalStudents})` },
-                  { id: 'pending_bench', label: `Not at Bench (${counts.pendingBench ?? counts.notScanned})` },
-                  { id: 'awaiting_deposit', label: `Awaiting (${counts.awaitingDeposit})` },
                   { id: 'deposited', label: `Deposited (${counts.deposited})` },
-                  { id: 'released_for_break', label: `Lunch Released (${counts.releasedForBreak || 0})`, highlight: (counts.releasedForBreak || 0) > 0 },
+                  { id: 'awaiting_deposit', label: `Awaiting (${counts.awaitingDeposit})` },
+                  { id: 'released_for_break', label: `Released (${counts.releasedForBreak || 0})`, highlight: (counts.releasedForBreak || 0) > 0 },
                   { id: 'not_brought', label: `Not Brought (${counts.notBrought})` },
                   { id: 'not_scanned', label: `Not Scanned (${counts.notScanned})` }
                 ].map(tab => (
@@ -1453,14 +1533,16 @@ const MobileCollectionDashboard = () => {
 
             {/* Internal Scroller Roster Table with Internal Loader */}
             <div className="relative rounded-2xl border border-slate-200/80 dark:border-slate-800 overflow-hidden">
-              {(refreshing || (loading && !liveData) || confirmingBulk || releasingLunch) && (
+              {(refreshing || (loading && !liveData) || confirmingBulk || releasingLunch || kioskBulkReleasing) && (
                 <div className="absolute inset-0 z-20 bg-white/75 dark:bg-slate-900/80 backdrop-blur-[2px] flex flex-col items-center justify-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300">
                   <Loader2 size={24} className="animate-spin text-emerald-500" />
                   <span>
                     {confirmingBulk
                       ? 'Confirming selected deposits...'
                       : releasingLunch
-                      ? 'Releasing mobiles for lunch...'
+                      ? 'Releasing selected mobiles...'
+                      : kioskBulkReleasing
+                      ? 'Sending remote unlock to all locked phones...'
                       : 'Loading student statuses...'}
                   </span>
                 </div>
@@ -1499,10 +1581,24 @@ const MobileCollectionDashboard = () => {
                     const StatusIcon = meta.icon;
                     const rec = s.record;
                     const kiosk = kioskByStudentMap.get(String(s.studentId)) || null;
+                    const isEmergencyUnlockedNow = Boolean(
+                      kiosk?.depositStatus === 'EMERGENCY_UNLOCKED' &&
+                      kiosk?.emergencyUnlockUntil &&
+                      new Date(kiosk.emergencyUnlockUntil).getTime() > Date.now()
+                    );
+                    const emergencyRemainingMins = isEmergencyUnlockedNow
+                      ? Math.max(1, Math.ceil((new Date(kiosk.emergencyUnlockUntil).getTime() - Date.now()) / 60000))
+                      : 0;
+                    const isPendingReleaseNow = kiosk?.depositStatus === 'PENDING_RELEASE';
+                    const isReleasedOrUnlocking = Boolean(
+                      s.status === 'released_for_break' ||
+                      kiosk?.depositStatus === 'RELEASED' ||
+                      isPendingReleaseNow ||
+                      isEmergencyUnlockedNow
+                    );
                     const isKioskLockedNow = Boolean(
-                      kiosk?.isKioskLocked ||
-                      kiosk?.depositStatus === 'DEPOSITED' ||
-                      kiosk?.depositStatus === 'PENDING_RELEASE'
+                      !isReleasedOrUnlocking &&
+                      (kiosk?.isKioskLocked || kiosk?.depositStatus === 'DEPOSITED')
                     );
                     const hasKioskEnrollment =
                       kiosk?.deviceEnrollmentStatus === 'DEVICE_OWNER_ENROLLED' ||
@@ -1551,47 +1647,47 @@ const MobileCollectionDashboard = () => {
                           </div>
                         </td>
                         <td className="py-3 px-3 align-top space-y-1">
-                          <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-black border ${meta.badgeClass}`}>
-                            <StatusIcon size={12} />
-                            {meta.label}
-                          </span>
-                          {(depositRounds > 0 || isRedepositAwaiting) && (
-                            <span className="inline-block ml-1 px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 text-[10px] font-bold">
-                              {isRedepositAwaiting
-                                ? `Re-Deposit #${nextRoundNum}`
-                                : depositRounds > 1
-                                  ? `Round #${depositRounds} (Re-Deposited)`
-                                  : 'Round #1 (Morning)'}
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-black border ${meta.badgeClass}`}>
+                              <StatusIcon size={12} />
+                              {meta.label}
+                            </span>
+                            {(depositRounds > 1 || isRedepositAwaiting) && (
+                              <span className="px-1.5 py-0.5 rounded bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 text-[10px] font-bold">
+                                #{isRedepositAwaiting ? nextRoundNum : depositRounds}
+                              </span>
+                            )}
+                          </div>
+                          {rec?.deviceTag && (
+                            <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                              {rec.deviceTag}
+                            </p>
+                          )}
+                          {rec?.checkInOnHold && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/20 text-amber-800 dark:text-amber-300 text-[10px] font-black border border-amber-500/40">
+                              <Pause size={10} /> Check-In On Hold
                             </span>
                           )}
-                          {rec?.deviceTag && (
-                            <p className="text-[11px] font-mono text-indigo-600 dark:text-indigo-300">
-                              Slot/Tag: {rec.deviceTag}
-                            </p>
-                          )}
-                          {rec?.returnedAt && (
-                            <p className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
-                              {s.status === 'released_for_break' ? 'Lunch Release @' : 'Returned @'} {formatISTTime(rec.returnedAt)}
-                            </p>
-                          )}
-                          {kiosk && hasKioskEnrollment && (
+                          {kiosk && hasKioskEnrollment && (isKioskLockedNow || isPendingReleaseNow || isEmergencyUnlockedNow || Number(kiosk.tamperCount || 0) > 0) && (
                             <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold ${
-                                isKioskLockedNow
-                                  ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30'
-                                  : 'bg-teal-500/10 text-teal-700 dark:text-teal-300 border border-teal-500/25'
-                              }`}>
-                                {isKioskLockedNow ? <Lock size={10} /> : <Unlock size={10} />}
-                                {isKioskLockedNow
-                                  ? (kiosk.depositStatus === 'PENDING_RELEASE' ? 'Unlock Queued' : 'Phone Locked')
-                                  : 'App Unlocked'}
-                                {' • '}
-                                {kiosk.deviceEnrollmentStatus === 'DEVICE_OWNER_ENROLLED' ? 'Device Owner' : 'Hybrid Guard'}
-                              </span>
+                              {(isKioskLockedNow || isPendingReleaseNow || isEmergencyUnlockedNow) && (
+                                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold ${
+                                  isKioskLockedNow
+                                    ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30'
+                                    : 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/35'
+                                }`}>
+                                  {isKioskLockedNow ? <Lock size={10} /> : <Unlock size={10} />}
+                                  {isKioskLockedNow
+                                    ? 'Phone Locked'
+                                    : isPendingReleaseNow
+                                    ? 'Unlocked (Syncing)'
+                                    : `1h Unlock (${emergencyRemainingMins}m)`}
+                                </span>
+                              )}
                               {Number(kiosk.tamperCount || 0) > 0 && (
                                 <span
                                   className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/20 text-amber-800 dark:text-amber-300 text-[10px] font-black border border-amber-500/40"
-                                  title={kiosk.lastTamperReason || 'App switch / overlay tamper detected'}
+                                  title={kiosk.lastTamperReason || 'Tamper detected'}
                                 >
                                   <AlertTriangle size={10} />
                                   Tamper x{kiosk.tamperCount}
@@ -1599,21 +1695,13 @@ const MobileCollectionDashboard = () => {
                               )}
                             </div>
                           )}
-                          {s.isCheckedInActive ? (
-                            <span className="inline-block px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
-                              Checked-In Live
-                            </span>
-                          ) : (s.status === 'deposited' || s.status === 'not_brought_approved' || rec?.initialCheckInGranted) ? (
-                            <span className="inline-block px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
-                              {s.status === 'released_for_break' || isRedepositAwaiting
-                                ? 'Morning Check-In Active'
-                                : 'Check-In Enabled'}
-                            </span>
-                          ) : session?.isEnforced !== false ? (
+                          {!s.isCheckedInActive &&
+                            !(s.status === 'deposited' || s.status === 'not_brought_approved' || rec?.initialCheckInGranted) &&
+                            session?.isEnforced !== false && (
                             <span className="inline-block px-2 py-0.5 rounded bg-slate-500/10 text-slate-500 dark:text-slate-400 text-[10px] font-bold">
                               Check-In Blocked
                             </span>
-                          ) : null}
+                          )}
                         </td>
                         <td className="py-3 px-3 align-top text-[11px] text-slate-600 dark:text-slate-300 space-y-1">
                           {rec?.scannedAt && (
@@ -1666,21 +1754,8 @@ const MobileCollectionDashboard = () => {
                               </button>
                             )}
 
-                            {/* Desk Confirm re-deposit when student comes back from lunch */}
-                            {s.status === 'released_for_break' && (
-                              <button
-                                type="button"
-                                onClick={() => handleConfirmSingle(s)}
-                                disabled={confirmingRowId === s.studentId}
-                                className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-emerald-600 text-white font-black text-[11px] flex items-center gap-1 cursor-pointer disabled:opacity-60 transition-colors"
-                              >
-                                {confirmingRowId === s.studentId ? <Loader2 size={12} className="animate-spin" /> : <CheckCircle2 size={12} />}
-                                {confirmingRowId === s.studentId ? 'Confirming...' : `Confirm Re-Deposit #${nextRoundNum}`}
-                              </button>
-                            )}
-
-                            {/* Walk-up direct confirm for Not Scanned */}
-                            {s.status === 'not_scanned' && (
+                            {/* Walk-up direct confirm for Not Scanned (only if no kiosk lock/unlock flow applies) */}
+                            {s.status === 'not_scanned' && !hasKioskEnrollment && (
                               <button
                                 type="button"
                                 onClick={() => handleConfirmSingle(s)}
@@ -1722,33 +1797,40 @@ const MobileCollectionDashboard = () => {
                               )
                             )}
 
-                            {/* Release for Lunch OR Final Return */}
-                            {s.status === 'deposited' && rec && (
-                              <>
+                            {/* Single Unified Lock / Unlock Toggle (Unlock auto-holds Check-In; Lock resumes Check-In) */}
+                            {(() => {
+                              const isLockedState = Boolean(!isReleasedOrUnlocking && (isKioskLockedNow || s.status === 'deposited'));
+                              const canToggle = Boolean(isLockedState || hasKioskEnrollment || isReleasedOrUnlocking);
+                              if (!canToggle) return null;
+                              const isBusy = kioskActionRowId === String(s.studentId);
+                              return isLockedState ? (
                                 <button
                                   type="button"
-                                  onClick={() => handleReleaseForLunch([rec._id])}
-                                  disabled={releasingRowId === rec._id || returningRowId === rec._id}
-                                  className="px-2.5 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-600 hover:text-white text-indigo-700 dark:text-indigo-300 font-bold text-[11px] flex items-center gap-1 cursor-pointer disabled:opacity-60 border border-indigo-200 dark:border-indigo-700/60 transition-colors"
-                                  title="Release mobile for lunch break (re-deposit on return)"
+                                  onClick={() => handleToggleLockUnlock(s, 'unlock', hasKioskEnrollment)}
+                                  disabled={isBusy}
+                                  className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white font-black text-[11px] flex items-center gap-1 cursor-pointer disabled:opacity-60 transition-colors"
+                                  title="Unlock mobile & automatically place Check-In on Hold"
                                 >
-                                  {releasingRowId === rec._id ? <Loader2 size={12} className="animate-spin" /> : <Utensils size={12} />}
-                                  {releasingRowId === rec._id ? 'Releasing...' : 'Lunch Release'}
+                                  {isBusy && kioskActionType === 'unlock'
+                                    ? <Loader2 size={12} className="animate-spin" />
+                                    : <Unlock size={12} />}
+                                  {isBusy && kioskActionType === 'unlock' ? 'Unlocking...' : 'Unlock'}
                                 </button>
-                                {!rec.returnedAt && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleMarkReturned([rec._id])}
-                                    disabled={returningRowId === rec._id || releasingRowId === rec._id}
-                                    className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-700 hover:text-white text-slate-700 dark:text-slate-200 font-bold text-[11px] flex items-center gap-1 cursor-pointer disabled:opacity-60 border border-slate-200 dark:border-slate-700 transition-colors"
-                                    title="Final end-of-day return"
-                                  >
-                                    {returningRowId === rec._id ? <Loader2 size={12} className="animate-spin" /> : <Undo2 size={12} />}
-                                    {returningRowId === rec._id ? 'Returning...' : 'Return Mobile'}
-                                  </button>
-                                )}
-                              </>
-                            )}
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleLockUnlock(s, 'lock', hasKioskEnrollment)}
+                                  disabled={isBusy}
+                                  className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-black text-[11px] flex items-center gap-1 cursor-pointer disabled:opacity-60 transition-colors"
+                                  title="Lock mobile & resume Check-In"
+                                >
+                                  {isBusy && kioskActionType === 'lock'
+                                    ? <Loader2 size={12} className="animate-spin" />
+                                    : <Lock size={12} />}
+                                  {isBusy && kioskActionType === 'lock' ? 'Locking...' : 'Lock'}
+                                </button>
+                              );
+                            })()}
 
                             {rec && (
                               <button
@@ -1759,43 +1841,6 @@ const MobileCollectionDashboard = () => {
                               >
                                 <Eye size={13} />
                               </button>
-                            )}
-
-                            {hasKioskEnrollment && (
-                              isKioskLockedNow ? (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleRemoteReleaseKiosk(s)}
-                                    disabled={kioskActionRowId === String(s.studentId)}
-                                    className="px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white font-black text-[11px] flex items-center gap-1 cursor-pointer disabled:opacity-60"
-                                    title="Release & unlock student's locked SRSMS mobile app"
-                                  >
-                                    {kioskActionRowId === String(s.studentId) ? <Loader2 size={12} className="animate-spin" /> : <Unlock size={12} />}
-                                    Unlock
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleShowOfflinePin(s)}
-                                    disabled={kioskActionRowId === String(s.studentId)}
-                                    className="px-2 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500 hover:text-white text-amber-700 dark:text-amber-300 border border-amber-500/35 font-bold text-[11px] flex items-center gap-1 cursor-pointer disabled:opacity-60 transition-colors"
-                                    title="Show 6-digit Offline Emergency Unlock PIN"
-                                  >
-                                    <KeyRound size={12} /> PIN
-                                  </button>
-                                </>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => handleRemoteLockKiosk(s)}
-                                  disabled={kioskActionRowId === String(s.studentId)}
-                                  className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-black text-[11px] flex items-center gap-1 cursor-pointer disabled:opacity-60"
-                                  title="Remotely lock student's SRSMS Android phone"
-                                >
-                                  {kioskActionRowId === String(s.studentId) ? <Loader2 size={12} className="animate-spin" /> : <Lock size={12} />}
-                                  Lock
-                                </button>
-                              )
                             )}
                           </div>
                         </td>
@@ -1873,13 +1918,14 @@ const MobileCollectionDashboard = () => {
             </div>
           )}
 
-          {historyLoading ? (
-            <div className="py-12 flex items-center justify-center">
-              <Loader2 size={24} className="animate-spin text-emerald-500" />
-            </div>
-          ) : (
-            <div className="overflow-x-auto rounded-2xl border border-slate-200/80 dark:border-slate-800">
-              <table className="w-full text-left border-collapse text-xs">
+          <div className="relative overflow-x-auto rounded-2xl border border-slate-200/80 dark:border-slate-800">
+            {historyLoading && (
+              <div className="absolute inset-0 z-20 bg-white/75 dark:bg-slate-900/80 backdrop-blur-[2px] flex flex-col items-center justify-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300">
+                <Loader2 size={24} className="animate-spin text-emerald-500" />
+                <span>Loading mobile collection history...</span>
+              </div>
+            )}
+            <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="bg-slate-50 dark:bg-slate-900/70 border-b border-slate-200 dark:border-slate-800 text-[11px] font-black uppercase tracking-wider text-slate-500">
                     <th className="py-3 px-3">Date</th>
@@ -1967,8 +2013,7 @@ const MobileCollectionDashboard = () => {
                   })}
                 </tbody>
               </table>
-            </div>
-          )}
+          </div>
         </div>
       )}
 

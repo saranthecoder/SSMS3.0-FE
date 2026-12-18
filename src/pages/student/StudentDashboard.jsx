@@ -110,7 +110,7 @@ const format12HourDateTime = (dateString) => {
 const StudentDashboard = () => {
   const { user, updateUser, socket, customPanelName, customPanelSubheading } = useAuth();
   const { 
-    sessionActive, startSession, endSession, sessionSeconds, onsiteSeconds, wfhSeconds, currentAccessType, checkInAccess: contextCheckInAccess, attendanceLimits, syncAttendanceSession, formatTime, isCheckingIn, activeLeaveStatus, isSyncing, attendanceSynced,
+    sessionActive, sessionOnHold, sessionHoldReason, startSession, endSession, sessionSeconds, onsiteSeconds, wfhSeconds, currentAccessType, checkInAccess: contextCheckInAccess, attendanceLimits, syncAttendanceSession, formatTime, isCheckingIn, activeLeaveStatus, isSyncing, attendanceSynced,
     themeColor, activeTheme, userCoins, gamificationData, fetchCounts
   } = useOutletContext();
   const [analytics, setAnalytics] = useState(() => {
@@ -1128,7 +1128,11 @@ const StudentDashboard = () => {
               <div>
                 <p className={`text-xs mb-1 flex items-center gap-1.5 ${themeColor === 'Emerald' ? 'text-emerald-100' : 'text-primary-100'}`}>
                   {(sessionActive ? currentAccessType : (checkInAccess.accessType || currentAccessType)) === 'wfh' ? <Home size={12} className="shrink-0 text-sky-200" /> : <Building2 size={12} className="shrink-0 text-emerald-200" />}
-                  <span>Active Timer ({(sessionActive ? currentAccessType : (checkInAccess.accessType || currentAccessType)) === 'wfh' ? 'WFH' : 'On-Site'})</span>
+                  <span>
+                    {(sessionOnHold || checkInAccess?.mobileCollection?.checkInOnHold) && (checkInAccess.accessType || currentAccessType) !== 'wfh'
+                      ? 'Timer Paused (Check-In On Hold)'
+                      : `Active Timer (${(sessionActive ? currentAccessType : (checkInAccess.accessType || currentAccessType)) === 'wfh' ? 'WFH' : 'On-Site'})`}
+                  </span>
                 </p>
                 <p className="font-mono font-bold text-2xl">{formatTime(sessionSeconds)}</p>
               </div>
@@ -1142,6 +1146,19 @@ const StudentDashboard = () => {
                     {isCheckingIn ? <Loader2 size={16} className="animate-spin" /> : <Square size={16} fill="currentColor" />} 
                     Check Out
                   </button>
+                ) : (sessionOnHold || checkInAccess?.mobileCollection?.checkInOnHold) && (checkInAccess.accessType || currentAccessType) !== 'wfh' ? (
+                  <div className="flex flex-col items-end">
+                    <span className="text-[11px] font-bold text-amber-200 mb-1.5 max-w-[260px] text-right">
+                      {sessionHoldReason || checkInAccess?.mobileCollection?.checkInHoldReason || 'Mobile released — timer stopped until mobile is submitted & confirmed again.'}
+                    </span>
+                    <Link
+                      to="/student/mobile-collection"
+                      className="bg-amber-400 hover:bg-amber-300 text-slate-950 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-black flex items-center gap-2 shadow-lg transition-all"
+                    >
+                      <Smartphone size={15} />
+                      Check-In On Hold • Submit Mobile to Resume
+                    </Link>
+                  </div>
                 ) : checkInAccess?.tempAccess?.active && checkInAccess?.tempAccess?.withoutCheckIn ? (
                   <div className="flex flex-col items-end">
                     <span className="text-[11px] font-bold text-sky-100 mb-1.5 max-w-[240px] text-right">

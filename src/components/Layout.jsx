@@ -845,6 +845,8 @@ const Layout = () => {
       return false;
     }
   });
+  const [sessionOnHold, setSessionOnHold] = useState(false);
+  const [sessionHoldReason, setSessionHoldReason] = useState('');
 
   useEffect(() => {
     setStudentSessionCheckedIn(Boolean(user?.role === 'student' && sessionActive));
@@ -1636,6 +1638,8 @@ const Layout = () => {
             mode: activeMode
           };
           setSessionActive(true);
+          setSessionOnHold(false);
+          setSessionHoldReason('');
           setAttendanceId(activeRecord._id);
           attendanceIdRef.current = activeRecord._id;
           localStorage.setItem('sessionActive', 'true');
@@ -1643,6 +1647,16 @@ const Layout = () => {
         } else {
           activeAnchorRef.current = null;
           setSessionActive(false);
+          const recOnHold = Boolean(
+            (primaryRecord.isOnHold && primaryRecord.accessType !== 'wfh') ||
+            (resolvedAccess?.mobileCollection?.checkInOnHold && resolvedAccess?.accessType !== 'wfh')
+          );
+          setSessionOnHold(recOnHold);
+          setSessionHoldReason(
+            recOnHold
+              ? (primaryRecord.holdReason || resolvedAccess?.mobileCollection?.checkInHoldReason || 'Mobile released — timer paused until re-deposit')
+              : ''
+          );
           setAttendanceId(null);
           attendanceIdRef.current = null;
           localStorage.removeItem('sessionActive');
@@ -1693,6 +1707,9 @@ const Layout = () => {
       } else {
         activeAnchorRef.current = null;
         setSessionActive(false);
+        const mobHold = Boolean(resolvedAccess?.mobileCollection?.checkInOnHold && resolvedAccess?.accessType !== 'wfh');
+        setSessionOnHold(mobHold);
+        setSessionHoldReason(mobHold ? (resolvedAccess?.mobileCollection?.checkInHoldReason || '') : '');
         setAttendanceId(null);
         attendanceIdRef.current = null;
         localStorage.removeItem('sessionActive');
@@ -2342,13 +2359,27 @@ const Layout = () => {
     };
     const handleMobileCollectionUpdated = (payload) => {
       syncAttendanceSession();
-      if (user?.role === 'student' && (payload?.action === 'deposit_confirmed' || payload?.action === 'not_brought_approved')) {
+      if (user?.role === 'student' && payload?.action === 'mobile_released_checkin_hold') {
+        playNotifSound('announcement');
+        showGlossyNotification({
+          typeLabel: 'On-Site Check-In On Hold',
+          title: 'Timer Paused — Mobile Released',
+          subtitle: 'Re-submit Mobile to Resume',
+          text: 'Your mobile was released with Check-In Hold. Your On-Site timer is paused and will resume from this point once you submit & confirm your mobile again.',
+          iconLetter: '⏸️',
+          gradient: 'linear-gradient(135deg, #d97706, #ea580c)',
+          actionText: 'Open Mobile Panel',
+          route: '/student/mobile-collection'
+        });
+      } else if (user?.role === 'student' && (payload?.action === 'deposit_confirmed' || payload?.action === 'not_brought_approved')) {
         playNotifSound('task_graded');
         showGlossyNotification({
           typeLabel: 'Mobile Collection Verified',
-          title: 'Daily Check-In Unlocked!',
+          title: payload?.timerResumed ? 'On-Site Timer Resumed!' : 'Daily Check-In Unlocked!',
           subtitle: payload?.action === 'not_brought_approved' ? 'Admin Approved Exemption' : 'Physical Deposit Confirmed',
-          text: 'Your mobile submission is verified. You can now click Check In on your Student Dashboard.',
+          text: payload?.timerResumed
+            ? 'Mobile re-deposit confirmed! Your On-Site check-in timer has resumed from where it stopped.'
+            : 'Your mobile submission is verified. You can now click Check In on your Student Dashboard.',
           iconLetter: '📱',
           gradient: 'linear-gradient(135deg, #10b981, #0d9488)',
           actionText: 'Go to Dashboard',
@@ -2394,6 +2425,7 @@ const Layout = () => {
     socket.on('daily-workload-updated', handleCheckInAccessUpdated);
     socket.on('attendance_policy_updated', handleCheckInAccessUpdated);
     socket.on('attendance_updated', handleCheckInAccessUpdated);
+    socket.on('attendance-updated', handleCheckInAccessUpdated);
     socket.on('clusters_updated', handleClustersUpdated);
     socket.on('temp-access-updated', handleTempAccessUpdated);
 
@@ -2478,6 +2510,7 @@ const Layout = () => {
       socket.off('daily-workload-updated', handleCheckInAccessUpdated);
       socket.off('attendance_policy_updated', handleCheckInAccessUpdated);
       socket.off('attendance_updated', handleCheckInAccessUpdated);
+      socket.off('attendance-updated', handleCheckInAccessUpdated);
       socket.off('clusters_updated', handleClustersUpdated);
       socket.off('temp-access-updated', handleTempAccessUpdated);
     };
@@ -2788,6 +2821,12 @@ const Layout = () => {
   const handleSaveSidebarPreferences = useCallback(async (nextPrefs) => {
     saveLocalSidebarPreferences(user, nextPrefs);
     setLocalSidebarPrefs(nextPrefs);
+    if (nextPrefs?.customSections?.length) {
+      for (const secKey of nextPrefs.customSections) {
+        const displayName = nextPrefs.customSectionNames?.[secKey] || secKey;
+        if (displayName) openSection(displayName);
+      }
+    }
     if (user && updateUser) {
       updateUser({ ...user, sidebarPreferences: nextPrefs });
     }
@@ -3324,6 +3363,16 @@ const Layout = () => {
                 <span>{formatTime(sessionSeconds)}</span>
               </div>
             )}
+            {user?.role === 'student' && !sessionActive && sessionOnHold && (
+              <div
+                className="hidden sm:flex items-center gap-1.5 bg-amber-500/15 text-amber-600 dark:text-amber-300 px-3 py-1.5 rounded-full text-xs font-black border border-amber-500/35 shrink-0"
+                title={sessionHoldReason || 'Check-In on Hold — submit & confirm your mobile to resume timer'}
+              >
+                <Clock size={15} />
+                <span>{formatTime(sessionSeconds)}</span>
+                <span className="px-1.5 py-0.2 rounded bg-amber-500 text-slate-950 text-[9px] font-black uppercase">HOLD</span>
+              </div>
+            )}
 
             {/* Student Coins Display */}
             {user?.role === 'student' && (
@@ -3840,7 +3889,7 @@ const Layout = () => {
                 <Outlet
                   key={internalReloadNonce}
                   context={{ 
-                  sessionActive, startSession, endSession, sessionSeconds, onsiteSeconds, wfhSeconds, currentAccessType, checkInAccess, attendanceLimits, syncAttendanceSession, formatTime, isCheckingIn, activeLeaveStatus, isSyncing, attendanceSynced,
+                  sessionActive, sessionOnHold, sessionHoldReason, startSession, endSession, sessionSeconds, onsiteSeconds, wfhSeconds, currentAccessType, checkInAccess, attendanceLimits, syncAttendanceSession, formatTime, isCheckingIn, activeLeaveStatus, isSyncing, attendanceSynced,
                   themeColor, activeTheme: themes.find(t => t.name === themeColor) || themes[0],
                   userCoins, gamificationData, fetchCounts, showGlossyNotification, handleInternalPageReload
                 }} />

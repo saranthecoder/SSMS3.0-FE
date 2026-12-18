@@ -19,7 +19,10 @@ import {
   Gift,
   Users,
   Snowflake,
-  Unlock
+  Unlock,
+  History,
+  X,
+  Loader2
 } from 'lucide-react';
 import GoldCoinIcon from './GoldCoinIcon';
 import { useAuth } from '../context/AuthContext';
@@ -53,9 +56,10 @@ const CATEGORY_LABELS = {
 const REWARD_PRESETS = [250, 500, 1000, 2500, 5000];
 
 const SRBankPanel = ({ mode = 'student', onBalanceChanged }) => {
-  const { user, socket } = useAuth();
+  const { user, socket, selectedBatchId, activeBatch } = useAuth();
   const isTreasury = mode === 'treasury';
   const isAdmin = user?.role === 'admin';
+  const scopedBatchId = selectedBatchId || activeBatch?._id || '';
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -111,7 +115,7 @@ const SRBankPanel = ({ mode = 'student', onBalanceChanged }) => {
   const [treasuryStudents, setTreasuryStudents] = useState([]);
   const [rewardStudentsLoading, setRewardStudentsLoading] = useState(false);
   const [rewardStudentsError, setRewardStudentsError] = useState('');
-  const [rewardBatchFilter, setRewardBatchFilter] = useState('all');
+  const [rewardBatchFilter, setRewardBatchFilter] = useState(() => scopedBatchId || 'all');
   const [rewardClusterFilter, setRewardClusterFilter] = useState('all');
   const [freezeFilter, setFreezeFilter] = useState('all'); // 'all' | 'active' | 'frozen'
   const [rewardSearch, setRewardSearch] = useState('');
@@ -120,6 +124,17 @@ const SRBankPanel = ({ mode = 'student', onBalanceChanged }) => {
   const [rewardReason, setRewardReason] = useState('');
   const [rewardSending, setRewardSending] = useState(false);
   const [freezeBusy, setFreezeBusy] = useState(false);
+
+  // Student individual transactions modal state
+  const [txnModalOpen, setTxnModalOpen] = useState(false);
+  const [txnModalStudent, setTxnModalStudent] = useState(null);
+  const [txnModalLoading, setTxnModalLoading] = useState(false);
+  const [txnModalError, setTxnModalError] = useState('');
+  const [txnModalData, setTxnModalData] = useState(null);
+  const [txnModalDirFilter, setTxnModalDirFilter] = useState('all');
+  const [txnModalSearch, setTxnModalSearch] = useState('');
+
+  const effectiveBatchFilter = scopedBatchId || rewardBatchFilter;
 
   const fetchBankData = async () => {
     try {
@@ -150,12 +165,13 @@ const SRBankPanel = ({ mode = 'student', onBalanceChanged }) => {
     }
   };
 
-  const fetchTreasuryStudents = async (targetBatchId = rewardBatchFilter) => {
+  const fetchTreasuryStudents = async (targetBatchId = effectiveBatchFilter) => {
     if (!isTreasury) return;
     try {
       setRewardStudentsLoading(true);
       setRewardStudentsError('');
-      const params = targetBatchId && targetBatchId !== 'all' ? { batchId: targetBatchId } : {};
+      const resolvedBatch = scopedBatchId || targetBatchId;
+      const params = resolvedBatch && resolvedBatch !== 'all' ? { batchId: resolvedBatch } : {};
       const { data } = await axios.get('/gamification/bank/treasury-students', { params });
       setTreasuryBatches(Array.isArray(data?.batches) ? data.batches : []);
       setTreasuryStudents(Array.isArray(data?.students) ? data.students : []);
@@ -182,9 +198,17 @@ const SRBankPanel = ({ mode = 'student', onBalanceChanged }) => {
   }, [socket, isTreasury]);
 
   useEffect(() => {
+    if (scopedBatchId) {
+      setRewardBatchFilter(scopedBatchId);
+      setRewardClusterFilter('all');
+      setSelectedRewardIds([]);
+    }
+  }, [scopedBatchId]);
+
+  useEffect(() => {
     if (!isTreasury) return;
-    fetchTreasuryStudents(rewardBatchFilter);
-  }, [isTreasury, rewardBatchFilter]);
+    fetchTreasuryStudents(effectiveBatchFilter);
+  }, [isTreasury, effectiveBatchFilter]);
 
   useEffect(() => {
     if (isTreasury) return;
@@ -301,6 +325,9 @@ const SRBankPanel = ({ mode = 'student', onBalanceChanged }) => {
   const filteredRewardStudents = useMemo(() => {
     const q = rewardSearch.trim().toLowerCase();
     return treasuryStudents.filter((s) => {
+      if (effectiveBatchFilter && effectiveBatchFilter !== 'all' && String(s.batchId || '') !== String(effectiveBatchFilter)) {
+        return false;
+      }
       if (rewardClusterFilter !== 'all' && (s.clusterName || '') !== rewardClusterFilter) return false;
       if (freezeFilter === 'frozen' && !s.isBankFrozen) return false;
       if (freezeFilter === 'active' && s.isBankFrozen) return false;
@@ -313,7 +340,42 @@ const SRBankPanel = ({ mode = 'student', onBalanceChanged }) => {
         (s.clusterName || '').toLowerCase().includes(q)
       );
     });
-  }, [treasuryStudents, rewardClusterFilter, freezeFilter, rewardSearch]);
+  }, [treasuryStudents, effectiveBatchFilter, rewardClusterFilter, freezeFilter, rewardSearch]);
+
+  const openStudentTransactionsModal = async (stu) => {
+    if (!stu?._id) return;
+    setTxnModalStudent(stu);
+    setTxnModalOpen(true);
+    setTxnModalLoading(true);
+    setTxnModalError('');
+    setTxnModalData(null);
+    setTxnModalDirFilter('all');
+    setTxnModalSearch('');
+    try {
+      const { data } = await axios.get(`/gamification/bank/student-transactions/${stu._id}`, {
+        params: { limit: 150 },
+        _forceRefresh: true
+      });
+      setTxnModalData(data);
+    } catch (err) {
+      setTxnModalError(err.response?.data?.message || 'Unable to load student SR Bank transactions.');
+    } finally {
+      setTxnModalLoading(false);
+    }
+  };
+
+  const filteredModalTxns = useMemo(() => {
+    const rows = txnModalData?.transactions || [];
+    const q = txnModalSearch.trim().toLowerCase();
+    return rows.filter((t) => {
+      if (txnModalDirFilter !== 'all' && t.direction !== txnModalDirFilter) return false;
+      if (q) {
+        const hay = `${t.description || ''} ${t.counterpartyName || ''} ${t.category || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [txnModalData?.transactions, txnModalDirFilter, txnModalSearch]);
 
   const visibleRewardIds = useMemo(
     () => filteredRewardStudents.map((s) => String(s._id)),
@@ -363,7 +425,7 @@ const SRBankPanel = ({ mode = 'student', onBalanceChanged }) => {
       setSelectedRewardIds([]);
       setRewardAmount('');
       setRewardReason('');
-      await Promise.all([fetchBankData(), fetchTreasuryStudents(rewardBatchFilter)]);
+      await Promise.all([fetchBankData(), fetchTreasuryStudents(effectiveBatchFilter)]);
       if (onBalanceChanged) onBalanceChanged();
     } catch (err) {
       setError(err.response?.data?.message || 'Failed to send treasury rewards.');
@@ -421,7 +483,7 @@ const SRBankPanel = ({ mode = 'student', onBalanceChanged }) => {
         reason
       });
       setNotice(data.message || `Account status updated (${action}).`);
-      await fetchTreasuryStudents(rewardBatchFilter);
+      await fetchTreasuryStudents(effectiveBatchFilter);
     } catch (err) {
       setError(err.response?.data?.message || `Failed to ${action} student account(s).`);
     } finally {
@@ -429,11 +491,11 @@ const SRBankPanel = ({ mode = 'student', onBalanceChanged }) => {
     }
   };
 
-  const exportCsv = () => {
+  const downloadStatementCsv = (txnList, filename) => {
     const headers = ['Date', 'Direction', 'Category', 'Description', 'Counterparty', 'Amount', 'BalanceAfter'];
-    const rows = filteredTxns.map((t) => [
+    const rows = (txnList || []).map((t) => [
       new Date(t.createdAt).toLocaleString('en-IN'),
-      t.direction.toUpperCase(),
+      String(t.direction || '').toUpperCase(),
       CATEGORY_LABELS[t.category] || t.category,
       `"${String(t.description || '').replace(/"/g, '""')}"`,
       `"${String(t.counterpartyName || '').replace(/"/g, '""')}"`,
@@ -445,9 +507,13 @@ const SRBankPanel = ({ mode = 'student', onBalanceChanged }) => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `SR_Bank_of_India_${isTreasury ? 'Treasury' : 'Passbook'}.csv`;
+    link.download = filename;
     link.click();
     URL.revokeObjectURL(url);
+  };
+
+  const exportCsv = () => {
+    downloadStatementCsv(filteredTxns, `SR_Bank_of_India_${isTreasury ? 'Treasury' : 'Passbook'}.csv`);
   };
 
   if (loading && !card) {
@@ -521,7 +587,7 @@ const SRBankPanel = ({ mode = 'student', onBalanceChanged }) => {
           <button
             onClick={() => {
               fetchBankData();
-              if (isTreasury) fetchTreasuryStudents(rewardBatchFilter);
+              if (isTreasury) fetchTreasuryStudents(effectiveBatchFilter);
             }}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 transition-all cursor-pointer"
           >
@@ -1019,16 +1085,27 @@ const SRBankPanel = ({ mode = 'student', onBalanceChanged }) => {
               />
             </div>
 
-            <select
-              value={rewardBatchFilter}
-              onChange={(e) => setRewardBatchFilter(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
-            >
-              <option value="all">All Assigned Batches ({treasuryBatches.length})</option>
-              {treasuryBatches.map((b) => (
-                <option key={b._id} value={b._id}>{b.batchName}</option>
-              ))}
-            </select>
+            {scopedBatchId ? (
+              <div className="px-3 py-2 rounded-xl border border-indigo-200 dark:border-indigo-700/60 bg-indigo-50/70 dark:bg-indigo-950/40 text-xs font-bold text-indigo-700 dark:text-indigo-200 flex items-center justify-between gap-2">
+                <span className="truncate">
+                  Batch: {activeBatch?.batchName || treasuryBatches.find((b) => String(b._id) === String(scopedBatchId))?.batchName || 'Current Active Batch'}
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-black shrink-0">
+                  This Batch Only
+                </span>
+              </div>
+            ) : (
+              <select
+                value={rewardBatchFilter}
+                onChange={(e) => setRewardBatchFilter(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                <option value="all">All Assigned Batches ({treasuryBatches.length})</option>
+                {treasuryBatches.map((b) => (
+                  <option key={b._id} value={b._id}>{b.batchName}</option>
+                ))}
+              </select>
+            )}
 
             <select
               value={rewardClusterFilter}
@@ -1112,7 +1189,7 @@ const SRBankPanel = ({ mode = 'student', onBalanceChanged }) => {
                 <p className="text-xs font-bold text-rose-600 dark:text-rose-400">{rewardStudentsError}</p>
                 <button
                   type="button"
-                  onClick={() => fetchTreasuryStudents(rewardBatchFilter)}
+                  onClick={() => fetchTreasuryStudents(effectiveBatchFilter)}
                   className="px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-slate-700 text-white text-[11px] font-bold cursor-pointer"
                 >
                   Retry Loading Accounts
@@ -1162,10 +1239,24 @@ const SRBankPanel = ({ mode = 'student', onBalanceChanged }) => {
                           </p>
                         </div>
                       </div>
-                      <span className="text-[10px] font-black text-amber-600 dark:text-amber-400 shrink-0 flex items-center gap-0.5">
-                        {Number(stu.coins || 0).toLocaleString()}
-                        <GoldCoinIcon size={11} />
-                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="text-[10px] font-black text-amber-600 dark:text-amber-400 flex items-center gap-0.5">
+                          {Number(stu.coins || 0).toLocaleString()}
+                          <GoldCoinIcon size={11} />
+                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            openStudentTransactionsModal(stu);
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-600 hover:text-white text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-700/60 text-[10px] font-black cursor-pointer transition-colors"
+                          title={`View SR Bank transactions for ${stu.name}`}
+                        >
+                          <History size={11} /> Txns
+                        </button>
+                      </div>
                     </label>
                   );
                 })}
@@ -1366,6 +1457,190 @@ const SRBankPanel = ({ mode = 'student', onBalanceChanged }) => {
           </div>
         )}
       </div>
+
+      {/* Individual Student SR Bank Transactions Modal */}
+      {txnModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setTxnModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-4xl max-h-[90vh] flex flex-col bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Modal Header */}
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between gap-3 bg-slate-50 dark:bg-slate-800/70">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="text-base font-black text-slate-900 dark:text-white truncate">
+                    {txnModalData?.student?.name || txnModalStudent?.name || 'Student'} — SR Bank Statement
+                  </h3>
+                  {(txnModalData?.student?.rollNumber || txnModalStudent?.rollNumber) && (
+                    <span className="px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-mono text-[11px] font-bold">
+                      {txnModalData?.student?.rollNumber || txnModalStudent?.rollNumber}
+                    </span>
+                  )}
+                  {(txnModalData?.freezeStatus?.isFrozen || txnModalStudent?.isBankFrozen) && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-600 text-white text-[10px] font-black">
+                      <Snowflake size={10} /> Frozen
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5">
+                  A/C: {txnModalData?.card?.accountNumber || txnModalStudent?.accountNumber || '—'} • IFSC: {txnModalData?.card?.ifsc || 'SRBI0000108'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTxnModalOpen(false)}
+                className="p-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                title="Close"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="p-4 sm:p-5 overflow-y-auto space-y-4">
+              {txnModalLoading ? (
+                <div className="py-14 flex flex-col items-center justify-center gap-2 text-slate-500">
+                  <Loader2 size={26} className="animate-spin text-indigo-500" />
+                  <p className="text-xs font-bold">Loading student bank ledger...</p>
+                </div>
+              ) : txnModalError ? (
+                <div className="p-4 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/50 text-xs font-bold text-rose-700 dark:text-rose-300">
+                  {txnModalError}
+                </div>
+              ) : txnModalData && (
+                <>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/40">
+                      <p className="text-[10px] font-black uppercase text-amber-700 dark:text-amber-300">Wallet</p>
+                      <p className="text-lg font-black text-amber-700 dark:text-amber-300">
+                        {Number(txnModalData.balances?.wallet || 0).toLocaleString()}
+                      </p>
+                    </div>
+                    <div className="p-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800/40">
+                      <p className="text-[10px] font-black uppercase text-indigo-700 dark:text-indigo-300">Vault</p>
+                      <p className="text-lg font-black text-indigo-700 dark:text-indigo-300">
+                        {Number(txnModalData.balances?.vault || 0).toLocaleString()}
+                      </p>
+                    </div>
+                    <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/40">
+                      <p className="text-[10px] font-black uppercase text-emerald-700 dark:text-emerald-300">Total Credited</p>
+                      <p className="text-lg font-black text-emerald-700 dark:text-emerald-300">
+                        +{Number(txnModalData.summary?.totalCredited || 0).toLocaleString()}
+                      </p>
+                    </div>
+                    <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/40">
+                      <p className="text-[10px] font-black uppercase text-rose-700 dark:text-rose-300">Total Debited</p>
+                      <p className="text-lg font-black text-rose-700 dark:text-rose-300">
+                        -{Number(txnModalData.summary?.totalDebited || 0).toLocaleString()}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <div className="relative">
+                        <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                        <input
+                          type="text"
+                          value={txnModalSearch}
+                          onChange={(e) => setTxnModalSearch(e.target.value)}
+                          placeholder="Search student statement..."
+                          className="pl-8 pr-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white"
+                        />
+                      </div>
+                      <select
+                        value={txnModalDirFilter}
+                        onChange={(e) => setTxnModalDirFilter(e.target.value)}
+                        className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                      >
+                        <option value="all">All ({txnModalData.transactions?.length || 0})</option>
+                        <option value="credit">Credits Only</option>
+                        <option value="debit">Debits Only</option>
+                      </select>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadStatementCsv(
+                          filteredModalTxns,
+                          `SR_Bank_${txnModalData.student?.rollNumber || txnModalData.student?.name || 'Student'}_Statement.csv`
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 dark:bg-slate-700 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+                    >
+                      <Download size={13} /> Export CSV
+                    </button>
+                  </div>
+
+                  {filteredModalTxns.length === 0 ? (
+                    <div className="py-10 text-center text-xs text-slate-400 border border-dashed border-slate-200 dark:border-slate-700 rounded-xl">
+                      No transactions match the selected filter.
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto max-h-[45vh] overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700">
+                      <table className="w-full text-left border-collapse min-w-[640px]">
+                        <thead className="sticky top-0 z-10 bg-slate-100 dark:bg-slate-800 text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-700">
+                          <tr>
+                            <th className="py-2.5 px-3">Date &amp; Time</th>
+                            <th className="py-2.5 px-3">Particulars / Narration</th>
+                            <th className="py-2.5 px-3">Category</th>
+                            <th className="py-2.5 px-3 text-right">Debit (DR)</th>
+                            <th className="py-2.5 px-3 text-right">Credit (CR)</th>
+                            <th className="py-2.5 px-3 text-right">Balance</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+                          {filteredModalTxns.map((txn) => {
+                            const isCredit = txn.direction === 'credit';
+                            const hasBal = txn.balanceAfter !== null && txn.balanceAfter !== undefined;
+                            return (
+                              <tr key={txn._id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40">
+                                <td className="py-2.5 px-3 whitespace-nowrap text-[11px] text-slate-500 dark:text-slate-400 font-mono">
+                                  {new Date(txn.createdAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}
+                                </td>
+                                <td className="py-2.5 px-3 max-w-xs">
+                                  <p className="font-bold text-slate-900 dark:text-white truncate" title={txn.description}>
+                                    {txn.description}
+                                  </p>
+                                  {txn.counterpartyName && (
+                                    <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                                      {txn.counterpartyName}
+                                    </p>
+                                  )}
+                                </td>
+                                <td className="py-2.5 px-3">
+                                  <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300">
+                                    {CATEGORY_LABELS[txn.category] || txn.category}
+                                  </span>
+                                </td>
+                                <td className="py-2.5 px-3 text-right whitespace-nowrap font-black text-rose-600 dark:text-rose-400">
+                                  {!isCredit ? `-${Number(txn.amount || 0).toLocaleString()}` : '—'}
+                                </td>
+                                <td className="py-2.5 px-3 text-right whitespace-nowrap font-black text-emerald-600 dark:text-emerald-400">
+                                  {isCredit ? `+${Number(txn.amount || 0).toLocaleString()}` : '—'}
+                                </td>
+                                <td className="py-2.5 px-3 text-right whitespace-nowrap font-mono font-bold text-slate-700 dark:text-slate-200">
+                                  {hasBal ? Number(txn.balanceAfter).toLocaleString() : '—'}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
