@@ -2,11 +2,23 @@ const MAX_CACHE_ENTRIES = 250;
 
 const responseCache = new Map();
 const inFlightRequests = new Map();
+let manualReloadUntilMs = 0;
+
+export const markManualReloadActive = (windowMs = 3000) => {
+  const dur = Math.max(0, Number(windowMs) || 0);
+  if (dur === 0) {
+    manualReloadUntilMs = 0;
+    return 0;
+  }
+  manualReloadUntilMs = Math.max(manualReloadUntilMs, Date.now() + dur);
+  return manualReloadUntilMs;
+};
+
+export const isManualReloadActive = () => Date.now() < manualReloadUntilMs;
 
 // Endpoints that must remain live on every call and never be served from client session cache
 const BYPASS_CACHE_PATTERNS = [
   /^\/auth\/profile(?:$|\?)/,
-  /^\/auth\/student-access-logs(?:$|\?)/,
   /^\/traffic\//,
   /^\/health\//,
   /^\/checkin-access\//,
@@ -17,14 +29,13 @@ const BYPASS_CACHE_PATTERNS = [
   /^\/notifications(?:$|\/|\?)/,
   /^\/code\//,
   /\/focus-mode(?:$|\/|\?)/,
-  /^\/mobile-collection\//,
-  /^\/mobile-deposit\//,
-  /^\/gamification\/bank\/student-transactions\//,
   /^\/quizzes\/[^/]+\/(?:attempt|start|submit|live)/,
   /^\/mock-drives\/[^/]+\/(?:attempt|live)/
 ];
 
 const MUTATION_INVALIDATION_RULES = [
+  { match: /\/focus-mode(?:$|\/)/, prefixes: [] },
+  { match: /^\/gamification\/bank\/disciplinary-presence(?:$|\/)/, prefixes: [] },
   { match: /^\/(?:submissions|code)(?:$|\/)/, prefixes: ['/tasks', '/submissions', '/grades', '/analytics', '/workload-publications'] },
   { match: /^\/grades(?:$|\/)/, prefixes: ['/grades', '/submissions', '/analytics', '/tasks'] },
   { match: /^\/tasks(?:$|\/)/, prefixes: ['/tasks', '/workload-publications', '/analytics'] },
@@ -110,6 +121,7 @@ export const normalizeApiRequestKey = (rawUrl = '', params = null) => {
 };
 
 export const shouldForceNetworkRefresh = (config = {}) => {
+  if (isManualReloadActive()) return true;
   if (!config) return false;
   if (config._forceRefresh || config.headers?.['x-force-refresh'] === '1') return true;
   if (config.params?.refresh === true || config.params?.refresh === 'true') return true;
@@ -210,7 +222,7 @@ export const invalidateCacheForSocketEvent = (eventName, userId = null) => {
 };
 
 const ROUTE_INVALIDATION_RULES = [
-  { match: /^\/student\/tasks(?:$|\/)/, prefixes: ['/tasks', '/submissions', '/workload-publications'] },
+  { match: /^\/student\/tasks(?:$|\/)/, prefixes: ['/tasks', '/submissions', '/workload-publications', '/analytics', '/clusters'] },
   { match: /^\/student\/leetcode(?:$|\/)/, prefixes: ['/leetcode', '/enrollments'] },
   { match: /^\/student\/quizzes(?:$|\/)/, prefixes: ['/quizzes'] },
   { match: /^\/student\/grades(?:$|\/)/, prefixes: ['/grades', '/mock-drives'] },
@@ -219,27 +231,36 @@ const ROUTE_INVALIDATION_RULES = [
   { match: /^\/student\/syllabus(?:$|\/)/, prefixes: ['/syllabus'] },
   { match: /^\/student\/reports(?:$|\/)/, prefixes: ['/analytics', '/reports'] },
   { match: /^\/student\/wardrobe(?:$|\/)/, prefixes: ['/gamification'] },
-  { match: /^\/student\/bank(?:$|\/)/, prefixes: ['/bank'] },
-  { match: /^\/student\/disciplinary(?:$|\/)/, prefixes: ['/disciplinary', '/warnings'] },
+  { match: /^\/student\/bank(?:$|\/)/, prefixes: ['/bank', '/gamification'] },
+  { match: /^\/student\/disciplinary(?:$|\/)/, prefixes: ['/disciplinary', '/warnings', '/auth'] },
   { match: /^\/student\/my-batches(?:$|\/)/, prefixes: ['/enrollments', '/clusters', '/batches'] },
   { match: /^\/student\/connections(?:$|\/)/, prefixes: ['/gamification', '/connections', '/friends'] },
   { match: /^\/student\/leaves(?:$|\/)/, prefixes: ['/leaves'] },
   { match: /^\/student\/attendance(?:$|\/)/, prefixes: ['/attendance'] },
+  { match: /^\/student\/mobile-collection(?:$|\/)/, prefixes: ['/mobile-collection', '/mobile-deposit'] },
   { match: /^\/student\/profile(?:$|\/)/, prefixes: ['/gamification', '/enrollments'] },
   { match: /^\/student(?:$|\/)/, prefixes: ['/analytics', '/gamification', '/attendance', '/tasks', '/leetcode'] },
   { match: /^\/reviews(?:$|\/)/, prefixes: ['/submissions', '/grades', '/tasks', '/batches'] },
-  { match: /^\/tasks(?:$|\/)/, prefixes: ['/tasks', '/batches', '/clusters'] },
-  { match: /^\/workload-dashboard(?:$|\/)/, prefixes: ['/workload-publications', '/clusters', '/batches', '/daily-workload'] },
+  { match: /^\/tasks(?:$|\/)/, prefixes: ['/tasks', '/batches', '/clusters', '/workload-publications'] },
+  { match: /^\/workload-dashboard(?:$|\/)/, prefixes: ['/workload-publications', '/clusters', '/batches', '/daily-workload', '/tasks'] },
   { match: /^\/leetcode(?:$|\/)/, prefixes: ['/leetcode', '/batches'] },
   { match: /^\/quizzes(?:$|\/)/, prefixes: ['/quizzes', '/batches'] },
   { match: /^\/mock-drives(?:$|\/)/, prefixes: ['/mock-drives', '/batches'] },
-  { match: /^\/batches(?:$|\/)/, prefixes: ['/batches', '/clusters', '/enrollments'] },
-  { match: /^\/clusters(?:$|\/)|^\/cluster-applications(?:$|\/)/, prefixes: ['/clusters', '/batches', '/enrollments'] },
+  { match: /^\/batches(?:$|\/)|^\/enrollments(?:$|\/)/, prefixes: ['/batches', '/clusters', '/enrollments'] },
+  { match: /^\/clusters(?:$|\/)|^\/cluster-applications(?:$|\/)|^\/cluster-requests(?:$|\/)/, prefixes: ['/clusters', '/batches', '/enrollments'] },
   { match: /^\/students(?:$|\/)/, prefixes: ['/students', '/auth/students', '/batches'] },
   { match: /^\/batch-tracker(?:$|\/)/, prefixes: ['/tasks', '/submissions', '/batches'] },
+  { match: /^\/attendance-(?:tracker|logs)(?:$|\/)|^\/classroom-attendance(?:$|\/)/, prefixes: ['/attendance', '/batches', '/students'] },
+  { match: /^\/mobile-collection(?:$|\/)/, prefixes: ['/mobile-collection', '/mobile-deposit', '/batches'] },
+  { match: /^\/focus-mode(?:$|\/)/, prefixes: ['/batches', '/students', '/attendance'] },
+  { match: /^\/checkin-permissions(?:$|\/)/, prefixes: ['/checkin-access', '/batches', '/students'] },
   { match: /^\/performance-reports(?:$|\/)/, prefixes: ['/analytics', '/reports', '/batches'] },
   { match: /^\/access-logs(?:$|\/)/, prefixes: ['/disciplinary', '/warnings', '/auth'] },
-  { match: /^\/mentor-treasury(?:$|\/)/, prefixes: ['/bank'] },
+  { match: /^\/activity-logs(?:$|\/)/, prefixes: ['/auth', '/analytics', '/batches'] },
+  { match: /^\/mentor-treasury(?:$|\/)/, prefixes: ['/bank', '/gamification', '/batches'] },
+  { match: /^\/admin\/gamification(?:$|\/)/, prefixes: ['/gamification', '/batches'] },
+  { match: /^\/admin\/notes(?:$|\/)/, prefixes: ['/notes', '/batches'] },
+  { match: /^\/syllabus-tracker(?:$|\/)/, prefixes: ['/syllabus', '/batches'] },
   { match: /^\/leaves(?:$|\/)/, prefixes: ['/leaves', '/batches'] },
   { match: /^\/rules-regulations(?:$|\/)/, prefixes: ['/rules'] }
 ];

@@ -7,6 +7,7 @@ import {
   invalidateCacheForMutation,
   invalidateCacheForSocketEvent,
   invalidateClientApiCacheByPrefixes,
+  markManualReloadActive,
   normalizeApiRequestKey,
   setCachedApiResponse,
   shouldBypassClientCache,
@@ -65,4 +66,21 @@ test('invalidates related endpoints on mutations, socket events, and clears clea
 
   invalidateClientApiCacheByPrefixes(['/tasks'], 'stu-2');
   assert.equal(getClientApiCacheStats().size, 0);
+});
+
+test('markManualReloadActive bypasses client cache across all panels during reload window', () => {
+  clearAllClientApiCache();
+  markManualReloadActive(0);
+
+  const cfg = { method: 'get', url: '/batches' };
+  setCachedApiResponse('mentor-1', cfg, { data: [{ _id: 'b1' }], status: 200 });
+  assert.equal(getCachedApiResponse('mentor-1', cfg)?.data?.[0]?._id, 'b1');
+
+  markManualReloadActive(3000);
+  assert.equal(shouldForceNetworkRefresh(cfg), true);
+  assert.equal(getCachedApiResponse('mentor-1', cfg), null);
+
+  markManualReloadActive(0);
+  assert.equal(getCachedApiResponse('mentor-1', cfg)?.data?.[0]?._id, 'b1');
+  clearAllClientApiCache();
 });

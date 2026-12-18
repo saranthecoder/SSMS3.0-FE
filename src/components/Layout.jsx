@@ -1,5 +1,5 @@
-import { useState, useEffect, useRef, useCallback, Suspense } from 'react';
-import { Outlet, Link, useNavigate, useLocation } from 'react-router-dom';
+import { useState, useEffect, useRef, useCallback } from 'react';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -19,15 +19,13 @@ import ClusterBadge from './ClusterBadge';
 import SaruAiAvatar from './SaruAiAvatar';
 import FocusModeMonitorPanel from './FocusModeMonitorPanel';
 import SidebarEditorModal from './SidebarEditorModal';
+import KeepAliveOutlet from './KeepAliveOutlet';
 import {
   applySidebarCustomization,
   loadLocalSidebarPreferences,
   saveLocalSidebarPreferences
 } from '../utils/sidebarCustomization';
-import {
-  invalidateCacheForRoute,
-  invalidateCacheForSocketEvent
-} from '../utils/clientApiCache';
+import { invalidateCacheForRoute, markManualReloadActive } from '../utils/clientApiCache';
 import { triggerInternalPageReload } from '../utils/useInternalReload';
 import {
   PET_EMOJIS,
@@ -119,7 +117,7 @@ const Layout = () => {
   const [focusModalOpen, setFocusModalOpen] = useState(false);
   const [sidebarEditorOpen, setSidebarEditorOpen] = useState(false);
   const [reloadingInternal, setReloadingInternal] = useState(false);
-  const [internalReloadNonce, setInternalReloadNonce] = useState(0);
+  const [routeReloadNonces, setRouteReloadNonces] = useState({});
   const [localSidebarPrefs, setLocalSidebarPrefs] = useState(() => loadLocalSidebarPreferences(user));
   useEffect(() => {
     setLocalSidebarPrefs(user?.sidebarPreferences ?? loadLocalSidebarPreferences(user));
@@ -147,7 +145,7 @@ const Layout = () => {
     maintenanceMode?.enabled &&
     (!maintenanceEndsMs || maintenanceEndsMs > maintenanceNowMs)
   );
-  const { selectedBatchId, selectedBatchName, selectedBatch, batchesList, openBatchModal, isBatchClosed: contextIsBatchClosed } = useGlobalBatch();
+  const { selectedBatchId, selectedBatchName, selectedBatch, batchesList, openBatchModal, refreshBatches, isBatchClosed: contextIsBatchClosed } = useGlobalBatch();
   const activeBatch = selectedBatch || batchesList.find(b => b._id === selectedBatchId) || batchesList[0];
   const isBatchClosed = contextIsBatchClosed || (activeBatch 
     ? ((activeBatch.status || '').toLowerCase() === 'completed' || (activeBatch.endDate && new Date(activeBatch.endDate) <= new Date()))
@@ -1885,45 +1883,25 @@ const Layout = () => {
   const handleInternalPageReload = useCallback(async () => {
     if (reloadingInternal) return;
     setReloadingInternal(true);
+    const activePath = pathnameRef.current || '/';
     try {
-      invalidateCacheForRoute(pathnameRef.current, user?._id);
-      triggerInternalPageReload(pathnameRef.current);
-      setInternalReloadNonce(prev => prev + 1);
-      await fetchCounts?.();
+      // Guarantee every API request initiated by the remounted panel hits the live server
+      markManualReloadActive(3000);
+      invalidateCacheForRoute(activePath, user?._id);
+      triggerInternalPageReload(activePath);
+      setRouteReloadNonces(prev => ({
+        ...prev,
+        [activePath]: Number(prev[activePath] || 0) + 1
+      }));
+      await Promise.allSettled([
+        fetchCounts?.(),
+        syncAttendanceSession?.(),
+        refreshBatches?.(true)
+      ]);
     } finally {
-      setTimeout(() => setReloadingInternal(false), 600);
+      setTimeout(() => setReloadingInternal(false), 750);
     }
-  }, [reloadingInternal, user?._id, fetchCounts]);
-
-  // Automatically invalidate cached GET views when real-time server events arrive
-  useEffect(() => {
-    if (!socket || !user?._id) return;
-    const eventsToEvict = [
-      'new-task-assigned',
-      'daily-workload-updated',
-      'weekly_workload_published',
-      'task-graded',
-      'submission-created',
-      'submission-updated',
-      'clusters_updated',
-      'cluster_request_resolved',
-      'coins-updated',
-      'gamification-updated',
-      'leaderboard-updated',
-      'leetcode-updated',
-      'quiz-updated',
-      'leave-updated',
-      'disciplinary-updated'
-    ];
-    const listeners = eventsToEvict.map((ev) => {
-      const fn = () => invalidateCacheForSocketEvent(ev, user?._id);
-      socket.on(ev, fn);
-      return [ev, fn];
-    });
-    return () => {
-      listeners.forEach(([ev, fn]) => socket.off(ev, fn));
-    };
-  }, [socket, user?._id]);
+  }, [reloadingInternal, user?._id, fetchCounts, syncAttendanceSession, refreshBatches]);
 
   useEffect(() => {
     if (user?._id) {
@@ -3885,15 +3863,21 @@ const Layout = () => {
                   </div>
                 );
               })()}
-              <Suspense fallback={<div className="min-h-[55vh] flex items-center justify-center"><Loader text="Loading view..." /></div>}>
-                <Outlet
-                  key={internalReloadNonce}
-                  context={{ 
+              {reloadingInternal && (
+                <div className="mb-3 rounded-xl border border-indigo-500/30 bg-indigo-50/90 dark:bg-indigo-950/50 px-3.5 py-2 flex items-center gap-2.5 text-xs font-bold text-indigo-700 dark:text-indigo-200 shadow-xs animate-fadeIn">
+                  <Loader2 size={14} className="animate-spin shrink-0 text-indigo-500" />
+                  <span>Reloading latest panel data from server...</span>
+                </div>
+              )}
+              <KeepAliveOutlet
+                userId={user?._id}
+                routeNonces={routeReloadNonces}
+                context={{
                   sessionActive, sessionOnHold, sessionHoldReason, startSession, endSession, sessionSeconds, onsiteSeconds, wfhSeconds, currentAccessType, checkInAccess, attendanceLimits, syncAttendanceSession, formatTime, isCheckingIn, activeLeaveStatus, isSyncing, attendanceSynced,
                   themeColor, activeTheme: themes.find(t => t.name === themeColor) || themes[0],
                   userCoins, gamificationData, fetchCounts, showGlossyNotification, handleInternalPageReload
-                }} />
-              </Suspense>
+                }}
+              />
             </div>
           );
         })()}
