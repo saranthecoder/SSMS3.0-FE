@@ -850,7 +850,7 @@ const MobileCollectionDashboard = () => {
   };
 
   const handleBulkConfirm = async () => {
-    const confirmTargetIds = selectedNonDepositedIds;
+    const confirmTargetIds = selectedUnlockedStudentIds;
     if (confirmTargetIds.length === 0) return;
     try {
       const confirm = await Swal.fire({
@@ -1205,9 +1205,14 @@ const MobileCollectionDashboard = () => {
       kiosk?.emergencyUnlockUntil &&
       new Date(kiosk.emergencyUnlockUntil).getTime() > Date.now()
     );
+    if (s.status === 'deposited') {
+      return !isEmergencyUnlockedNow;
+    }
+    if (s.status === 'released_for_break' || s.status === 'awaiting_deposit') {
+      return false;
+    }
     const isPendingReleaseNow = kiosk?.depositStatus === 'PENDING_RELEASE';
     const isReleasedOrUnlocking = Boolean(
-      s.status === 'released_for_break' ||
       kiosk?.depositStatus === 'RELEASED' ||
       isPendingReleaseNow ||
       isEmergencyUnlockedNow
@@ -1216,7 +1221,7 @@ const MobileCollectionDashboard = () => {
       !isReleasedOrUnlocking &&
       (kiosk?.isKioskLocked || kiosk?.depositStatus === 'DEPOSITED' || kiosk?.depositStatus === 'PENDING_LOCK')
     );
-    return Boolean(!isReleasedOrUnlocking && (isKioskLockedNow || s.status === 'deposited'));
+    return isKioskLockedNow;
   }, [kioskByStudentMap]);
 
   const isStudentLockableState = useCallback((s) => {
@@ -1912,12 +1917,17 @@ const MobileCollectionDashboard = () => {
                     const isPendingReleaseNow = kiosk?.depositStatus === 'PENDING_RELEASE';
                     const isReleasedOrUnlocking = Boolean(
                       s.status === 'released_for_break' ||
-                      kiosk?.depositStatus === 'RELEASED' ||
-                      isPendingReleaseNow ||
-                      isEmergencyUnlockedNow
+                      (s.status !== 'deposited' && (
+                        kiosk?.depositStatus === 'RELEASED' ||
+                        isPendingReleaseNow ||
+                        isEmergencyUnlockedNow
+                      ))
                     );
                     const isKioskLockedNow = Boolean(
                       !isReleasedOrUnlocking &&
+                      kiosk?.depositStatus !== 'RELEASED' &&
+                      !isPendingReleaseNow &&
+                      !isEmergencyUnlockedNow &&
                       (kiosk?.isKioskLocked || kiosk?.depositStatus === 'DEPOSITED' || kiosk?.depositStatus === 'PENDING_LOCK')
                     );
                     const hasKioskEnrollment =
@@ -2136,7 +2146,11 @@ const MobileCollectionDashboard = () => {
 
                             {/* Lock appears ONLY after student clicks Deposit or Re-Deposit (awaiting_deposit); Unlock & Release are unified */}
                             {(() => {
-                              const isLockedState = Boolean(!isReleasedOrUnlocking && (isKioskLockedNow || s.status === 'deposited'));
+                              const isLockedState = s.status === 'deposited'
+                                ? !isEmergencyUnlockedNow
+                                : (s.status === 'released_for_break' || s.status === 'awaiting_deposit')
+                                ? false
+                                : Boolean(!isReleasedOrUnlocking && isKioskLockedNow);
                               const isLockableState = Boolean(
                                 s.status === 'awaiting_deposit' ||
                                 (s.status === 'deposited' && isEmergencyUnlockedNow)
@@ -2176,7 +2190,7 @@ const MobileCollectionDashboard = () => {
                                     {isBusy && kioskActionType === 'unlock'
                                       ? <Loader2 size={12} className="animate-spin" />
                                       : <Unlock size={12} />}
-                                    {isBusy && kioskActionType === 'unlock' ? 'Unlocking...' : 'Unlock'}
+                                    {isBusy && kioskActionType === 'unlock' ? 'Releasing...' : 'Unlock / Release'}
                                   </button>
                                 );
                               }
