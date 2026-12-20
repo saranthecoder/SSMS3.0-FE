@@ -1218,7 +1218,7 @@ const GamificationShop = () => {
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
                     {[
-                      { type: 'Bronze', cost: gamificationData?.mysteryBoxPrices?.Bronze || 600, color: 'text-amber-700 dark:text-amber-500', desc: '500–1,500 coins & XP' },
+                      { type: 'Bronze', cost: gamificationData?.mysteryBoxPrices?.Bronze || 600, color: 'text-amber-700 dark:text-amber-500', desc: '500–1,500 coins' },
                       { type: 'Silver', cost: gamificationData?.mysteryBoxPrices?.Silver || 2500, color: 'text-slate-500 dark:text-slate-300', desc: '2,200–6,000 + rare drop' },
                       { type: 'Gold', cost: gamificationData?.mysteryBoxPrices?.Gold || 7500, color: 'text-yellow-600 dark:text-yellow-400', desc: '7,000–18,000 + rare chance' },
                       { type: 'Diamond', cost: gamificationData?.mysteryBoxPrices?.Diamond || 15000, color: 'text-cyan-600 dark:text-cyan-400', desc: '15,000–40,000 + epic drops' },
