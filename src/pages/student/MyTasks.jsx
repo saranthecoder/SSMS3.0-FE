@@ -1604,7 +1604,7 @@ const MyTasks = () => {
           return (
             <div
               key={task._id}
-              className={`group relative rounded-2xl bg-white dark:bg-slate-900 border transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg flex flex-col p-5 ${
+              className={`christmas-task-card group relative rounded-2xl bg-white dark:bg-slate-900 border transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg flex flex-col p-5 ${
                 isOverdue
                   ? 'border-rose-200 dark:border-rose-900/60 border-l-4 border-l-rose-500 shadow-sm'
                   : 'border-slate-200/90 dark:border-slate-800 shadow-sm shadow-slate-200/40 dark:shadow-black/30'

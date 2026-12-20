@@ -1235,7 +1235,8 @@ html[data-theme*="christmas"] header {
 }
 
 html[data-theme-kind="festival"] .glass-panel:not(aside),
-html[data-theme*="christmas"] .glass-panel:not(aside) {
+html[data-theme*="christmas"] .glass-panel:not(aside),
+html[data-theme*="christmas"] main .rounded-3xl.border-t {
   position: relative;
   overflow: hidden;
 }
@@ -1269,7 +1270,8 @@ html.dark[data-theme*="christmas"] .glass-panel {
 }
 
 html[data-theme-kind="festival"] .glass-panel:not(aside)::before,
-html[data-theme*="christmas"] .glass-panel:not(aside)::before {
+html[data-theme*="christmas"] .glass-panel:not(aside)::before,
+html[data-theme*="christmas"] main .rounded-3xl.border-t::before {
   content: '';
   position: absolute;
   inset: 0;
@@ -1288,7 +1290,8 @@ html[data-theme*="christmas"] .glass-panel:not(aside)::before {
 }
 
 html.dark[data-theme-kind="festival"] .glass-panel:not(aside)::before,
-html.dark[data-theme*="christmas"] .glass-panel:not(aside)::before {
+html.dark[data-theme*="christmas"] .glass-panel:not(aside)::before,
+html.dark[data-theme*="christmas"] main .rounded-3xl.border-t::before {
   background: linear-gradient(
     90deg,
     transparent 0%,
@@ -1341,18 +1344,12 @@ html[data-theme*="christmas"] main .rounded-3xl.border-t {
     0 4px 18px -6px rgba(16, 185, 129, 0.22) !important;
 }
 
-/* Top-Right Santa Cap / Christmas Hat on Component Boxes (Dashboard, My Tasks & glass cards) */
-html[data-theme*="christmas"] .glass-panel:not(aside),
-html[data-theme*="christmas"] main .rounded-3xl.border-t,
-html[data-theme*="christmas"] main .grid > .rounded-2xl.border,
-html[data-theme*="christmas"] main .grid > .rounded-3xl.border {
+/* Top-Right Santa Cap ONLY on Task Cards (static, never collides with gloss sweep) */
+html[data-theme*="christmas"] .christmas-task-card {
   position: relative;
 }
 
-html[data-theme*="christmas"] .glass-panel:not(aside)::after,
-html[data-theme*="christmas"] main .rounded-3xl.border-t::after,
-html[data-theme*="christmas"] main .grid > .rounded-2xl.border::after,
-html[data-theme*="christmas"] main .grid > .rounded-3xl.border::after {
+html[data-theme*="christmas"] .christmas-task-card::after {
   content: '';
   position: absolute;
   top: -12px;
@@ -1362,6 +1359,7 @@ html[data-theme*="christmas"] main .grid > .rounded-3xl.border::after {
   pointer-events: none;
   z-index: 20;
   transform: rotate(18deg);
+  animation: none !important;
   filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.5));
   background-repeat: no-repeat;
   background-size: contain;
@@ -1410,6 +1408,7 @@ html[data-theme*="christmas"] .btn-primary::after {
   html[data-theme-kind="festival"] .glass-panel:not(aside)::before,
   html[data-theme-kind="festival"] .btn-primary::after,
   html[data-theme*="christmas"] .glass-panel:not(aside)::before,
+  html[data-theme*="christmas"] main .rounded-3xl.border-t::before,
   html[data-theme*="christmas"] .btn-primary::after {
     animation: none !important;
     transition: none !important;
