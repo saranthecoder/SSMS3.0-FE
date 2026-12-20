@@ -1037,6 +1037,59 @@ const Layout = () => {
     };
   }, [user?._id, socket]);
 
+  // Daily 10:00 AM IST SRST (SaRu Service Tax) student popup & auto coin sync
+  const shownSrstKeyRef = useRef('');
+  const presentSrstPopup = useCallback((payload) => {
+    if (!payload || user?.role !== 'student') return;
+    const taxAmount = Number(payload.taxAmount || 0);
+    const slabs = Number(payload.slabs || 0);
+    const dateKey = String(payload.dateKey || '');
+    if (taxAmount <= 0 || slabs <= 0) return;
+    const dedupeKey = `${dateKey}-${taxAmount}`;
+    if (shownSrstKeyRef.current === dedupeKey) return;
+    shownSrstKeyRef.current = dedupeKey;
+
+    if (typeof payload.newBalance === 'number') {
+      window.dispatchEvent(new CustomEvent('ssms:coins-updated', { detail: { coins: payload.newBalance } }));
+      setGamificationData((prev) => (prev ? { ...prev, coins: payload.newBalance, pendingSrstPopup: null } : prev));
+    }
+
+    Swal.fire({
+      title: 'SRST — SaRu Service Tax Paid',
+      icon: 'info',
+      confirmButtonText: 'Okay, Got It',
+      confirmButtonColor: '#7c3aed',
+      html: `
+        <div class="text-left text-sm space-y-2.5">
+          <p class="text-slate-600">
+            Daily <b>10:00 AM IST</b> automated tax collection completed.
+            <b>10% SRST</b> is charged for every full <b>5,00,000 Coins</b> slab and paid automatically to your <b>Mentor</b>.
+          </p>
+          <div class="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-1.5 text-xs">
+            <div class="flex justify-between"><span>Previous Balance</span><b>${Number(payload.previousBalance || 0).toLocaleString()} Coins</b></div>
+            <div class="flex justify-between"><span>Eligible 5-Lakh Slabs</span><b>${slabs} × 5,00,000</b></div>
+            <div class="flex justify-between text-rose-600 font-bold"><span>SRST Auto-Paid (10%)</span><b>−${taxAmount.toLocaleString()} Coins</b></div>
+            <div class="flex justify-between border-t border-slate-200 pt-1.5 text-emerald-700 font-bold"><span>Remaining Balance</span><b>${Number(payload.newBalance || 0).toLocaleString()} Coins</b></div>
+          </div>
+        </div>
+      `
+    }).finally(() => {
+      axios.post('/gamification/ack-srst-popup').catch(() => {});
+    });
+  }, [user?.role]);
+
+  useEffect(() => {
+    if (user?.role !== 'student') return undefined;
+    if (gamificationData?.pendingSrstPopup?.taxAmount > 0 && gamificationData.pendingSrstPopup.seen === false) {
+      presentSrstPopup(gamificationData.pendingSrstPopup);
+    }
+    if (!socket) return undefined;
+    socket.on('daily-srst-deducted', presentSrstPopup);
+    return () => {
+      socket.off('daily-srst-deducted', presentSrstPopup);
+    };
+  }, [user?.role, socket, gamificationData?.pendingSrstPopup, presentSrstPopup]);
+
   useEffect(() => {
     const handleShopThemeChange = (e) => {
       const nextTheme = e?.detail?.theme || 'Emerald';
