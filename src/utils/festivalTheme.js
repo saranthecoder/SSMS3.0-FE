@@ -84,6 +84,13 @@ export const applyCustomThemeVars = (slug, palette) => {
   root.style.setProperty('--color-theme-primary', primary);
   root.style.setProperty('--color-theme-accent', accent);
 
+  // Reset any personal theme font/radius overrides so old student themes never leak through
+  root.style.setProperty('--font-family-theme', "'Inter', sans-serif");
+  root.style.setProperty('--theme-font-size-adjust', '100%');
+  root.style.setProperty('--theme-border-radius', '24px');
+  root.style.setProperty('--theme-button-border-radius', '12px');
+  root.style.setProperty('--theme-speed-multiplier', '1.0');
+
   // Full shade ramp so Tailwind primary-* utilities follow the exact festival color
   root.style.setProperty('--color-primary-50', mixHex(primary, '#ffffff', 0.94));
   root.style.setProperty('--color-primary-100', mixHex(primary, '#ffffff', 0.86));

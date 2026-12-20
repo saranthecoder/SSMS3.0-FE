@@ -22,9 +22,11 @@ import {
   Unlock,
   History,
   X,
-  Loader2
+  Loader2,
+  Trophy
 } from 'lucide-react';
 import GoldCoinIcon from './GoldCoinIcon';
+import LeaderboardMentorAwardsPanel from './LeaderboardMentorAwardsPanel';
 import { useAuth } from '../context/AuthContext';
 
 const CATEGORY_LABELS = {
@@ -87,6 +89,7 @@ const SRBankPanel = ({ mode = 'student', onBalanceChanged }) => {
   const [managedBatches, setManagedBatches] = useState([]);
   const [transactions, setTransactions] = useState([]);
   const [treasuryScope, setTreasuryScope] = useState(() => (user?.role === 'admin' ? 'all' : 'mine'));
+  const [treasuryView, setTreasuryView] = useState('overview'); // 'overview' | 'awards'
 
   // Card reveal / copy UI
   const [showCardNumber, setShowCardNumber] = useState(false);
@@ -574,16 +577,16 @@ const SRBankPanel = ({ mode = 'student', onBalanceChanged }) => {
               ) : (
                 <>
                   <button
-                    onClick={() => setTreasuryScope('mine')}
-                    className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${treasuryScope === 'mine' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-400'}`}
+                    onClick={() => { setTreasuryScope('mine'); setTreasuryView('overview'); }}
+                    className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${treasuryView === 'overview' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-400'}`}
                   >
                     Treasury Pool A/C
                   </button>
                   <button
-                    onClick={() => setTreasuryScope('admin_bank')}
-                    className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${treasuryScope === 'admin_bank' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-400'}`}
+                    onClick={() => setTreasuryView('awards')}
+                    className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg transition-all cursor-pointer ${treasuryView === 'awards' ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 shadow-sm' : 'text-slate-600 dark:text-slate-400'}`}
                   >
-                    Admin Vault Statement
+                    <Trophy size={12} /> Leaderboard Awards
                   </button>
                 </>
               )}
@@ -636,8 +639,20 @@ const SRBankPanel = ({ mode = 'student', onBalanceChanged }) => {
         </div>
       )}
 
+      {/* Leaderboard Top-3 Mentor Awards Deck */}
+      {isTreasury && treasuryView === 'awards' ? (
+        <LeaderboardMentorAwardsPanel
+          batchId={effectiveBatchFilter}
+          availableBalance={Number(balances.wallet || 0)}
+          onAwarded={async () => {
+            await fetchBankData();
+            await fetchTreasuryStudents(effectiveBatchFilter);
+          }}
+        />
+      ) : (
+      <>
       {/* Virtual Card + Balances Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
         {/* Virtual Debit Card */}
         <div className="lg:col-span-5">
           <div
@@ -753,86 +768,88 @@ const SRBankPanel = ({ mode = 'student', onBalanceChanged }) => {
         </div>
 
         {/* Summary Metrics + Action Forms */}
-        <div className="lg:col-span-7 space-y-4">
+        <div className={`lg:col-span-7 ${isTreasury ? 'flex flex-col' : 'space-y-4'}`}>
           {isTreasury ? (
             <>
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
-                <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700/60 rounded-2xl p-4 shadow-sm">
-                  <p className="text-xs font-bold text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                    <Wallet size={14} className="text-emerald-500" />
-                    {treasuryScope === 'admin_bank' ? 'Admin Vault Balance' : 'Available Pool Balance'}
+              <div className="grid grid-cols-1 sm:grid-cols-2 auto-rows-fr gap-3.5 flex-1 h-full">
+                <div className="flex flex-col justify-between rounded-2xl border border-emerald-200/70 dark:border-emerald-500/30 bg-gradient-to-br from-emerald-50/80 to-white dark:from-emerald-950/30 dark:to-slate-900 p-5 shadow-sm">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-extrabold text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
+                      <span className="w-8 h-8 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                        <Wallet size={15} />
+                      </span>
+                      {treasuryScope === 'admin_bank' ? 'Admin Vault Balance' : 'Available Pool Balance'}
+                    </p>
+                  </div>
+                  <p className="text-3xl font-black text-slate-900 dark:text-white my-2 flex items-center gap-2 tabular-nums">
+                    {Number(balances.wallet || 0).toLocaleString('en-IN')} <GoldCoinIcon size={20} />
                   </p>
-                  <p className="text-2xl font-black text-slate-900 dark:text-white mt-1.5 flex items-center gap-1.5">
-                    {Number(balances.wallet || 0).toLocaleString()} <GoldCoinIcon size={18} />
-                  </p>
-                  <p className="text-[11px] text-slate-400 mt-1">
+                  <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                     {treasuryScope === 'admin_bank' ? 'Admin Treasury Balance' : 'Clearing Balance Held'}
                   </p>
                 </div>
 
-                <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700/60 rounded-2xl p-4 shadow-sm">
-                  <p className="text-xs font-bold text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                    <Sparkles size={14} className="text-indigo-500" /> Admin Vault Deposits
+                {isAdmin ? (
+                  <div className="flex flex-col justify-between rounded-2xl border border-indigo-200/70 dark:border-indigo-500/30 bg-gradient-to-br from-indigo-50/80 to-white dark:from-indigo-950/30 dark:to-slate-900 p-5 shadow-sm">
+                    <p className="text-xs font-extrabold text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5">
+                      <span className="w-8 h-8 rounded-xl bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                        <Sparkles size={15} />
+                      </span>
+                      Admin Vault Deposits
+                    </p>
+                    <p className="text-3xl font-black text-indigo-600 dark:text-indigo-300 my-2 flex items-center gap-2 tabular-nums">
+                      {Number(treasurySummary.adminGamificationTotal ?? treasurySummary.gamificationCollected ?? 0).toLocaleString('en-IN')} <GoldCoinIcon size={20} />
+                    </p>
+                    <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      {treasurySummary.adminGamificationCount ?? treasurySummary.gamificationCount ?? 0} settled debit receipts
+                    </p>
+                  </div>
+                ) : (
+                  <div className="flex flex-col justify-between rounded-2xl border border-indigo-200/70 dark:border-indigo-500/30 bg-gradient-to-br from-indigo-50/80 to-white dark:from-indigo-950/30 dark:to-slate-900 p-5 shadow-sm">
+                    <p className="text-xs font-extrabold text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5">
+                      <span className="w-8 h-8 rounded-xl bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                        <ArrowDownLeft size={15} />
+                      </span>
+                      Total Credited (CR)
+                    </p>
+                    <p className="text-3xl font-black text-indigo-600 dark:text-indigo-300 my-2 flex items-center gap-2 tabular-nums">
+                      +{Number(treasurySummary.totalCollected || 0).toLocaleString('en-IN')} <GoldCoinIcon size={20} />
+                    </p>
+                    <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      Total inflow to your Mentor Pool A/C
+                    </p>
+                  </div>
+                )}
+
+                <div className="flex flex-col justify-between rounded-2xl border border-teal-200/70 dark:border-teal-500/30 bg-gradient-to-br from-teal-50/80 to-white dark:from-teal-950/30 dark:to-slate-900 p-5 shadow-sm">
+                  <p className="text-xs font-extrabold text-teal-700 dark:text-teal-300 flex items-center gap-1.5">
+                    <span className="w-8 h-8 rounded-xl bg-rose-500/15 text-rose-500 flex items-center justify-center shrink-0">
+                      <ShieldAlert size={15} />
+                    </span>
+                    Penalties &amp; SRST (CR)
                   </p>
-                  <p className="text-2xl font-black text-indigo-600 dark:text-indigo-400 mt-1.5 flex items-center gap-1.5">
-                    {Number(treasurySummary.adminGamificationTotal ?? treasurySummary.gamificationCollected ?? 0).toLocaleString()} <GoldCoinIcon size={18} />
+                  <p className="text-3xl font-black text-emerald-600 dark:text-emerald-400 my-2 flex items-center gap-2 tabular-nums">
+                    +{Number((treasurySummary.penaltyCollected || 0) + (treasurySummary.serviceTaxCollected || 0)).toLocaleString('en-IN')} <GoldCoinIcon size={20} />
                   </p>
-                  <p className="text-[11px] text-slate-400 mt-1">
-                    {treasurySummary.adminGamificationCount ?? treasurySummary.gamificationCount ?? 0} settled debit receipts
+                  <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    {treasurySummary.penaltyCount || 0} penalties • {Number(treasurySummary.serviceTaxCollected || 0).toLocaleString('en-IN')} SRST ({treasurySummary.serviceTaxCount || 0})
                   </p>
                 </div>
 
-                <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700/60 rounded-2xl p-4 shadow-sm">
-                  <p className="text-xs font-bold text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                    <ShieldAlert size={14} className="text-rose-500" /> Penalties &amp; SRST (CR)
+                <div className="flex flex-col justify-between rounded-2xl border border-amber-200/70 dark:border-amber-500/30 bg-gradient-to-br from-amber-50/80 to-white dark:from-amber-950/25 dark:to-slate-900 p-5 shadow-sm">
+                  <p className="text-xs font-extrabold text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
+                    <span className="w-8 h-8 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                      <ArrowUpRight size={15} />
+                    </span>
+                    Disbursements (DR)
                   </p>
-                  <p className="text-2xl font-black text-emerald-600 dark:text-emerald-400 mt-1.5 flex items-center gap-1.5">
-                    +{Number((treasurySummary.penaltyCollected || 0) + (treasurySummary.serviceTaxCollected || 0)).toLocaleString()} <GoldCoinIcon size={18} />
+                  <p className="text-3xl font-black text-rose-600 dark:text-rose-400 my-2 flex items-center gap-2 tabular-nums">
+                    -{Number(treasurySummary.rewardsDistributed || 0).toLocaleString('en-IN')} <GoldCoinIcon size={20} />
                   </p>
-                  <p className="text-[11px] text-slate-400 mt-1">
-                    {treasurySummary.penaltyCount || 0} penalties • {Number(treasurySummary.serviceTaxCollected || 0).toLocaleString()} SRST ({treasurySummary.serviceTaxCount || 0})
-                  </p>
-                </div>
-
-                <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700/60 rounded-2xl p-4 shadow-sm">
-                  <p className="text-xs font-bold text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                    <ArrowUpRight size={14} className="text-amber-500" /> Disbursements (DR)
-                  </p>
-                  <p className="text-2xl font-black text-rose-600 dark:text-rose-400 mt-1.5 flex items-center gap-1.5">
-                    -{Number(treasurySummary.rewardsDistributed || 0).toLocaleString()} <GoldCoinIcon size={18} />
-                  </p>
-                  <p className="text-[11px] text-slate-400 mt-1">
+                  <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                     {treasurySummary.distributionCount || 0} outgoing payouts
                   </p>
                 </div>
-              </div>
-
-              <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700/60 rounded-2xl p-4 shadow-sm">
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                  <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                    {treasuryScope === 'admin_bank' ? 'Admin Treasury Vault — Account Summary' : 'Mentor Treasury Account Summary'}
-                  </h3>
-                  <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400">
-                    Total CR: +{Number(treasurySummary.totalCollected || 0).toLocaleString()} | Total DR: -{Number(treasurySummary.totalDebited || 0).toLocaleString()}
-                  </span>
-                </div>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  {treasuryScope === 'admin_bank'
-                    ? 'Consolidated ledger of all student debit settlements credited into the Admin Bank treasury account.'
-                    : 'Live reconciliation of penalty deposits credited to your Treasury Pool A/C and verified student disbursements debited from it.'}
-                </p>
-                {managedBatches.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 mt-3">
-                    {managedBatches.map((b) => (
-                      <span
-                        key={b._id}
-                        className="px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-700/60 text-slate-700 dark:text-slate-200 text-[11px] font-semibold"
-                      >
-                        {b.batchName}{b.batchCode ? ` (${b.batchCode})` : ''}
-                      </span>
-                    ))}
-                  </div>
-                )}
               </div>
             </>
           ) : (
@@ -1645,6 +1662,8 @@ const SRBankPanel = ({ mode = 'student', onBalanceChanged }) => {
             </div>
           </div>
         </div>
+      )}
+      </>
       )}
     </div>
   );

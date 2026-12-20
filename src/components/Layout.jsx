@@ -657,7 +657,9 @@ const Layout = () => {
   const applyThemeColor = (themeName) => {
     const activeFest = activeFestivalThemeRef.current;
     if (activeFest?.palette?.primary) {
-      applyCustomThemeVars(activeFest.slug || 'festival-active', activeFest.palette);
+      const festSlug = activeFest.slug || 'festival-active';
+      applyCustomThemeVars(festSlug, activeFest.palette);
+      setThemeColor(festSlug);
       return;
     }
     const resolvedInput = themeName || 'Emerald';
@@ -1006,7 +1008,9 @@ const Layout = () => {
         activeFestivalThemeRef.current = fest;
         setActiveFestivalTheme(fest);
         if (fest?.palette?.primary) {
-          applyCustomThemeVars(fest.slug || 'festival-active', fest.palette);
+          const festSlug = fest.slug || 'festival-active';
+          applyCustomThemeVars(festSlug, fest.palette);
+          setThemeColor(festSlug);
         } else {
           const personalTheme = gamificationData?.currentTheme || localStorage.getItem('theme-color') || user?.currentTheme || 'Emerald';
           applyThemeColor(personalTheme);
@@ -1022,7 +1026,9 @@ const Layout = () => {
         activeFestivalThemeRef.current = next;
         setActiveFestivalTheme(next);
         if (next?.palette?.primary) {
-          applyCustomThemeVars(next.slug || 'festival-active', next.palette);
+          const festSlug = next.slug || 'festival-active';
+          applyCustomThemeVars(festSlug, next.palette);
+          setThemeColor(festSlug);
         }
       } else {
         loadFestivalThemeState();

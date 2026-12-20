@@ -176,6 +176,25 @@ const StudentDashboard = () => {
   const [loading, setLoading] = useState(() => !analytics);
   const [analyticsFailed, setAnalyticsFailed] = useState(false);
 
+  // Reactively detect globally active Festival Theme (e.g., Christmas Ruby Frost) on <html>
+  // Placed above all early returns to follow React Rules of Hooks.
+  const [activeFestSlug, setActiveFestSlug] = useState(() => (
+    typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme-kind') === 'festival'
+      ? (document.documentElement.getAttribute('data-theme') || 'festival')
+      : ''
+  ));
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return undefined;
+    const syncFest = () => {
+      const isFest = document.documentElement.getAttribute('data-theme-kind') === 'festival';
+      setActiveFestSlug(isFest ? (document.documentElement.getAttribute('data-theme') || 'festival') : '');
+    };
+    syncFest();
+    const obs = new MutationObserver(syncFest);
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-theme-kind'] });
+    return () => obs.disconnect();
+  }, []);
+
   const isMountedRef = useRef(true);
   const retryTimerRef = useRef(null);
   const fetchAnalyticsRef = useRef(null);
@@ -404,17 +423,32 @@ const StudentDashboard = () => {
   const isSundayHomeSpecial = activeSpecial.isSunday;
   const isAnySpecialDay = activeSpecial.isSpecial;
 
+  const isGlobalFestivalTheme = Boolean(activeFestSlug);
+  const isChristmasActive = activeFestSlug.toLowerCase().includes('christmas');
+  const useEmeraldCards = !isGlobalFestivalTheme && themeColor === 'Emerald';
+
   return (
     <div className="max-w-7xl mx-auto space-y-6 pb-12">
       {/* Dynamic Magic Dust Shader Header Banner */}
-      <div className={`relative w-full min-h-[180px] bg-slate-950 rounded-3xl overflow-hidden border flex flex-col justify-center p-6 md:p-8 shadow-2xl mb-6 text-left ${
-        isFestivalHomeSpecial
-          ? 'border-purple-400/60 shadow-[0_14px_40px_-10px_rgba(168,85,247,0.45)]'
-          : isSundayHomeSpecial
-            ? 'border-amber-400/50 shadow-[0_14px_40px_-10px_rgba(245,158,11,0.35)]'
-            : 'border-slate-800'
-      }`}>
-        <div className="absolute inset-0 z-0 pointer-events-none bg-slate-950" />
+      <div
+        className={`relative w-full min-h-[180px] rounded-3xl overflow-hidden border flex flex-col justify-center p-6 md:p-8 shadow-2xl mb-6 text-left ${
+          isChristmasActive
+            ? 'border-white/25 shadow-[0_14px_40px_-10px_rgba(220,38,38,0.4)]'
+            : isFestivalHomeSpecial
+              ? 'bg-slate-950 border-purple-400/60 shadow-[0_14px_40px_-10px_rgba(168,85,247,0.45)]'
+              : isSundayHomeSpecial
+                ? 'bg-slate-950 border-amber-400/50 shadow-[0_14px_40px_-10px_rgba(245,158,11,0.35)]'
+                : 'bg-slate-950 border-slate-800'
+        }`}
+        style={
+          isChristmasActive
+            ? { background: 'linear-gradient(125deg, #1b0a10 0%, #0f172a 55%, #071b16 100%)', boxShadow: 'inset 0 1.5px 0 rgba(255,255,255,0.22), 0 14px 36px -10px rgba(220,38,38,0.32)' }
+            : isGlobalFestivalTheme
+              ? { background: 'linear-gradient(125deg, var(--dark-bg-gradient-start, #0f172a) 0%, var(--color-theme-primary) 55%, var(--color-theme-accent) 100%)' }
+              : undefined
+        }
+      >
+        {!isGlobalFestivalTheme && <div className="absolute inset-0 z-0 pointer-events-none bg-slate-950" />}
         <div className="absolute inset-0 z-2 pointer-events-none">
           <Suspense fallback={null}>
             <MagicDust 
@@ -679,11 +713,21 @@ const StudentDashboard = () => {
         {/* Left Column: Top = Task Completion, Bottom = Your Rank */}
         <div className="lg:col-span-4 flex flex-col gap-6">
           {/* Left Top: Task Completion */}
-          <Link to="/student/tasks" className={`flex-1 p-5 md:p-6 rounded-3xl border-t border-white/40 border-b-[3px] border-black/20 flex flex-col justify-between hover:-translate-y-1 active:translate-y-1 active:border-b-0 transition-all cursor-pointer block relative overflow-hidden group text-white ${
-            themeColor === 'Emerald'
-              ? 'bg-gradient-to-br from-emerald-400 to-emerald-600 shadow-lg shadow-emerald-500/40 hover:shadow-[0_12px_20px_-6px_rgba(16,185,129,0.5)]'
-              : 'bg-gradient-to-br from-primary-400 to-primary-600 shadow-lg shadow-theme-primary/40 hover:shadow-[0_12px_20px_-6px_var(--color-theme-primary)]'
-          }`}>
+          <Link
+            to="/student/tasks"
+            className={`flex-1 p-5 md:p-6 rounded-3xl border-t border-white/40 border-b-[3px] border-black/20 flex flex-col justify-between hover:-translate-y-1 active:translate-y-1 active:border-b-0 transition-all cursor-pointer block relative overflow-hidden group text-white ${
+              useEmeraldCards
+                ? 'bg-gradient-to-br from-emerald-400 to-emerald-600 shadow-lg shadow-emerald-500/40 hover:shadow-[0_12px_20px_-6px_rgba(16,185,129,0.5)]'
+                : 'bg-gradient-to-br from-primary-400 to-primary-600 shadow-lg shadow-theme-primary/40 hover:shadow-[0_12px_20px_-6px_var(--color-theme-primary)]'
+            }`}
+            style={
+              isChristmasActive
+                ? { background: 'linear-gradient(145deg, rgba(15,23,42,0.88) 0%, rgba(15,23,42,0.78) 65%, rgba(6,78,59,0.42) 100%)', borderColor: 'rgba(255,255,255,0.14)', boxShadow: 'inset 0 1.5px 0 rgba(255,255,255,0.22), 0 12px 30px -10px rgba(0,0,0,0.55)' }
+                : isGlobalFestivalTheme
+                  ? { background: 'linear-gradient(135deg, var(--color-theme-accent) 0%, var(--color-theme-primary) 120%)' }
+                  : undefined
+            }
+          >
             <div className="absolute top-0 right-0 w-32 h-32 bg-white/20 rounded-full blur-2xl -mr-10 -mt-10 pointer-events-none"></div>
             <div className="relative z-10 flex items-center justify-between">
               <div>
@@ -742,11 +786,21 @@ const StudentDashboard = () => {
           </Link>
 
           {/* Left Bottom: Your Rank (Leaderboard) */}
-          <Link to="/student/leaderboard" className={`flex-1 relative overflow-hidden rounded-3xl p-5 md:p-6 text-white border-t border-white/40 border-b-[3px] border-black/20 flex flex-col justify-between hover:-translate-y-1 active:translate-y-1 active:border-b-0 transition-all cursor-pointer group ${
-            themeColor === 'Emerald'
-              ? 'bg-gradient-to-br from-amber-500 to-orange-600 shadow-lg shadow-orange-500/40'
-              : 'bg-gradient-to-br from-primary-500 to-theme-accent shadow-lg shadow-theme-primary/40'
-          }`}>
+          <Link
+            to="/student/leaderboard"
+            className={`flex-1 relative overflow-hidden rounded-3xl p-5 md:p-6 text-white border-t border-white/40 border-b-[3px] border-black/20 flex flex-col justify-between hover:-translate-y-1 active:translate-y-1 active:border-b-0 transition-all cursor-pointer group ${
+              useEmeraldCards
+                ? 'bg-gradient-to-br from-amber-500 to-orange-600 shadow-lg shadow-orange-500/40'
+                : 'bg-gradient-to-br from-primary-500 to-theme-accent shadow-lg shadow-theme-primary/40'
+            }`}
+            style={
+              isChristmasActive
+                ? { background: 'linear-gradient(145deg, rgba(15,23,42,0.88) 0%, rgba(15,23,42,0.78) 62%, rgba(127,29,29,0.42) 100%)', borderColor: 'rgba(255,255,255,0.14)', boxShadow: 'inset 0 1.5px 0 rgba(255,255,255,0.22), 0 12px 30px -10px rgba(0,0,0,0.55)' }
+                : isGlobalFestivalTheme
+                  ? { background: 'linear-gradient(135deg, var(--color-theme-primary) 0%, #0f172a 135%)' }
+                  : undefined
+            }
+          >
             <div className="absolute top-0 right-0 w-32 h-32 bg-white/20 rounded-full blur-2xl -mr-10 -mt-10"></div>
             <div>
               <div className="flex items-center justify-between mb-3">
@@ -779,11 +833,20 @@ const StudentDashboard = () => {
         {/* Right Column: Top = Student ID, Bottom = CheckIN */}
         <div className="lg:col-span-8 flex flex-col gap-6">
           {/* Right Top: Student ID Card */}
-          <div className={`relative overflow-hidden rounded-3xl p-5 md:p-6 text-white border-t border-white/40 border-b-[3px] border-black/20 flex flex-col group ${
-            themeColor === 'Emerald'
-              ? 'bg-gradient-to-br from-emerald-400 to-teal-600 shadow-lg shadow-emerald-500/40'
-              : 'bg-gradient-to-br from-primary-400 to-theme-accent shadow-lg shadow-theme-accent/40'
-          }`}>
+          <div
+            className={`relative overflow-hidden rounded-3xl p-5 md:p-6 text-white border-t border-white/40 border-b-[3px] border-black/20 flex flex-col group ${
+              useEmeraldCards
+                ? 'bg-gradient-to-br from-emerald-400 to-teal-600 shadow-lg shadow-emerald-500/40'
+                : 'bg-gradient-to-br from-primary-400 to-theme-accent shadow-lg shadow-theme-accent/40'
+            }`}
+            style={
+              isChristmasActive
+                ? { background: 'linear-gradient(145deg, rgba(15,23,42,0.9) 0%, rgba(28,10,16,0.82) 55%, rgba(15,23,42,0.92) 100%)', borderColor: 'rgba(255,255,255,0.14)', boxShadow: 'inset 0 1.5px 0 rgba(255,255,255,0.22), 0 12px 30px -10px rgba(0,0,0,0.55)' }
+                : isGlobalFestivalTheme
+                  ? { background: 'linear-gradient(135deg, var(--color-theme-primary) 0%, #0f172a 140%)' }
+                  : undefined
+            }
+          >
             <div className="absolute top-0 right-0 w-32 h-32 bg-white/10 rounded-full -mr-10 -mt-10 blur-2xl"></div>
             <div className="absolute bottom-0 left-0 w-24 h-24 bg-black/10 rounded-full -ml-8 -mb-8 blur-xl"></div>
             
@@ -867,11 +930,20 @@ const StudentDashboard = () => {
           </div>
 
           {/* Right Bottom: CheckIN (Requirements + Stored/Badges + Timer + Check In Action) */}
-          <div className={`relative overflow-hidden rounded-3xl p-5 md:p-6 text-white border-t border-white/40 border-b-[3px] border-black/20 flex-1 flex flex-col justify-between group ${
-            themeColor === 'Emerald'
-              ? 'bg-gradient-to-br from-emerald-500 to-teal-700 shadow-lg shadow-emerald-600/40'
-              : 'bg-gradient-to-br from-primary-500 to-theme-accent shadow-lg shadow-theme-accent/40'
-          }`}>
+          <div
+            className={`relative overflow-hidden rounded-3xl p-5 md:p-6 text-white border-t border-white/40 border-b-[3px] border-black/20 flex-1 flex flex-col justify-between group ${
+              useEmeraldCards
+                ? 'bg-gradient-to-br from-emerald-500 to-teal-700 shadow-lg shadow-emerald-600/40'
+                : 'bg-gradient-to-br from-primary-500 to-theme-accent shadow-lg shadow-theme-accent/40'
+            }`}
+            style={
+              isChristmasActive
+                ? { background: 'linear-gradient(145deg, rgba(15,23,42,0.9) 0%, rgba(6,30,24,0.82) 58%, rgba(15,23,42,0.92) 100%)', borderColor: 'rgba(255,255,255,0.14)', boxShadow: 'inset 0 1.5px 0 rgba(255,255,255,0.22), 0 12px 30px -10px rgba(0,0,0,0.55)' }
+                : isGlobalFestivalTheme
+                  ? { background: 'linear-gradient(135deg, #064e3b 0%, var(--color-theme-primary) 135%)' }
+                  : undefined
+            }
+          >
             {/* Card Decorations */}
             <div className="absolute top-0 right-0 w-32 h-32 bg-white/10 rounded-full -mr-10 -mt-10 blur-2xl"></div>
             <div className="absolute bottom-0 left-0 w-24 h-24 bg-black/10 rounded-full -ml-8 -mb-8 blur-xl"></div>
@@ -1360,11 +1432,21 @@ const StudentDashboard = () => {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch mb-6">
         
         {/* Performance Insights */}
-        <Link to="/student/grades" className={`lg:col-span-4 p-6 rounded-3xl border-t border-white/40 border-b-[3px] border-black/20 flex flex-col justify-between hover:-translate-y-1 active:translate-y-1 active:border-b-0 transition-all cursor-pointer block relative overflow-hidden group text-white ${
-          themeColor === 'Emerald'
-            ? 'bg-gradient-to-br from-indigo-500 to-blue-600 shadow-lg shadow-indigo-500/40'
-            : 'bg-gradient-to-br from-primary-500 to-theme-accent shadow-lg shadow-theme-primary/40'
-        }`}>
+        <Link
+          to="/student/grades"
+          className={`lg:col-span-4 p-6 rounded-3xl border-t border-white/40 border-b-[3px] border-black/20 flex flex-col justify-between hover:-translate-y-1 active:translate-y-1 active:border-b-0 transition-all cursor-pointer block relative overflow-hidden group text-white ${
+            useEmeraldCards
+              ? 'bg-gradient-to-br from-indigo-500 to-blue-600 shadow-lg shadow-indigo-500/40'
+              : 'bg-gradient-to-br from-primary-500 to-theme-accent shadow-lg shadow-theme-primary/40'
+          }`}
+          style={
+            isChristmasActive
+              ? { background: 'linear-gradient(145deg, rgba(15,23,42,0.9) 0%, rgba(15,23,42,0.82) 65%, rgba(127,29,29,0.34) 100%)', borderColor: 'rgba(255,255,255,0.14)', boxShadow: 'inset 0 1.5px 0 rgba(255,255,255,0.2), 0 12px 28px -10px rgba(0,0,0,0.55)' }
+              : isGlobalFestivalTheme
+                ? { background: 'linear-gradient(135deg, #0f172a 0%, var(--color-theme-primary) 120%)' }
+                : undefined
+          }
+        >
           <div className="absolute top-0 right-0 w-32 h-32 bg-white/10 rounded-full blur-3xl pointer-events-none"></div>
           
           <div className="relative z-10 flex flex-col h-full justify-between">
@@ -1426,11 +1508,21 @@ const StudentDashboard = () => {
               )
             : 0;
           return (
-            <Link to="/student/grades?tab=mockDrives" className={`lg:col-span-4 p-6 rounded-3xl border-t border-white/40 border-b-[3px] border-black/20 flex flex-col justify-between hover:-translate-y-1 active:translate-y-1 active:border-b-0 transition-all cursor-pointer block relative overflow-hidden group text-white ${
-              themeColor === 'Emerald'
-                ? 'bg-gradient-to-br from-emerald-500 to-teal-600 shadow-lg shadow-teal-500/40'
-                : 'bg-gradient-to-br from-primary-400 to-theme-accent/95 shadow-lg shadow-theme-primary/40'
-            }`}>
+            <Link
+              to="/student/grades?tab=mockDrives"
+              className={`lg:col-span-4 p-6 rounded-3xl border-t border-white/40 border-b-[3px] border-black/20 flex flex-col justify-between hover:-translate-y-1 active:translate-y-1 active:border-b-0 transition-all cursor-pointer block relative overflow-hidden group text-white ${
+                useEmeraldCards
+                  ? 'bg-gradient-to-br from-emerald-500 to-teal-600 shadow-lg shadow-teal-500/40'
+                  : 'bg-gradient-to-br from-primary-400 to-theme-accent/95 shadow-lg shadow-theme-primary/40'
+              }`}
+              style={
+                isChristmasActive
+                  ? { background: 'linear-gradient(145deg, rgba(15,23,42,0.9) 0%, rgba(15,23,42,0.82) 65%, rgba(6,78,59,0.34) 100%)', borderColor: 'rgba(255,255,255,0.14)', boxShadow: 'inset 0 1.5px 0 rgba(255,255,255,0.2), 0 12px 28px -10px rgba(0,0,0,0.55)' }
+                  : isGlobalFestivalTheme
+                    ? { background: 'linear-gradient(135deg, var(--color-theme-accent) 0%, #0f172a 130%)' }
+                    : undefined
+              }
+            >
               <div className="absolute top-0 right-0 w-32 h-32 bg-white/20 rounded-full blur-2xl -mr-10 -mt-10 pointer-events-none"></div>
               <div className="absolute bottom-0 left-0 w-24 h-24 bg-black/10 rounded-full blur-xl -ml-8 -mb-8 pointer-events-none"></div>
 
@@ -1477,11 +1569,21 @@ const StudentDashboard = () => {
         })()}
 
         {/* Attendance Widget */}
-        <Link to="/attendance-tracker" className={`lg:col-span-4 p-6 rounded-3xl border-t border-white/40 border-b-[3px] border-black/20 flex flex-col hover:-translate-y-1 active:translate-y-1 active:border-b-0 transition-all cursor-pointer block relative overflow-hidden group text-white ${
-          themeColor === 'Emerald'
-            ? 'bg-gradient-to-br from-violet-500 to-purple-700 shadow-lg shadow-purple-500/40'
-            : 'bg-gradient-to-br from-primary-500 to-theme-accent shadow-lg shadow-theme-primary/40'
-        }`}>
+        <Link
+          to="/attendance-tracker"
+          className={`lg:col-span-4 p-6 rounded-3xl border-t border-white/40 border-b-[3px] border-black/20 flex flex-col hover:-translate-y-1 active:translate-y-1 active:border-b-0 transition-all cursor-pointer block relative overflow-hidden group text-white ${
+            useEmeraldCards
+              ? 'bg-gradient-to-br from-violet-500 to-purple-700 shadow-lg shadow-purple-500/40'
+              : 'bg-gradient-to-br from-primary-500 to-theme-accent shadow-lg shadow-theme-primary/40'
+          }`}
+          style={
+            isChristmasActive
+              ? { background: 'linear-gradient(145deg, rgba(15,23,42,0.9) 0%, rgba(28,10,16,0.75) 55%, rgba(6,30,24,0.78) 100%)', borderColor: 'rgba(255,255,255,0.14)', boxShadow: 'inset 0 1.5px 0 rgba(255,255,255,0.2), 0 12px 28px -10px rgba(0,0,0,0.55)' }
+              : isGlobalFestivalTheme
+                ? { background: 'linear-gradient(135deg, var(--color-theme-primary) 0%, var(--color-theme-accent) 125%)' }
+                : undefined
+          }
+        >
           <div className="absolute top-0 right-0 w-32 h-32 bg-white/20 rounded-full blur-2xl -mr-10 -mt-10 pointer-events-none"></div>
           <div className="absolute bottom-0 left-0 w-24 h-24 bg-black/10 rounded-full blur-xl -ml-8 -mb-8 pointer-events-none"></div>
 

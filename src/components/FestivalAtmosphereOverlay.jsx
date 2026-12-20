@@ -41,6 +41,24 @@ const StockingSvg = ({ size = 25, accent = '#10b981' }) => (
   </svg>
 );
 
+const CandyCaneSvg = ({ size = 24 }) => (
+  <svg width={size} height={size * 1.35} viewBox="0 0 28 38" fill="none" aria-hidden="true">
+    {/* Classic curved J-shaped Candy Cane */}
+    <path
+      d="M8 12C8 6.5 12.2 3 16.5 3C20.8 3 23.5 6.5 23.5 11.5V31.5C23.5 33.4 21.9 35 20 35C18.1 35 16.5 33.4 16.5 31.5V12C16.5 10.1 15.6 9.5 14.8 9.5C13.8 9.5 13 10.3 13 12C13 13.4 11.9 14.5 10.5 14.5C9.1 14.5 8 13.4 8 12Z"
+      fill="#ffffff"
+      stroke="#fecaca"
+      strokeWidth="0.9"
+    />
+    {/* Crisp red diagonal stripes */}
+    <path d="M16.5 15L23.5 12.5M16.5 21L23.5 18.5M16.5 27L23.5 24.5M16.5 32.5L23.2 30" stroke="#dc2626" strokeWidth="2.8" strokeLinecap="round" />
+    <path d="M14.5 3.6L19.5 6.5M9.2 8.2L13.6 10.2" stroke="#dc2626" strokeWidth="2.6" strokeLinecap="round" />
+    {/* Little green & red ribbon bow */}
+    <circle cx="20" cy="14" r="1.8" fill="#10b981" />
+    <path d="M18.2 14L15.2 12.5M21.8 14L24.8 12.5" stroke="#10b981" strokeWidth="1.8" strokeLinecap="round" />
+  </svg>
+);
+
 const BaubleSvg = ({ size = 20, color = '#dc2626' }) => (
   <svg width={size} height={size * 1.2} viewBox="0 0 28 34" fill="none" aria-hidden="true">
     <rect x="11" y="4" width="6" height="4" rx="1" fill="#facc15" />
@@ -86,13 +104,14 @@ const renderHangingOrnament = (cfg, slot) => {
   const { ornamentSet, primary, accent } = cfg;
   if (ornamentSet === 'christmas') {
     if (slot === 0) return <StockingSvg size={25} accent="#10b981" />;
-    if (slot === 1) return <StarOrnamentSvg size={23} color="#facc15" />;
-    if (slot === 2) return <JingleBellsSvg size={28} />;
-    if (slot === 3) return <BaubleSvg size={20} color="#dc2626" />;
-    if (slot === 4) return <StarOrnamentSvg size={21} color="#fde047" />;
-    if (slot === 5) return <StockingSvg size={24} accent="#f59e0b" />;
-    if (slot === 6) return <JingleBellsSvg size={26} />;
-    return <BaubleSvg size={20} color="#10b981" />;
+    if (slot === 1) return <StarOrnamentSvg size={24} color="#facc15" />;
+    if (slot === 2) return <CandyCaneSvg size={22} />;
+    if (slot === 3) return <JingleBellsSvg size={28} />;
+    if (slot === 4) return <StarOrnamentSvg size={22} color="#fde047" />;
+    if (slot === 5) return <CandyCaneSvg size={22} />;
+    if (slot === 6) return <StockingSvg size={24} accent="#f59e0b" />;
+    if (slot === 7) return <JingleBellsSvg size={26} />;
+    return <BaubleSvg size={20} color="#dc2626" />;
   }
   if (ornamentSet === 'diwali') {
     if (slot % 3 === 0) return <DiyaOrnamentSvg size={24} primary={primary} accent={accent} />;
@@ -293,18 +312,19 @@ const FestivalAtmosphereOverlay = ({ slug = '' }) => {
 
   const isRising = cfg.particleDir === 'rise';
   const slots = [
-    { left: '5%', h: 'h-4', sway: 'christmas-sway-slow', hide: '' },
-    { left: '16%', h: 'h-7', sway: 'christmas-sway-alt', hide: '' },
-    { left: '29%', h: 'h-5', sway: 'christmas-sway-slow', hide: '' },
-    { left: '44%', h: 'h-6', sway: 'christmas-sway-alt', hide: 'hidden md:flex' },
-    { left: '58%', h: 'h-4', sway: 'christmas-sway-slow', hide: 'hidden md:flex' },
-    { left: '72%', h: 'h-6', sway: 'christmas-sway-alt', hide: '' },
-    { left: '84%', h: 'h-5', sway: 'christmas-sway-slow', hide: 'hidden sm:flex' },
-    { left: '94%', h: 'h-7', sway: 'christmas-sway-alt', hide: '' }
+    { left: '4%', h: 'h-4', sway: 'christmas-sway-slow', hide: '' },
+    { left: '14%', h: 'h-7', sway: 'christmas-sway-alt', hide: '' },
+    { left: '24%', h: 'h-5', sway: 'christmas-sway-slow', hide: '' },
+    { left: '36%', h: 'h-6', sway: 'christmas-sway-alt', hide: 'hidden md:flex' },
+    { left: '49%', h: 'h-4', sway: 'christmas-sway-slow', hide: 'hidden md:flex' },
+    { left: '62%', h: 'h-6', sway: 'christmas-sway-alt', hide: 'hidden sm:flex' },
+    { left: '74%', h: 'h-5', sway: 'christmas-sway-slow', hide: '' },
+    { left: '85%', h: 'h-7', sway: 'christmas-sway-alt', hide: 'hidden sm:flex' },
+    { left: '95%', h: 'h-5', sway: 'christmas-sway-slow', hide: '' }
   ];
 
   return (
-    <div className="festival-atmosphere-overlay pointer-events-none fixed inset-0 z-[35] overflow-hidden" aria-hidden="true">
+    <div className="festival-atmosphere-overlay pointer-events-none fixed inset-0 z-[55] overflow-hidden" aria-hidden="true">
       {/* Top Twinkling Holiday Lights Garland */}
       <div className="christmas-garland-strip" style={{ borderTopColor: `${cfg.primary}99` }}>
         {bulbs.map((b) => (
