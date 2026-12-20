@@ -8,6 +8,7 @@ import {
   ArrowRight, ArrowUpRight, DollarSign, Sliders, Check
 } from 'lucide-react';
 import GoldCoinIcon from '../../components/GoldCoinIcon';
+import FestivalThemeStudio from '../../components/FestivalThemeStudio';
 import { useGlobalBatch } from '../../context/GlobalBatchContext';
 import { resolveMediaUrl } from '../../utils/mediaUrl';
 
@@ -494,6 +495,18 @@ const GamificationManagement = () => {
         >
           <BookOpen size={17} />
           Gamification Rules & Economics
+        </button>
+
+        <button
+          onClick={() => setActiveMainTab('festivalThemes')}
+          className={`pb-3 text-sm font-extrabold flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap border-b-2 ${
+            activeMainTab === 'festivalThemes'
+              ? 'border-fuchsia-500 text-fuchsia-500'
+              : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-300'
+          }`}
+        >
+          <Palette size={17} />
+          Festival Themes (28)
         </button>
       </div>
 
@@ -1235,6 +1248,10 @@ const GamificationManagement = () => {
             </div>
           </div>
         </div>
+      )}
+
+      {activeMainTab === 'festivalThemes' && (
+        <FestivalThemeStudio />
       )}
 
       {/* ═══════════════════════════════════════════════════════════════════════

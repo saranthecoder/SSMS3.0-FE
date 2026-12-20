@@ -791,8 +791,8 @@ html.dark .brand-logo-3d {
   transform: perspective(500px) rotateY(4deg) rotateX(-2deg) translateY(-2px) scale(1.06);
   box-shadow:
     0 14px 26px -6px rgba(15, 23, 42, 0.4),
-    0 5px 0 -1px rgba(16, 185, 129, 0.35),
-    0 0 20px -4px var(--color-theme-primary, rgba(16, 185, 129, 0.45)),
+    0 5px 0 -1px color-mix(in srgb, var(--color-theme-primary, #10b981) 35%, transparent),
+    0 0 20px -4px color-mix(in srgb, var(--color-theme-primary, #10b981) 45%, transparent),
     inset 0 2px 3px rgba(255, 255, 255, 0.95);
 }
 
@@ -814,7 +814,7 @@ html.dark .brand-title-3d {
     0 3px 0 #1e293b,
     0 4px 0 #0f172a,
     0 8px 14px rgba(0, 0, 0, 0.7),
-    0 0 18px rgba(16, 185, 129, 0.25);
+    0 0 18px color-mix(in srgb, var(--color-theme-primary, #10b981) 28%, transparent);
 }
 
 .brand-sub-3d {
@@ -852,12 +852,12 @@ html.dark .brand-sub-3d {
     z-index: 40;
     opacity: 0.78;
     filter: brightness(0.95);
-    background: rgba(255, 255, 255, 0.7);
-    border-color: rgba(16, 185, 129, 0.45);
+    background: color-mix(in srgb, var(--color-theme-primary, #10b981) 7%, rgba(255, 255, 255, 0.78));
+    border-color: color-mix(in srgb, var(--color-theme-primary, #10b981) 50%, transparent);
     color: #334155;
     box-shadow:
       0 4px 12px -6px rgba(0, 0, 0, 0.1),
-      0 0 0 1px rgba(16, 185, 129, 0.08);
+      0 0 0 1px color-mix(in srgb, var(--color-theme-primary, #10b981) 14%, transparent);
     backdrop-filter: blur(8px);
   }
 
@@ -865,12 +865,12 @@ html.dark .brand-sub-3d {
   html.dark .sidebar-dock-item:hover + .sidebar-dock-item {
     opacity: 0.76;
     filter: brightness(0.9);
-    background: rgba(15, 23, 42, 0.68);
-    border-color: rgba(52, 211, 153, 0.4);
+    background: color-mix(in srgb, var(--color-theme-primary, #10b981) 10%, rgba(15, 23, 42, 0.76));
+    border-color: color-mix(in srgb, var(--color-theme-primary, #10b981) 48%, transparent);
     color: #cbd5e1;
     box-shadow:
       0 6px 14px -6px rgba(0, 0, 0, 0.35),
-      0 0 0 1px rgba(52, 211, 153, 0.1);
+      0 0 0 1px color-mix(in srgb, var(--color-theme-primary, #10b981) 18%, transparent);
   }
 
   .sidebar-dock-item:has(+ .sidebar-dock-item:hover) .sidebar-dock-icon,
@@ -883,21 +883,21 @@ html.dark .brand-sub-3d {
   .sidebar-dock-item:hover {
     transform: translate3d(14px, 0, 0) scale(1.17);
     z-index: 60;
-    background: rgba(255, 255, 255, 0.96);
+    background: color-mix(in srgb, var(--color-theme-primary, #10b981) 8%, rgba(255, 255, 255, 0.96));
     border-color: var(--color-theme-primary, #10b981);
     box-shadow:
       0 14px 32px -6px rgba(0, 0, 0, 0.24),
-      0 0 0 1px rgba(16, 185, 129, 0.22),
-      0 0 22px -6px var(--color-theme-primary, rgba(16, 185, 129, 0.4));
+      0 0 0 1px color-mix(in srgb, var(--color-theme-primary, #10b981) 28%, transparent),
+      0 0 22px -6px color-mix(in srgb, var(--color-theme-primary, #10b981) 45%, transparent);
     backdrop-filter: blur(18px);
   }
 
   html.dark .sidebar-dock-item:hover {
-    background: rgba(15, 23, 42, 0.96);
+    background: color-mix(in srgb, var(--color-theme-primary, #10b981) 12%, rgba(15, 23, 42, 0.96));
     box-shadow:
       0 18px 36px -6px rgba(0, 0, 0, 0.62),
-      0 0 0 1px rgba(52, 211, 153, 0.32),
-      0 0 26px -6px var(--color-theme-primary, rgba(16, 185, 129, 0.5));
+      0 0 0 1px color-mix(in srgb, var(--color-theme-primary, #10b981) 36%, transparent),
+      0 0 26px -6px color-mix(in srgb, var(--color-theme-primary, #10b981) 52%, transparent);
   }
 
   .sidebar-dock-item:hover .sidebar-dock-icon {
@@ -913,16 +913,32 @@ html.dark .brand-sub-3d {
 /* Sleek left-edge scrollbar for macOS Dock sidebar breakout */
 .sidebar-left-scrollbar {
   direction: rtl;
-  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.16) transparent;
+}
+
+.dark .sidebar-left-scrollbar {
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
 }
 
 .sidebar-left-scrollbar::-webkit-scrollbar {
-  width: 4px;
+  width: 3px;
 }
 
 .sidebar-left-scrollbar::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.35);
+  background: rgba(148, 163, 184, 0.16);
   border-radius: 9999px;
+}
+
+.dark .sidebar-left-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.sidebar-left-scrollbar:hover::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.34);
+}
+
+.dark .sidebar-left-scrollbar:hover::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.28);
 }
 
 .sidebar-left-scrollbar::-webkit-scrollbar-track {
@@ -931,6 +947,369 @@ html.dark .brand-sub-3d {
 
 .sidebar-dock-icon {
   transition: transform 300ms cubic-bezier(0.22, 1, 0.36, 1), color 200ms ease;
+}
+
+/* ─── Christmas Ruby Frost Festival Theme Effects ─── */
+@keyframes christmas-snow-fall {
+  0% {
+    transform: translate3d(0, -24px, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(var(--snow-drift, 18px), 52vh, 0) rotate(180deg);
+  }
+  100% {
+    transform: translate3d(calc(var(--snow-drift, 18px) * -0.4), 106vh, 0) rotate(360deg);
+  }
+}
+
+@keyframes christmas-bulb-twinkle {
+  0%, 100% {
+    opacity: 0.95;
+    transform: scale(1);
+    filter: brightness(1.15);
+  }
+  50% {
+    opacity: 0.42;
+    transform: scale(0.8);
+    filter: brightness(0.75);
+  }
+}
+
+.christmas-garland-strip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 10px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-around;
+  padding: 0 12px;
+  border-top: 2px solid rgba(20, 83, 45, 0.72);
+  pointer-events: none;
+  z-index: 40;
+}
+
+.christmas-bulb {
+  width: 7px;
+  height: 9px;
+  border-radius: 50% 50% 55% 55%;
+  margin-top: 1px;
+  animation: christmas-bulb-twinkle 2.2s ease-in-out infinite;
+}
+
+.christmas-snowflake {
+  position: fixed;
+  top: -20px;
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.96) 0%, rgba(226, 232, 240, 0.7) 65%, transparent 100%);
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.75), 0 0 12px rgba(220, 38, 38, 0.16);
+  animation-name: christmas-snow-fall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+
+.christmas-snowflake--star {
+  background: radial-gradient(circle, #ffffff 0%, #fef08a 55%, rgba(255, 255, 255, 0) 100%);
+  box-shadow: 0 0 10px rgba(250, 204, 21, 0.8), 0 0 14px rgba(255, 255, 255, 0.9);
+}
+
+/* Hanging Ornaments (Stars, Jingle Bells, Stockings, Baubles) */
+.christmas-ornament-row {
+  position: fixed;
+  top: 6px;
+  left: 0;
+  right: 0;
+  height: 76px;
+  pointer-events: none;
+  z-index: 39;
+}
+
+.christmas-ornament {
+  position: fixed;
+  top: 6px;
+  transform: translateX(-50%);
+  transform-origin: top center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.35));
+}
+
+.christmas-cord {
+  display: block;
+  width: 1.5px;
+  background: linear-gradient(180deg, #facc15 0%, rgba(250, 204, 21, 0.5) 100%);
+}
+
+@keyframes christmas-sway-a {
+  0%, 100% { transform: translateX(-50%) rotate(-6deg); }
+  50% { transform: translateX(-50%) rotate(6deg); }
+}
+
+@keyframes christmas-sway-b {
+  0%, 100% { transform: translateX(-50%) rotate(5deg); }
+  50% { transform: translateX(-50%) rotate(-5deg); }
+}
+
+.christmas-sway-slow {
+  animation: christmas-sway-a 4.2s ease-in-out infinite;
+}
+
+.christmas-sway-alt {
+  animation: christmas-sway-b 3.6s ease-in-out infinite;
+}
+
+/* Flying Santa Claus & Sleigh */
+@keyframes christmas-santa-flight {
+  0% {
+    transform: translate3d(-260px, 18px, 0) scale(0.88) rotate(-2deg);
+    opacity: 0;
+  }
+  6% {
+    opacity: 0.95;
+  }
+  25% {
+    transform: translate3d(24vw, -8px, 0) scale(0.92) rotate(2deg);
+  }
+  50% {
+    transform: translate3d(52vw, 12px, 0) scale(0.96) rotate(-1.5deg);
+  }
+  75% {
+    transform: translate3d(78vw, -10px, 0) scale(0.92) rotate(2deg);
+  }
+  94% {
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate3d(calc(100vw + 260px), 10px, 0) scale(0.88) rotate(-2deg);
+    opacity: 0;
+  }
+}
+
+.christmas-santa-flyer {
+  position: fixed;
+  top: 76px;
+  left: 0;
+  z-index: 38;
+  pointer-events: none;
+  animation: christmas-santa-flight 22s linear infinite;
+  will-change: transform, opacity;
+}
+
+/* Interactive Cursor-Moving Snowfall Trail */
+@keyframes cursor-snow-drift {
+  0% {
+    transform: translate3d(-50%, -50%, 0) scale(1) rotate(0deg);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate3d(calc(-50% + var(--cs-dx, 0px)), calc(-50% + var(--cs-dy, 60px)), 0) scale(0.25) rotate(var(--cs-rot, 160deg));
+    opacity: 0;
+  }
+}
+
+.cursor-snow-particle {
+  position: fixed;
+  pointer-events: none;
+  user-select: none;
+  animation: cursor-snow-drift 1.05s cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+/* Soft Bottom Snowdrift Frost Rim */
+.christmas-snow-ground {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 18px;
+  pointer-events: none;
+  z-index: 33;
+  background: linear-gradient(180deg, transparent 0%, rgba(255, 255, 255, 0.28) 65%, rgba(241, 245, 249, 0.55) 100%);
+}
+
+html.dark .christmas-snow-ground {
+  background: linear-gradient(180deg, transparent 0%, rgba(226, 232, 240, 0.1) 60%, rgba(255, 255, 255, 0.22) 100%);
+}
+
+/* Dynamic Bottom Horizon Rim Glow for all non-Christmas Festival Themes */
+.festival-horizon-glow {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 22px;
+  pointer-events: none;
+  z-index: 33;
+}
+
+html[data-theme*="christmas"] body {
+  background-image:
+    radial-gradient(circle at 10% 10%, rgba(220, 38, 38, 0.16) 0%, transparent 40%),
+    radial-gradient(circle at 90% 16%, rgba(16, 185, 129, 0.16) 0%, transparent 42%),
+    radial-gradient(circle at 50% 95%, rgba(250, 204, 21, 0.1) 0%, transparent 45%),
+    linear-gradient(135deg, #fff1f2 0%, #f0fdf4 52%, #ffffff 100%) !important;
+}
+
+html.dark[data-theme*="christmas"] body {
+  background-image:
+    radial-gradient(circle at 12% 10%, rgba(220, 38, 38, 0.28) 0%, transparent 42%),
+    radial-gradient(circle at 88% 18%, rgba(16, 185, 129, 0.24) 0%, transparent 44%),
+    radial-gradient(circle at 50% 92%, rgba(250, 204, 21, 0.12) 0%, transparent 46%),
+    linear-gradient(135deg, #1c0910 0%, #071b16 55%, #040b0e 100%) !important;
+}
+
+/* Rising Particle Animation (Embers, Lantern Sparks, Shimmer) */
+@keyframes festival-particle-rise {
+  0% {
+    transform: translate3d(0, 106vh, 0) scale(0.75) rotate(0deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.9;
+  }
+  50% {
+    transform: translate3d(var(--snow-drift, 18px), 52vh, 0) scale(1.05) rotate(180deg);
+  }
+  88% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate3d(calc(var(--snow-drift, 18px) * -0.4), -30px, 0) scale(0.55) rotate(360deg);
+    opacity: 0;
+  }
+}
+
+.festival-particle--rise {
+  top: 0;
+  animation-name: festival-particle-rise;
+}
+
+/* Universal Glossy Frosted Shine for ALL 28 Festival Themes */
+html[data-theme-kind="festival"] aside.glass-panel,
+html[data-theme*="christmas"] aside.glass-panel {
+  border-right-color: rgba(255, 255, 255, 0.28) !important;
+  box-shadow:
+    inset -1px 0 0 rgba(255, 255, 255, 0.22),
+    4px 0 32px -10px color-mix(in srgb, var(--color-theme-primary, #9333ea) 34%, transparent),
+    0 0 28px -12px color-mix(in srgb, var(--color-theme-accent, #f59e0b) 28%, transparent);
+  backdrop-filter: blur(24px) saturate(165%);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
+}
+
+html[data-theme-kind="festival"] header,
+html[data-theme*="christmas"] header {
+  border-bottom-color: rgba(255, 255, 255, 0.24) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    0 6px 28px -8px color-mix(in srgb, var(--color-theme-primary, #9333ea) 32%, transparent);
+  backdrop-filter: blur(24px) saturate(165%);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
+}
+
+/* Glossy Frosted Shine Sweep */
+@keyframes christmas-gloss-sweep {
+  0% {
+    transform: translateX(-140%) skewX(-22deg);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.72;
+  }
+  42% {
+    transform: translateX(220%) skewX(-22deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translateX(220%) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+html[data-theme-kind="festival"] .glass-panel:not(aside),
+html[data-theme*="christmas"] .glass-panel:not(aside) {
+  position: relative;
+  overflow: hidden;
+}
+
+html[data-theme-kind="festival"] .glass-panel,
+html[data-theme*="christmas"] .glass-panel {
+  backdrop-filter: blur(22px) saturate(165%);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  border-color: rgba(255, 255, 255, 0.34) !important;
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.52),
+    inset 0 -1px 0 color-mix(in srgb, var(--color-theme-primary, #9333ea) 16%, transparent),
+    0 12px 34px -8px color-mix(in srgb, var(--color-theme-primary, #9333ea) 24%, transparent),
+    0 4px 20px -6px color-mix(in srgb, var(--color-theme-accent, #f59e0b) 18%, transparent);
+}
+
+html.dark[data-theme-kind="festival"] .glass-panel,
+html.dark[data-theme*="christmas"] .glass-panel {
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.09) 0%,
+    rgba(15, 23, 42, 0.54) 55%,
+    color-mix(in srgb, var(--color-theme-accent, #10b981) 18%, transparent) 100%
+  ) !important;
+  border-color: rgba(255, 255, 255, 0.2) !important;
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -1px 0 color-mix(in srgb, var(--color-theme-accent, #10b981) 22%, transparent),
+    0 14px 38px -8px rgba(0, 0, 0, 0.55),
+    0 0 28px -10px color-mix(in srgb, var(--color-theme-primary, #dc2626) 32%, transparent);
+}
+
+html[data-theme-kind="festival"] .glass-panel:not(aside)::before,
+html[data-theme*="christmas"] .glass-panel:not(aside)::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.14) 35%,
+    rgba(255, 255, 255, 0.42) 50%,
+    rgba(255, 255, 255, 0.14) 65%,
+    transparent 100%
+  );
+  pointer-events: none;
+  z-index: 1;
+  animation: christmas-gloss-sweep 6.5s ease-in-out infinite;
+}
+
+html.dark[data-theme-kind="festival"] .glass-panel:not(aside)::before,
+html.dark[data-theme*="christmas"] .glass-panel:not(aside)::before {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.06) 35%,
+    rgba(255, 255, 255, 0.22) 50%,
+    rgba(255, 255, 255, 0.06) 65%,
+    transparent 100%
+  );
+}
+
+html[data-theme-kind="festival"] .btn-primary,
+html[data-theme*="christmas"] .btn-primary {
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.65),
+    0 6px 22px -4px color-mix(in srgb, var(--color-theme-primary, #dc2626) 55%, transparent),
+    0 0 18px -6px color-mix(in srgb, var(--color-theme-accent, #10b981) 45%, transparent) !important;
+}
+
+html[data-theme-kind="festival"] .btn-primary::after,
+html[data-theme*="christmas"] .btn-primary::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 40%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.55), transparent);
+  pointer-events: none;
+  animation: christmas-gloss-sweep 4.2s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -946,7 +1325,17 @@ html.dark .brand-sub-3d {
   .festival-shine-card::after,
   .festival-shine-pill,
   .sidebar-dock-item,
-  .sidebar-dock-icon {
+  .sidebar-dock-icon,
+  .christmas-snowflake,
+  .christmas-bulb,
+  .christmas-santa-flyer,
+  .christmas-sway-slow,
+  .christmas-sway-alt,
+  .cursor-snow-particle,
+  html[data-theme-kind="festival"] .glass-panel:not(aside)::before,
+  html[data-theme-kind="festival"] .btn-primary::after,
+  html[data-theme*="christmas"] .glass-panel:not(aside)::before,
+  html[data-theme*="christmas"] .btn-primary::after {
     animation: none !important;
     transition: none !important;
   }

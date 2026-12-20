@@ -119,6 +119,7 @@ const CheckInPermissions = lazyWithRetry(() => import('./pages/admin/CheckInPerm
 const FacultyAttendance = lazyWithRetry(() => import('./pages/admin/FacultyAttendance'));
 const ActivityLogs = lazyWithRetry(() => import('./pages/admin/ActivityLogs'));
 const GamificationManagement = lazyWithRetry(() => import('./pages/admin/GamificationManagement'));
+const StudentThemePreview = lazyWithRetry(() => import('./pages/admin/StudentThemePreview'));
 const NotesManagement = lazyWithRetry(() => import('./pages/admin/NotesManagement'));
 const MentorManagement = lazyWithRetry(() => import('./pages/admin/MentorManagement'));
 const PortalDirectory = lazyWithRetry(() => import('./pages/admin/PortalDirectory'));
@@ -358,6 +359,11 @@ function App() {
             } />
             <Route path="*" element={<div className="p-8"><h1 className="text-2xl">Page Under Construction</h1></div>} />
           </Route>
+
+          {/* Standalone Sample Student Panel Festival Theme Preview (opens in new tab from Admin Studio) */}
+          <Route path="/admin/theme-preview/:slug" element={
+            <ProtectedRoute allowedRoles={['admin', 'mentor']}><StudentThemePreview /></ProtectedRoute>
+          } />
 
           {/* Standalone Fullscreen Placement Quiz Exam Route (outside Layout sidebar/chrome) */}
           <Route path="/student/quizzes/:id/exam" element={

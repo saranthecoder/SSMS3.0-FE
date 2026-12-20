@@ -402,7 +402,7 @@ const ClusterBWeeklyWorkloadSection = ({
                 <span className="text-slate-300 dark:text-slate-600">•</span>
                 <span className="inline-flex items-center gap-1">
                   <Clock size={10} className="text-amber-500" />
-                  Ends 11:59 PM IST ({formatCountdownHM(remainingTodayMs)} • Auto-claims at EOD)
+                  Ends 11:59 PM IST ({bonusData ? formatCountdownHM(remainingTodayMs) : 'Syncing...'} • Auto-claims at EOD)
                 </span>
                 {activeExclusions.length > 0 && (
                   <>
@@ -568,14 +568,14 @@ const ClusterBWeeklyWorkloadSection = ({
                           type="button"
                           disabled={Boolean(claimingKey)}
                           onClick={() => handleClaimBonus(key, m.milestone)}
-                          className="px-2 py-1.5 rounded-xl bg-amber-50 dark:bg-amber-500/15 border border-amber-300 dark:border-amber-500/40 hover:bg-amber-100 dark:hover:bg-amber-500/25 text-amber-800 dark:text-amber-200 text-center cursor-pointer transition-colors disabled:opacity-60"
+                          className="relative z-10 px-2 py-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 border border-emerald-300/80 text-white shadow-md shadow-emerald-500/30 hover:shadow-lg hover:-translate-y-0.5 text-center cursor-pointer transition-all disabled:opacity-60"
                           title={`Unlocked! Click to claim +${m.coins.toLocaleString()} coins`}
                         >
                           <div className="text-[10px] font-black flex items-center justify-center gap-1 tabular-nums">
-                            {claimingKey === btnKey ? <Loader2 size={10} className="animate-spin" /> : <Coins size={10} className="text-amber-600 dark:text-amber-400" />}
+                            {claimingKey === btnKey ? <Loader2 size={10} className="animate-spin" /> : <Coins size={10} className="text-yellow-200" />}
                             <span>{m.milestone}%</span>
                           </div>
-                          <div className="text-[10px] font-extrabold text-amber-700 dark:text-amber-300 tabular-nums">
+                          <div className="text-[10px] font-black text-white tabular-nums">
                             Claim +{m.coins.toLocaleString()}
                           </div>
                         </button>

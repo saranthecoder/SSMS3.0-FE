@@ -26,6 +26,8 @@ import {
   saveLocalSidebarPreferences
 } from '../utils/sidebarCustomization';
 import { invalidateCacheForRoute, invalidateCacheForSocketEvent, markManualReloadActive } from '../utils/clientApiCache';
+import { applyCustomThemeVars } from '../utils/festivalTheme';
+import FestivalAtmosphereOverlay from './FestivalAtmosphereOverlay';
 import { triggerInternalPageReload } from '../utils/useInternalReload';
 import {
   PET_EMOJIS,
@@ -648,9 +650,22 @@ const Layout = () => {
 
   const [showThemeMenu, setShowThemeMenu] = useState(false);
   const themeMenuRef = useRef(null);
+  const [activeFestivalTheme, setActiveFestivalTheme] = useState(null);
+  const activeFestivalThemeRef = useRef(null);
+  const storeThemeConfigsRef = useRef({});
 
   const applyThemeColor = (themeName) => {
+    const activeFest = activeFestivalThemeRef.current;
+    if (activeFest?.palette?.primary) {
+      applyCustomThemeVars(activeFest.slug || 'festival-active', activeFest.palette);
+      return;
+    }
     const resolvedInput = themeName || 'Emerald';
+    const customShopTheme = storeThemeConfigsRef.current[resolvedInput];
+    if (customShopTheme?.primary) {
+      applyCustomThemeVars(resolvedInput, customShopTheme);
+      return;
+    }
     let selected;
     if (resolvedInput === 'Custom') {
       const savedCustom = localStorage.getItem('custom-theme-color') || customColor;
@@ -966,7 +981,61 @@ const Layout = () => {
       const savedTheme = localStorage.getItem('theme-color') || user?.currentTheme || 'Emerald';
       applyThemeColor(savedTheme);
     }
-  }, [gamificationData, gamificationData?.currentTheme, user?.currentTheme]);
+  }, [gamificationData, gamificationData?.currentTheme, user?.currentTheme, activeFestivalTheme]);
+
+  useEffect(() => {
+    if (!user?._id) return;
+    let cancelled = false;
+    const loadFestivalThemeState = async () => {
+      try {
+        const [activeRes, configsRes] = await Promise.allSettled([
+          axios.get('/festival-themes/active', { _skipOutagePopup: true }),
+          axios.get('/festival-themes/store-configs', { _skipOutagePopup: true })
+        ]);
+        if (cancelled) return;
+        if (configsRes.status === 'fulfilled') {
+          const map = {};
+          for (const item of configsRes.value?.data?.themes || []) {
+            if (item?.value && item?.themeConfig?.primary) {
+              map[item.value] = item.themeConfig;
+            }
+          }
+          storeThemeConfigsRef.current = map;
+        }
+        const fest = activeRes.status === 'fulfilled' ? (activeRes.value?.data?.activeTheme || null) : null;
+        activeFestivalThemeRef.current = fest;
+        setActiveFestivalTheme(fest);
+        if (fest?.palette?.primary) {
+          applyCustomThemeVars(fest.slug || 'festival-active', fest.palette);
+        } else {
+          const personalTheme = gamificationData?.currentTheme || localStorage.getItem('theme-color') || user?.currentTheme || 'Emerald';
+          applyThemeColor(personalTheme);
+        }
+      } catch {
+        // ignore festival theme fetch errors
+      }
+    };
+    loadFestivalThemeState();
+    const handleFestivalSocket = (payload) => {
+      const next = payload?.activeTheme !== undefined ? payload.activeTheme : null;
+      if (payload?.action === 'released' || payload?.action === 'updated') {
+        activeFestivalThemeRef.current = next;
+        setActiveFestivalTheme(next);
+        if (next?.palette?.primary) {
+          applyCustomThemeVars(next.slug || 'festival-active', next.palette);
+        }
+      } else {
+        loadFestivalThemeState();
+      }
+    };
+    if (socket) {
+      socket.on('festival-theme-updated', handleFestivalSocket);
+    }
+    return () => {
+      cancelled = true;
+      if (socket) socket.off('festival-theme-updated', handleFestivalSocket);
+    };
+  }, [user?._id, socket]);
 
   useEffect(() => {
     const handleShopThemeChange = (e) => {
@@ -2699,7 +2768,7 @@ const Layout = () => {
   };
 
   const handleLogout = async () => {
-    if (sessionActive) {
+    if (user?.role === 'student' && sessionActive) {
       Swal.fire({
         icon: 'warning',
         title: 'Please Check Out First',
@@ -3032,6 +3101,7 @@ const Layout = () => {
 
   return (
     <div className={`transition-colors duration-500 flex bg-transparent relative ${location.pathname.includes('/chat') ? 'h-screen overflow-hidden' : 'min-h-screen'}`}>
+      <FestivalAtmosphereOverlay slug={activeFestivalTheme?.slug || ''} />
       {/* Signature Theme Card Shimmer, Surface Tint & Button Glow Overrides across ALL Equipped Themes */}
       {themeColor && themeColor !== 'Emerald' && themeColor !== 'Custom' && (() => {
         const activeThemeObj = themes.find(t => t.name === themeColor) || themes[0];

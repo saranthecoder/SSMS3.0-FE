@@ -750,7 +750,24 @@ const GamificationShop = () => {
                     {['theme', 'effect', 'namecolor'].includes(item.category) ? (
                       <div className="w-full h-20 bg-slate-900/10 dark:bg-slate-900/40 border border-slate-200 dark:border-slate-700/50 flex items-center justify-center overflow-hidden my-2 rounded-2xl shadow-inner transition-colors group-hover:border-violet-500/30">
                         {item.category === 'theme' ? (
-                          getThemePreviewComponent(item.value)
+                          item.themeConfig?.primary ? (
+                            <div
+                              className="w-full h-full flex flex-col items-center justify-center gap-1 p-2"
+                              style={{
+                                background: `linear-gradient(135deg, ${item.themeConfig.primary} 0%, ${item.themeConfig.accent || item.themeConfig.primary} 100%)`
+                              }}
+                            >
+                              <span className="px-2 py-0.5 rounded-full bg-black/35 backdrop-blur-sm text-white text-[9px] font-black uppercase tracking-wider">
+                                Festival Edition
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <span className="w-3.5 h-3.5 rounded-full border border-white shadow-sm" style={{ backgroundColor: item.themeConfig.primary }} />
+                                <span className="w-3.5 h-3.5 rounded-full border border-white shadow-sm" style={{ backgroundColor: item.themeConfig.accent || item.themeConfig.primary }} />
+                              </div>
+                            </div>
+                          ) : (
+                            getThemePreviewComponent(item.value)
+                          )
                         ) : item.category === 'effect' ? (
                           getEffectPreviewComponent(item.value)
                         ) : (
@@ -1176,38 +1193,59 @@ const GamificationShop = () => {
             )}
           </div>
 
-          {/* Mystery Chest Shop (All 5 Tiers) */}
+          {/* Mystery Chest Shop (All 5 Tiers — 1 per week limit for students) */}
           <div className="md:col-span-2 bg-white dark:bg-slate-800 rounded-3xl border border-slate-100 dark:border-slate-700 p-6 shadow-lg">
-            <h3 className="text-lg font-extrabold text-slate-900 dark:text-white mb-4 flex items-center gap-2">
-              <ShoppingBag size={20} className="text-amber-500" /> Mystery Box Store
-            </h3>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-              {[
-                { type: 'Bronze', cost: gamificationData?.mysteryBoxPrices?.Bronze || 600, color: 'text-amber-700 dark:text-amber-500', desc: '500–1,500 coins & XP' },
-                { type: 'Silver', cost: gamificationData?.mysteryBoxPrices?.Silver || 2500, color: 'text-slate-500 dark:text-slate-300', desc: '2,200–6,000 + rare drop' },
-                { type: 'Gold', cost: gamificationData?.mysteryBoxPrices?.Gold || 7500, color: 'text-yellow-600 dark:text-yellow-400', desc: '7,000–18,000 + rare chance' },
-                { type: 'Diamond', cost: gamificationData?.mysteryBoxPrices?.Diamond || 15000, color: 'text-cyan-600 dark:text-cyan-400', desc: '15,000–40,000 + epic drops' },
-                { type: 'Legendary', cost: gamificationData?.mysteryBoxPrices?.Legendary || 30000, color: 'text-purple-600 dark:text-purple-400', desc: '35,000–90,000 jackpot' }
-              ].map((chest) => (
-                <div key={chest.type} className="flex flex-col items-center justify-between p-4 bg-slate-50 dark:bg-slate-900/30 border border-slate-200 dark:border-slate-700/50 rounded-2xl transition-all hover:-translate-y-1 hover:shadow-lg text-center gami-card-float">
-                  <div className="flex flex-col items-center">
-                    <ChestSvgIcon type={chest.type} size={52} animated={chest.type === 'Legendary' || chest.type === 'Diamond'} />
-                    <span className={`text-sm font-extrabold block mt-1 ${chest.color}`}>{chest.type}</span>
-                    <p className="text-[10px] text-slate-400 mt-0.5">{chest.desc}</p>
-                    <p className="text-xs text-slate-600 dark:text-slate-300 mt-2 font-extrabold inline-flex items-center gap-1">
-                      {chest.cost.toLocaleString()} <GoldCoinIcon size={13} />
-                    </p>
+            {(() => {
+              const isStaff = authUser?.role === 'admin' || authUser?.role === 'mentor';
+              const weeklyUsed = !isStaff && Boolean(gamificationData?.mysteryBoxPurchasedThisWeek);
+              return (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                    <h3 className="text-lg font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                      <ShoppingBag size={20} className="text-amber-500" /> Mystery Box Store
+                    </h3>
+                    {!isStaff && (
+                      <span
+                        className={`px-3 py-1 rounded-full text-[11px] font-extrabold border ${
+                          weeklyUsed
+                            ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/30'
+                            : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                        }`}
+                      >
+                        {weeklyUsed ? '1 / 1 Used This Week • Resets Mon 12 AM IST' : 'Limit: 1 Box / Week (1 Left)'}
+                      </span>
+                    )}
                   </div>
-                  <button
-                    onClick={() => handleBuyChest(chest.type, chest.cost)}
-                    disabled={(userCoins || 0) < chest.cost && authUser?.role !== 'admin' && authUser?.role !== 'mentor'}
-                    className="w-full mt-3 py-2 bg-gradient-to-r from-amber-500 to-orange-500 hover:brightness-105 disabled:from-slate-200 disabled:to-slate-300 dark:disabled:from-slate-800 dark:disabled:to-slate-700 disabled:text-slate-400 text-white font-extrabold text-xs rounded-xl shadow-sm transition-all cursor-pointer disabled:cursor-not-allowed"
-                  >
-                    Buy Box
-                  </button>
-                </div>
-              ))}
-            </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+                    {[
+                      { type: 'Bronze', cost: gamificationData?.mysteryBoxPrices?.Bronze || 600, color: 'text-amber-700 dark:text-amber-500', desc: '500–1,500 coins & XP' },
+                      { type: 'Silver', cost: gamificationData?.mysteryBoxPrices?.Silver || 2500, color: 'text-slate-500 dark:text-slate-300', desc: '2,200–6,000 + rare drop' },
+                      { type: 'Gold', cost: gamificationData?.mysteryBoxPrices?.Gold || 7500, color: 'text-yellow-600 dark:text-yellow-400', desc: '7,000–18,000 + rare chance' },
+                      { type: 'Diamond', cost: gamificationData?.mysteryBoxPrices?.Diamond || 15000, color: 'text-cyan-600 dark:text-cyan-400', desc: '15,000–40,000 + epic drops' },
+                      { type: 'Legendary', cost: gamificationData?.mysteryBoxPrices?.Legendary || 30000, color: 'text-purple-600 dark:text-purple-400', desc: '35,000–90,000 jackpot' }
+                    ].map((chest) => (
+                      <div key={chest.type} className="flex flex-col items-center justify-between p-4 bg-slate-50 dark:bg-slate-900/30 border border-slate-200 dark:border-slate-700/50 rounded-2xl transition-all hover:-translate-y-1 hover:shadow-lg text-center gami-card-float">
+                        <div className="flex flex-col items-center">
+                          <ChestSvgIcon type={chest.type} size={52} animated={chest.type === 'Legendary' || chest.type === 'Diamond'} />
+                          <span className={`text-sm font-extrabold block mt-1 ${chest.color}`}>{chest.type}</span>
+                          <p className="text-[10px] text-slate-400 mt-0.5">{chest.desc}</p>
+                          <p className="text-xs text-slate-600 dark:text-slate-300 mt-2 font-extrabold inline-flex items-center gap-1">
+                            {chest.cost.toLocaleString()} <GoldCoinIcon size={13} />
+                          </p>
+                        </div>
+                        <button
+                          onClick={() => handleBuyChest(chest.type, chest.cost)}
+                          disabled={weeklyUsed || ((userCoins || 0) < chest.cost && !isStaff)}
+                          className="w-full mt-3 py-2 bg-gradient-to-r from-amber-500 to-orange-500 hover:brightness-105 disabled:from-slate-200 disabled:to-slate-300 dark:disabled:from-slate-800 dark:disabled:to-slate-700 disabled:text-slate-400 text-white font-extrabold text-xs rounded-xl shadow-sm transition-all cursor-pointer disabled:cursor-not-allowed"
+                        >
+                          {weeklyUsed ? 'Weekly Limit' : 'Buy Box'}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              );
+            })()}
           </div>
         </div>
         );
