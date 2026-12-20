@@ -14,6 +14,7 @@ import ClusterManagerModal from '../../components/ClusterManagerModal';
 import SaruAiAvatar from '../../components/SaruAiAvatar';
 import FestivalDatesModal from '../../components/FestivalDatesModal';
 import { useAuth } from '../../context/AuthContext';
+import { isSundayIST } from '../../utils/taskFormatter';
 
 const hasAssignedAttendanceRecord = (att) => {
   if (!att) return false;
@@ -2328,78 +2329,102 @@ const CheckInPermissions = () => {
           </div>
           
           <div className="flex flex-wrap items-center gap-2">
-            {selectedStudents.length === 0 ? (
-              <>
-                <button
-                  onClick={() => handleGrantAll('on-site')}
-                  disabled={grantingAccess || filteredStudents.length === 0}
-                  className="px-4 py-2 text-xs font-black bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 rounded-xl transition-all cursor-pointer flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {grantingAccess && <Loader2 size={12} className="animate-spin" />}
-                  <Building2 size={13} /> Grant All On-Site ({dailyWorkload.onsiteMinHours}h)
-                </button>
-                <button
-                  onClick={() => handleGrantAll('wfh')}
-                  disabled={grantingAccess || overridingWorkloads || filteredStudents.length === 0}
-                  className="px-4 py-2 text-xs font-black bg-sky-500/10 hover:bg-sky-500/20 text-sky-600 dark:text-sky-400 border border-sky-500/20 rounded-xl transition-all cursor-pointer flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {grantingAccess && <Loader2 size={12} className="animate-spin" />}
-                  <Home size={13} /> Grant All WFH ({dailyWorkload.wfhMinHours}h)
-                </button>
-                {hasAssignedWorkloads && scopedAssignedStudentIds.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => handleOverrideAllWorkloads(
-                      clusterFilter === 'all' && !searchTerm && accessFilter === 'all'
-                        ? null
-                        : scopedAssignedStudentIds
+            {(() => {
+              const isSundaySpecialMode = isSundayIST();
+              if (selectedStudents.length === 0) {
+                return (
+                  <>
+                    {!isSundaySpecialMode && (
+                      <button
+                        onClick={() => handleGrantAll('on-site')}
+                        disabled={grantingAccess || filteredStudents.length === 0}
+                        className="px-4 py-2 text-xs font-black bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 rounded-xl transition-all cursor-pointer flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        {grantingAccess && <Loader2 size={12} className="animate-spin" />}
+                        <Building2 size={13} /> Grant All On-Site ({dailyWorkload.onsiteMinHours}h)
+                      </button>
                     )}
-                    disabled={overridingWorkloads || grantingAccess}
-                    className="px-4 py-2 text-xs font-black bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl shadow-sm shadow-indigo-500/20 transition-all cursor-pointer flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
-                    title="Override already-assigned Check-In & Attendance workloads cluster-wise without changing worked student hours"
+                    <button
+                      onClick={() => handleGrantAll('wfh')}
+                      disabled={grantingAccess || overridingWorkloads || filteredStudents.length === 0}
+                      className={`px-4 py-2 text-xs font-black rounded-xl transition-all cursor-pointer flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed ${
+                        isSundaySpecialMode
+                          ? 'sunday-shine-pill bg-gradient-to-r from-amber-400 via-yellow-300 to-orange-400 hover:brightness-105 text-slate-950 border border-amber-300 shadow-sm'
+                          : 'bg-sky-500/10 hover:bg-sky-500/20 text-sky-600 dark:text-sky-400 border border-sky-500/20'
+                      }`}
+                    >
+                      {grantingAccess && <Loader2 size={12} className="animate-spin" />}
+                      {isSundaySpecialMode ? <Sparkles size={13} /> : <Home size={13} />}
+                      {isSundaySpecialMode
+                        ? `Grant All Sunday WFH (${dailyWorkload.wfhMinHours}h • 2×)`
+                        : `Grant All WFH (${dailyWorkload.wfhMinHours}h)`}
+                    </button>
+                    {hasAssignedWorkloads && scopedAssignedStudentIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => handleOverrideAllWorkloads(
+                          clusterFilter === 'all' && !searchTerm && accessFilter === 'all'
+                            ? null
+                            : scopedAssignedStudentIds
+                        )}
+                        disabled={overridingWorkloads || grantingAccess}
+                        className="px-4 py-2 text-xs font-black bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl shadow-sm shadow-indigo-500/20 transition-all cursor-pointer flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+                        title="Override already-assigned Check-In & Attendance workloads cluster-wise without changing worked student hours"
+                      >
+                        {overridingWorkloads ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={13} />}
+                        Override Workload ({scopedAssignedStudentIds.length})
+                      </button>
+                    )}
+                  </>
+                );
+              }
+              return (
+                <>
+                  {!isSundaySpecialMode && (
+                    <button
+                      onClick={() => handleGrantAccess('on-site')}
+                      disabled={grantingAccess}
+                      className="px-4 py-2 text-xs font-black bg-emerald-500 hover:bg-emerald-600 text-white rounded-xl shadow-md shadow-emerald-500/10 transition-all cursor-pointer flex items-center gap-1.5"
+                    >
+                      {grantingAccess && <Loader2 size={12} className="animate-spin" />}
+                      <Building2 size={13} /> Grant On-Site ({selectedStudents.length})
+                    </button>
+                  )}
+                  <button
+                    onClick={() => handleGrantAccess('wfh')}
+                    disabled={grantingAccess}
+                    className={`px-4 py-2 text-xs font-black rounded-xl shadow-md transition-all cursor-pointer flex items-center gap-1.5 ${
+                      isSundaySpecialMode
+                        ? 'sunday-shine-pill bg-gradient-to-r from-amber-400 via-yellow-300 to-orange-400 hover:brightness-105 text-slate-950 border border-amber-300 shadow-amber-500/25'
+                        : 'bg-sky-500 hover:bg-sky-600 text-white shadow-sky-500/10'
+                    }`}
                   >
-                    {overridingWorkloads ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={13} />}
-                    Override Workload ({scopedAssignedStudentIds.length})
+                    {grantingAccess && <Loader2 size={12} className="animate-spin" />}
+                    {isSundaySpecialMode ? <Sparkles size={13} /> : <Home size={13} />}
+                    {isSundaySpecialMode
+                      ? `Grant Sunday WFH (${selectedStudents.length})`
+                      : `Grant WFH (${selectedStudents.length})`}
                   </button>
-                )}
-              </>
-            ) : (
-              <>
-                <button
-                  onClick={() => handleGrantAccess('on-site')}
-                  disabled={grantingAccess}
-                  className="px-4 py-2 text-xs font-black bg-emerald-500 hover:bg-emerald-600 text-white rounded-xl shadow-md shadow-emerald-500/10 transition-all cursor-pointer flex items-center gap-1.5"
-                >
-                  {grantingAccess && <Loader2 size={12} className="animate-spin" />}
-                  <Building2 size={13} /> Grant On-Site ({selectedStudents.length})
-                </button>
-                <button
-                  onClick={() => handleGrantAccess('wfh')}
-                  disabled={grantingAccess}
-                  className="px-4 py-2 text-xs font-black bg-sky-500 hover:bg-sky-600 text-white rounded-xl shadow-md shadow-sky-500/10 transition-all cursor-pointer flex items-center gap-1.5"
-                >
-                  {grantingAccess && <Loader2 size={12} className="animate-spin" />}
-                  <Home size={13} /> Grant WFH ({selectedStudents.length})
-                </button>
-                <button
-                  onClick={handleActivateDailyWorkloadForSelected}
-                  disabled={grantingAccess}
-                  className="px-4 py-2 text-xs font-black bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl shadow-md shadow-indigo-500/20 transition-all cursor-pointer flex items-center gap-1.5"
-                  title="Activate the saved Daily Workload Record features exclusively for selected students"
-                >
-                  {grantingAccess && <Loader2 size={12} className="animate-spin" />}
-                  <Layers size={13} /> Activate Daily Workload ({selectedStudents.length})
-                </button>
-                <button
-                  onClick={handleRevokeAccess}
-                  disabled={grantingAccess}
-                  className="px-4 py-2 text-xs font-black bg-rose-500 hover:bg-rose-600 text-white rounded-xl shadow-md shadow-rose-500/10 transition-all cursor-pointer flex items-center gap-1.5"
-                >
-                  {grantingAccess && <Loader2 size={12} className="animate-spin" />}
-                  <XCircle size={13} /> Revoke Access ({selectedStudents.length})
-                </button>
-              </>
-            )}
+                  <button
+                    onClick={handleActivateDailyWorkloadForSelected}
+                    disabled={grantingAccess}
+                    className="px-4 py-2 text-xs font-black bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl shadow-md shadow-indigo-500/20 transition-all cursor-pointer flex items-center gap-1.5"
+                    title="Activate the saved Daily Workload Record features exclusively for selected students"
+                  >
+                    {grantingAccess && <Loader2 size={12} className="animate-spin" />}
+                    <Layers size={13} /> Activate Daily Workload ({selectedStudents.length})
+                  </button>
+                  <button
+                    onClick={handleRevokeAccess}
+                    disabled={grantingAccess}
+                    className="px-4 py-2 text-xs font-black bg-rose-500 hover:bg-rose-600 text-white rounded-xl shadow-md shadow-rose-500/10 transition-all cursor-pointer flex items-center gap-1.5"
+                  >
+                    {grantingAccess && <Loader2 size={12} className="animate-spin" />}
+                    <XCircle size={13} /> Revoke Access ({selectedStudents.length})
+                  </button>
+                </>
+              );
+            })()}
           </div>
         </div>
 

@@ -1509,7 +1509,9 @@ const Layout = () => {
         } catch (cacheErr) {
           console.warn('Failed updating coins session cache:', cacheErr);
         }
-        updateUserRef.current?.({ coins: detail.newCoins });
+        if (userRef.current) {
+          updateUserRef.current?.({ ...userRef.current, coins: detail.newCoins });
+        }
       }
       triggerDoubleCoinsFx(detail);
     };
@@ -1556,7 +1558,9 @@ const Layout = () => {
         } catch (cacheErr) {
           console.warn('Failed updating coins session cache:', cacheErr);
         }
-        updateUser?.({ coins: nextCoins });
+        if (userRef.current || user) {
+          updateUser?.({ ...(userRef.current || user), coins: nextCoins });
+        }
       }
       if (isSundaySpecialCheckIn) {
         const coinsAwarded = Number(rewardInfo?.coinsAwarded || 0);
@@ -2382,7 +2386,9 @@ const Layout = () => {
         } catch (cacheErr) {
           console.warn('Failed updating coins session cache:', cacheErr);
         }
-        updateUser?.({ coins: data.newCoins });
+        if (userRef.current) {
+          updateUser?.({ ...userRef.current, coins: data.newCoins });
+        }
       } else if (typeof data?.coinsAwarded === 'number' && data.coinsAwarded > 0) {
         setUserCoins(prev => prev + data.coinsAwarded);
       }

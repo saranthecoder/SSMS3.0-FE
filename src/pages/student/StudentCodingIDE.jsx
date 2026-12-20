@@ -1246,7 +1246,9 @@ const StudentCodingIDE = () => {
         try {
           if (user?._id) sessionStorage.setItem(`ssms_coins_${user._id}`, String(data.newCoins));
         } catch { /* ignore storage error */ }
-        updateUser?.({ coins: data.newCoins });
+        if (user) {
+          updateUser?.({ ...user, coins: data.newCoins });
+        }
       }
 
       const ideCoinsAwarded = Number(data?.coinsAwarded || 0);

@@ -936,6 +936,12 @@ export const AuthProvider = ({ children }) => {
       if (storedUser) {
         try {
           const parsedUser = JSON.parse(storedUser);
+          if (!parsedUser || !parsedUser._id || !parsedUser.role) {
+            clearActiveUserFromStorage();
+            setUser(null);
+            setLoading(false);
+            return;
+          }
           setUser(parsedUser); // Set immediately for fast UI
           setLoading(false); // Unblock UI immediately so app does not get stuck on 'Loading SSMS...'
           
@@ -1347,8 +1353,14 @@ export const AuthProvider = ({ children }) => {
   }, [returnStaffSession]);
 
   const updateUser = useCallback((userData) => {
-    setUser(userData);
-    persistActiveUserToStorage(userData);
+    setUser((prev) => {
+      const nextUser =
+        userData && typeof userData === 'object' && prev && typeof prev === 'object'
+          ? { ...prev, ...userData }
+          : userData;
+      persistActiveUserToStorage(nextUser);
+      return nextUser;
+    });
   }, []);
 
   const userIdRefForRefresh = useRef(user?._id || '');

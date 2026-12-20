@@ -890,7 +890,7 @@ const StudentDashboard = () => {
                       ) : effectiveMode === 'wfh' ? (
                         <>
                           <Home size={10} />
-                          WFH Mode
+                          {isSundayHomeSpecial ? 'Sunday 2× WFH' : 'WFH Mode'}
                         </>
                       ) : (
                         <>
@@ -1310,15 +1310,17 @@ const StudentDashboard = () => {
                       <button 
                         onClick={() => startSession()} 
                         disabled={isCheckingIn}
-                        className={`px-8 py-3 rounded-xl text-base font-black transition-all shadow-lg shadow-black/10 flex items-center gap-2 cursor-pointer ${
-                          themeColor === 'Emerald'
-                            ? 'bg-white text-emerald-600 hover:bg-emerald-50'
-                        : 'bg-white text-theme-primary hover:bg-primary-50'
-                    } ${isCheckingIn ? 'opacity-70 cursor-not-allowed' : 'hover:shadow-xl hover:-translate-y-1 active:translate-y-0.5'}`}
-                  >
-                    {isCheckingIn ? <Loader2 size={16} className="animate-spin" /> : <Play size={16} fill="currentColor" />} 
-                    Check In {displayMode === 'wfh' ? '(WFH)' : ''}
-                  </button>
+                        className={`px-7 py-3 rounded-xl text-base font-black transition-all flex items-center gap-2 cursor-pointer ${
+                          isSundayWfhOnly
+                            ? 'sunday-shine-pill bg-gradient-to-r from-amber-400 via-yellow-300 to-orange-400 hover:brightness-105 text-slate-950 border border-yellow-200 shadow-lg shadow-amber-500/40'
+                            : themeColor === 'Emerald'
+                            ? 'bg-white text-emerald-600 hover:bg-emerald-50 shadow-lg shadow-black/10'
+                            : 'bg-white text-theme-primary hover:bg-primary-50 shadow-lg shadow-black/10'
+                        } ${isCheckingIn ? 'opacity-70 cursor-not-allowed' : 'hover:shadow-xl hover:-translate-y-1 active:translate-y-0.5'}`}
+                      >
+                        {isCheckingIn ? <Loader2 size={16} className="animate-spin" /> : isSundayWfhOnly ? <Sparkles size={16} /> : <Play size={16} fill="currentColor" />} 
+                        {isSundayWfhOnly ? 'Sunday 2 X Bonus' : `Check In ${displayMode === 'wfh' ? '(WFH)' : ''}`}
+                      </button>
                 )}
               </div>
             </div>
