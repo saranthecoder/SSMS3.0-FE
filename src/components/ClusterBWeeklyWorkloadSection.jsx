@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import ClusterBadge from './ClusterBadge';
 import { useAuth } from '../context/AuthContext';
-import { getISTDateStr, summarizeTodayTasksByCategory } from '../utils/taskFormatter';
+import { getISTDateStr, isSundayIST, summarizeTodayTasksByCategory } from '../utils/taskFormatter';
 
 const WORKLOAD_PERCENT_OPTIONS = [100, 75, 50, 25];
 
@@ -240,14 +240,31 @@ const ClusterBWeeklyWorkloadSection = ({
   const displayClusterName = isClusterB ? (data.cluster?.name || 'Cluster B') : todaySummary.cluster.name;
   const displayClusterColor = isClusterB ? 'emerald' : todaySummary.cluster.color;
 
-  const fallbackTrack = (trackKey, label, catKey) => {
-    const c = counts[catKey] || { allocated: 0, completed: 0, pending: 0 };
-    const total = c.allocated || 0;
-    const completed = c.completed || 0;
+  const isSundaySpecial = Boolean(
+    bonusData?.isSundaySpecial ||
+    bonusData?.tracks?.onsite?.enabled === false ||
+    isSundayIST(todayIST)
+  );
+
+  const fallbackTrack = (trackKey, label, catKey, multiplier = 1) => {
+    let total = 0;
+    let completed = 0;
+    if (trackKey === 'wfh' && isSundaySpecial) {
+      for (const k of ['daily_wfh', 'sunday_workload', 'regular_classroom']) {
+        total += counts[k]?.allocated || 0;
+        completed += counts[k]?.completed || 0;
+      }
+    } else {
+      const c = counts[catKey] || { allocated: 0, completed: 0, pending: 0 };
+      total = c.allocated || 0;
+      completed = c.completed || 0;
+    }
     const percent = total > 0 ? Math.min(100, Math.round((completed / total) * 100)) : 0;
     return {
       track: trackKey,
       label,
+      enabled: !(isSundaySpecial && trackKey === 'onsite'),
+      multiplier,
       total,
       completed,
       pending: Math.max(0, total - completed),
@@ -256,6 +273,7 @@ const ClusterBWeeklyWorkloadSection = ({
       claimedCoins: 0,
       milestones: BONUS_MILESTONE_META.map(m => ({
         ...m,
+        coins: m.coins * multiplier,
         status: 'locked',
         unlocked: false,
         claimed: false,
@@ -265,9 +283,43 @@ const ClusterBWeeklyWorkloadSection = ({
   };
 
   const resolvedTracks = bonusData?.tracks || {
-    onsite: fallbackTrack('onsite', 'Daily Onsite Work', 'regular_classroom'),
-    wfh: fallbackTrack('wfh', 'Daily WFH Work', 'daily_wfh')
+    onsite: fallbackTrack('onsite', 'Daily Onsite Work', 'regular_classroom', 1),
+    wfh: fallbackTrack(
+      'wfh',
+      isSundaySpecial ? 'Sunday Special WFH Work' : 'Daily WFH Work',
+      'daily_wfh',
+      isSundaySpecial ? 2 : 1
+    )
   };
+  const visibleTrackConfigs = isSundaySpecial
+    ? [
+        {
+          key: 'wfh',
+          data: resolvedTracks.wfh,
+          icon: Sun,
+          iconBoxCls: 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30',
+          pctBadgeCls: 'text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/60 border-amber-200/80 dark:border-amber-700/60',
+          barGradient: 'from-amber-500 via-orange-500 to-emerald-500'
+        }
+      ]
+    : [
+        {
+          key: 'onsite',
+          data: resolvedTracks.onsite,
+          icon: BookOpen,
+          iconBoxCls: 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border-indigo-500/15',
+          pctBadgeCls: 'text-indigo-600 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 border-indigo-200/70 dark:border-indigo-800/50',
+          barGradient: 'from-indigo-600 to-violet-500'
+        },
+        {
+          key: 'wfh',
+          data: resolvedTracks.wfh,
+          icon: Home,
+          iconBoxCls: 'bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/15',
+          pctBadgeCls: 'text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/60 border-sky-200/70 dark:border-sky-800/50',
+          barGradient: 'from-sky-500 to-emerald-500'
+        }
+      ];
   const totalUnlockedCoins = Number(bonusData?.totalUnlockedCoins || 0);
   const expiryMs = bonusData?.expiresAtIso ? new Date(bonusData.expiresAtIso).getTime() : 0;
   const remainingTodayMs = expiryMs ? Math.max(0, expiryMs - nowMs) : Number(bonusData?.msRemainingToday || 0);
@@ -326,6 +378,11 @@ const ClusterBWeeklyWorkloadSection = ({
                   SaRu Workload Bonus
                 </h3>
                 <ClusterBadge name={displayClusterName} color={displayClusterColor} size="xs" />
+                {isSundaySpecial && (
+                  <span className="sunday-shine-pill inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-amber-500 via-yellow-400 to-orange-500 text-slate-950 text-[10px] font-black uppercase tracking-wider shadow-sm border border-amber-300/80">
+                    <Sparkles size={10} /> Sunday Special • 2x Double Bonus
+                  </span>
+                )}
               </div>
               <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-0.5">
                 <span>{approvedPct}% Daily Load</span>
@@ -415,39 +472,31 @@ const ClusterBWeeklyWorkloadSection = ({
           </div>
         </div>
 
-        {/* Body: Two Clean Side-by-Side Tracker Panels */}
+        {/* Body: Tracker Panels (Sunday Special: Shining 2x WFH Only; Mon-Sat: Onsite + WFH) */}
         <div className="p-4 sm:p-5 space-y-3">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-            {[
-              {
-                key: 'onsite',
-                data: resolvedTracks.onsite,
-                icon: BookOpen,
-                iconBoxCls: 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border-indigo-500/15',
-                pctBadgeCls: 'text-indigo-600 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 border-indigo-200/70 dark:border-indigo-800/50',
-                barGradient: 'from-indigo-600 to-violet-500'
-              },
-              {
-                key: 'wfh',
-                data: resolvedTracks.wfh,
-                icon: Home,
-                iconBoxCls: 'bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/15',
-                pctBadgeCls: 'text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/60 border-sky-200/70 dark:border-sky-800/50',
-                barGradient: 'from-sky-500 to-emerald-500'
-              }
-            ].map(({ key, data: tr, icon: TrackIcon, iconBoxCls, pctBadgeCls, barGradient }) => (
+          <div className={`grid grid-cols-1 ${visibleTrackConfigs.length > 1 ? 'md:grid-cols-2' : ''} gap-3.5`}>
+            {visibleTrackConfigs.map(({ key, data: tr, icon: TrackIcon, iconBoxCls, pctBadgeCls, barGradient }) => (
               <div
                 key={key}
-                className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-950/30 p-3.5 space-y-3"
+                className={`rounded-2xl border p-3.5 space-y-3 ${
+                  isSundaySpecial
+                    ? 'sunday-shine-card border-amber-300/95 dark:border-amber-500/50 bg-gradient-to-br from-amber-50/90 via-yellow-50/75 to-orange-50/60 dark:from-amber-950/35 dark:via-slate-900/90 dark:to-orange-950/25'
+                    : 'border-slate-200/80 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-950/30'
+                }`}
               >
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center justify-between gap-2 relative z-10">
                   <div className="flex items-center gap-2.5 min-w-0">
                     <div className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 ${iconBoxCls}`}>
                       <TrackIcon size={14} />
                     </div>
                     <div className="min-w-0">
-                      <div className="text-xs font-extrabold text-slate-800 dark:text-slate-100 leading-tight">
-                        {tr.label}
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs font-extrabold text-slate-800 dark:text-slate-100 leading-tight">
+                        <span>{tr.label}</span>
+                        {isSundaySpecial && (
+                          <span className="sunday-shine-pill inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 border border-amber-300 text-[9px] font-black uppercase shadow-2xs">
+                            <Sparkles size={9} /> 2x Double Bonus
+                          </span>
+                        )}
                       </div>
                       <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
                         {tr.completed} of {tr.total} completed today
@@ -516,14 +565,18 @@ const ClusterBWeeklyWorkloadSection = ({
                     return (
                       <div
                         key={m.milestone}
-                        className="px-2 py-1.5 rounded-xl bg-white dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 text-slate-400 dark:text-slate-500 text-center"
+                        className={`px-2 py-1.5 rounded-xl border text-center relative z-10 ${
+                          isSundaySpecial
+                            ? 'bg-gradient-to-b from-amber-50/90 to-yellow-50/70 dark:from-amber-950/35 dark:to-slate-900/75 border-amber-300/80 dark:border-amber-700/50 text-amber-700 dark:text-amber-300'
+                            : 'bg-white dark:bg-slate-900/60 border-slate-200/80 dark:border-slate-800 text-slate-400 dark:text-slate-500'
+                        }`}
                         title={m.expired ? 'Expired at 11:59 PM IST' : `Complete ${m.milestone}% of today's ${tr.label} to unlock +${m.coins.toLocaleString()} coins`}
                       >
                         <div className="text-[10px] font-bold flex items-center justify-center gap-1 tabular-nums">
-                          <Lock size={9} />
+                          {isSundaySpecial ? <Sparkles size={9} className="text-amber-500" /> : <Lock size={9} />}
                           <span>{m.milestone}%</span>
                         </div>
-                        <div className="text-[10px] font-semibold tabular-nums">
+                        <div className={`text-[10px] tabular-nums ${isSundaySpecial ? 'font-black text-amber-800 dark:text-amber-200' : 'font-semibold'}`}>
                           {m.expired ? 'Expired' : `+${m.coins.toLocaleString()}`}
                         </div>
                       </div>

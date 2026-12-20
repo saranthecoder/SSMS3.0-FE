@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import axios from 'axios';
 import Swal from 'sweetalert2';
@@ -7,10 +7,15 @@ import 'react-quill-new/dist/quill.snow.css';
 import {
   FileSpreadsheet, CalendarClock, Play,
   Trash2, CheckCircle2, AlertTriangle, ArrowLeft, Plus, Sparkles,
-  Edit3, UploadCloud, X, FileText, RefreshCw, CalendarRange, Copy, FileEdit, Search, Code2, Loader2
+  Edit3, UploadCloud, X, FileText, RefreshCw, CalendarRange, Copy, FileEdit, Search, Code2, Loader2, Coffee
 } from 'lucide-react';
 import CodingSheetImportModal from '../../components/CodingSheetImportModal';
 import { formatDatetimeLocalIST } from '../../utils/codingSheetTemplate';
+import {
+  buildStaggeredSchedule,
+  formatIstClockFromMs,
+  formatTime12h
+} from '../../utils/taskScheduleHelper';
 import { useGlobalBatch } from '../../context/GlobalBatchContext';
 import {
   assignSequentialTitlesToRows,
@@ -160,6 +165,56 @@ const BulkTaskAllocator = () => {
   });
   const [staggerIntervalMinutes, setStaggerIntervalMinutes] = useState(5);
   const [deadlineOffsetMinutes, setDeadlineOffsetMinutes] = useState(20);
+  const [breakPoints, setBreakPoints] = useState(() => {
+    try {
+      const saved = localStorage.getItem('ssms_bulk_task_breakpoints_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore storage read failures
+    }
+    return [];
+  });
+  const [avoidDeadlineOverlap, setAvoidDeadlineOverlap] = useState(false);
+  const breakIdCounterRef = useRef(0);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('ssms_bulk_task_breakpoints_v1', JSON.stringify(breakPoints));
+    } catch {
+      // ignore storage write failures
+    }
+  }, [breakPoints]);
+
+  const addBreakPoint = (preset = null) => {
+    breakIdCounterRef.current += 1;
+    const id = `bp_${breakIdCounterRef.current}_${breakPoints.length + 1}`;
+    const nextBp = preset
+      ? { id, label: preset.label, startTime: preset.startTime, endTime: preset.endTime, enabled: true }
+      : { id, label: `Break ${breakPoints.length + 1}`, startTime: '13:00', endTime: '14:00', enabled: true };
+    setBreakPoints(prev => [...prev, nextBp]);
+  };
+
+  const updateBreakPoint = (id, patch) => {
+    setBreakPoints(prev => prev.map(bp => (bp.id === id ? { ...bp, ...patch } : bp)));
+  };
+
+  const removeBreakPoint = (id) => {
+    setBreakPoints(prev => prev.filter(bp => bp.id !== id));
+  };
+
+  const schedulePreview = useMemo(() => {
+    return buildStaggeredSchedule({
+      count: tasks.length,
+      startIst: staggerStart,
+      intervalMinutes: staggerIntervalMinutes,
+      deadlineOffsetMinutes,
+      breakPoints,
+      avoidDeadlineOverlap,
+    });
+  }, [tasks.length, staggerStart, staggerIntervalMinutes, deadlineOffsetMinutes, breakPoints, avoidDeadlineOverlap]);
 
   const handleAutoStagger = () => {
     if (tasks.length === 0) return;
@@ -167,25 +222,34 @@ const BulkTaskAllocator = () => {
       return Swal.fire('Select Start Time', 'Please pick a starting date & time.', 'warning');
     }
 
-    const baseMs = new Date(`${staggerStart}:00+05:30`).getTime();
-    const intervalMs = Number(staggerIntervalMinutes) * 60000;
-    const deadlineMs = Number(deadlineOffsetMinutes) * 60000;
+    const { slots, skippedBreakLabels } = buildStaggeredSchedule({
+      count: tasks.length,
+      startIst: staggerStart,
+      intervalMinutes: staggerIntervalMinutes,
+      deadlineOffsetMinutes,
+      breakPoints,
+      avoidDeadlineOverlap,
+    });
 
-    setTasks(prev => prev.map((t, idx) => {
-      const unlockMs = baseMs + idx * intervalMs;
-      const dueMs = unlockMs + deadlineMs;
-      return {
-        ...t,
-        scheduledAt: formatDatetimeLocalIST(new Date(unlockMs)),
-        dueDate: formatDatetimeLocalIST(new Date(dueMs))
-      };
-    }));
+    if (slots.length !== tasks.length) {
+      return Swal.fire('Invalid Start Time', 'Please pick a valid starting date & time.', 'warning');
+    }
+
+    setTasks(prev => prev.map((t, idx) => ({
+      ...t,
+      scheduledAt: slots[idx].scheduledAt,
+      dueDate: slots[idx].dueDate
+    })));
+
+    const skipSummary = skippedBreakLabels.length > 0
+      ? ` Skipped break${skippedBreakLabels.length > 1 ? 's' : ''}: ${skippedBreakLabels.join(', ')}.`
+      : '';
 
     Swal.fire({
       icon: 'success',
       title: 'Schedules Staggered!',
-      text: `${tasks.length} tasks scheduled sequentially every ${staggerIntervalMinutes} min.`,
-      timer: 1500,
+      text: `${tasks.length} tasks scheduled sequentially every ${staggerIntervalMinutes} min.${skipSummary}`,
+      timer: 1800,
       showConfirmButton: false
     });
   };
@@ -736,6 +800,125 @@ const BulkTaskAllocator = () => {
               <Sparkles size={13} /> Apply Schedule
             </button>
           </div>
+        </div>
+
+        {/* Break Points Row: Skip allocation times during breaks (IST) */}
+        <div className="mt-3 pt-3 border-t border-slate-200/80 dark:border-slate-700/70 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-amber-700 dark:text-amber-300">
+                <Coffee size={13} className="text-amber-500" />
+                Break Points (Skip Allocation Time)
+              </span>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  { label: 'Morning Break', startTime: '11:00', endTime: '11:15' },
+                  { label: 'Lunch Break', startTime: '13:00', endTime: '14:00' },
+                  { label: 'Tea Break', startTime: '16:15', endTime: '16:30' },
+                ].map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => addBreakPoint(preset)}
+                    className="px-2 py-0.5 rounded-lg bg-amber-50/90 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 text-amber-800 dark:text-amber-200 border border-amber-200/80 dark:border-amber-800/60 text-[10px] font-bold cursor-pointer transition-colors"
+                    title={`Add ${preset.label} (${formatTime12h(preset.startTime)} – ${formatTime12h(preset.endTime)})`}
+                  >
+                    + {preset.label} ({formatTime12h(preset.startTime).replace(':00 ', '')}–{formatTime12h(preset.endTime).replace(':00 ', '')})
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => addBreakPoint()}
+                  className="px-2.5 py-0.5 rounded-lg bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-[10px] font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus size={11} /> Add Break Point
+                </button>
+              </div>
+            </div>
+
+            {breakPoints.length > 0 && (
+              <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={avoidDeadlineOverlap}
+                  onChange={(e) => setAvoidDeadlineOverlap(e.target.checked)}
+                  className="rounded accent-amber-600 cursor-pointer"
+                />
+                <span>Also skip if deadline enters break</span>
+              </label>
+            )}
+          </div>
+
+          {breakPoints.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              {breakPoints.map((bp) => (
+                <div
+                  key={bp.id}
+                  className={`inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs transition-opacity ${
+                    bp.enabled !== false
+                      ? 'bg-amber-50/70 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800/70'
+                      : 'bg-slate-100/80 dark:bg-slate-900/50 border-slate-200 dark:border-slate-800 opacity-60'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={bp.enabled !== false}
+                    onChange={(e) => updateBreakPoint(bp.id, { enabled: e.target.checked })}
+                    title="Enable or pause this break window"
+                    className="rounded accent-amber-600 cursor-pointer"
+                  />
+                  <input
+                    type="text"
+                    value={bp.label}
+                    onChange={(e) => updateBreakPoint(bp.id, { label: e.target.value })}
+                    placeholder="Break label"
+                    className="w-24 px-1.5 py-0.5 rounded-lg border border-amber-200/80 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-bold text-slate-800 dark:text-white"
+                  />
+                  <input
+                    type="time"
+                    value={bp.startTime}
+                    onChange={(e) => updateBreakPoint(bp.id, { startTime: e.target.value })}
+                    aria-label={`${bp.label} start time`}
+                    className="px-1.5 py-0.5 rounded-lg border border-amber-200/80 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-mono font-bold text-slate-800 dark:text-white"
+                  />
+                  <span className="text-[10px] font-bold text-slate-400">to</span>
+                  <input
+                    type="time"
+                    value={bp.endTime}
+                    onChange={(e) => updateBreakPoint(bp.id, { endTime: e.target.value })}
+                    aria-label={`${bp.label} end time`}
+                    className="px-1.5 py-0.5 rounded-lg border border-amber-200/80 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-mono font-bold text-slate-800 dark:text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => removeBreakPoint(bp.id)}
+                    title="Remove break point"
+                    className="p-0.5 rounded-md text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {tasks.length > 0 && schedulePreview.slots.length > 0 && (
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-2">
+              <span className="font-semibold text-slate-700 dark:text-slate-200">
+                Projected Span ({tasks.length} tasks):{' '}
+                <span className="font-mono text-indigo-600 dark:text-indigo-400">
+                  {formatIstClockFromMs(schedulePreview.slots[0].unlockMs)} →{' '}
+                  {formatIstClockFromMs(schedulePreview.slots[schedulePreview.slots.length - 1].dueMs)} IST
+                </span>
+              </span>
+              {schedulePreview.skippedBreakLabels.length > 0 && (
+                <span className="px-2 py-0.5 rounded-full bg-amber-100/80 dark:bg-amber-900/40 text-amber-800 dark:text-amber-200 font-bold text-[10px]">
+                  Skips on Apply: {schedulePreview.skippedBreakLabels.join(', ')}
+                </span>
+              )}
+            </div>
+          )}
         </div>
       </div>
 

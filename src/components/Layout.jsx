@@ -34,6 +34,8 @@ import {
   getTitleEffectClass
 } from '../utils/gamificationCosmetics';
 import { resolveMediaUrl, handleMediaImgError } from '../utils/mediaUrl';
+import { isSundayIST } from '../utils/taskFormatter';
+import DoubleCoinsCelebration from './DoubleCoinsCelebration';
 
 const themeDisplayNames = {
   Emerald: 'Emerald Classic',
@@ -1465,8 +1467,58 @@ const Layout = () => {
 
   // Student Attendance Tracking
   const [isCheckingIn, setIsCheckingIn] = useState(false);
+  const [doubleCoinsFx, setDoubleCoinsFx] = useState(null);
+  const doubleCoinsTimerRef = useRef(null);
+  const lastDoubleCoinsFxRef = useRef({ key: '', at: 0 });
   const checkingInRef = useRef(false);
   const timerIntervalRef = useRef(null);
+
+  const updateUserRef = useRef(updateUser);
+  const triggerDoubleCoinsFx = (payload) => {
+    if (!payload) return;
+    const now = Date.now();
+    const dedupeKey = payload.dedupeKey || '';
+    if (dedupeKey && lastDoubleCoinsFxRef.current.key === dedupeKey && (now - lastDoubleCoinsFxRef.current.at) < 6000) {
+      return;
+    }
+    if (dedupeKey) {
+      lastDoubleCoinsFxRef.current = { key: dedupeKey, at: now };
+    }
+    if (doubleCoinsTimerRef.current) clearTimeout(doubleCoinsTimerRef.current);
+    setDoubleCoinsFx(payload);
+    doubleCoinsTimerRef.current = setTimeout(() => {
+      setDoubleCoinsFx(null);
+    }, 4200);
+  };
+
+  useEffect(() => {
+    updateUserRef.current = updateUser;
+  }, [updateUser]);
+
+  useEffect(() => {
+    const onGlobalDoubleCoins = (event) => {
+      const detail = event?.detail;
+      if (!detail) return;
+      if (typeof detail.newCoins === 'number') {
+        setUserCoins(detail.newCoins);
+        setCoinsLoaded(true);
+        try {
+          if (userRef.current?._id) {
+            sessionStorage.setItem(`ssms_coins_${userRef.current._id}`, String(detail.newCoins));
+          }
+        } catch (cacheErr) {
+          console.warn('Failed updating coins session cache:', cacheErr);
+        }
+        updateUserRef.current?.({ coins: detail.newCoins });
+      }
+      triggerDoubleCoinsFx(detail);
+    };
+    window.addEventListener('ssms:double-coins-fx', onGlobalDoubleCoins);
+    return () => {
+      window.removeEventListener('ssms:double-coins-fx', onGlobalDoubleCoins);
+      if (doubleCoinsTimerRef.current) clearTimeout(doubleCoinsTimerRef.current);
+    };
+  }, []);
 
   const startSession = async () => {
     if (checkingInRef.current || sessionActive) return;
@@ -1492,6 +1544,37 @@ const Layout = () => {
       setSessionActive(true);
       localStorage.setItem('sessionActive', 'true');
       await syncAttendanceSession();
+
+      const rewardInfo = data?.checkInReward || null;
+      const isSundaySpecialCheckIn = Boolean(rewardInfo?.isSundaySpecial ?? isSundayIST(getTodayKey()));
+      if (rewardInfo?.totalCoins !== undefined && rewardInfo?.totalCoins !== null) {
+        const nextCoins = Number(rewardInfo.totalCoins);
+        setUserCoins(nextCoins);
+        setCoinsLoaded(true);
+        try {
+          if (user?._id) sessionStorage.setItem(`ssms_coins_${user._id}`, String(nextCoins));
+        } catch (cacheErr) {
+          console.warn('Failed updating coins session cache:', cacheErr);
+        }
+        updateUser?.({ coins: nextCoins });
+      }
+      if (isSundaySpecialCheckIn) {
+        const coinsAwarded = Number(rewardInfo?.coinsAwarded || 0);
+        const alreadyAwarded = Boolean(rewardInfo?.alreadyAwardedToday && coinsAwarded === 0);
+        const multiplier = Number(rewardInfo?.multiplier || 2);
+        const displayCoins = coinsAwarded > 0 ? coinsAwarded : 20;
+        triggerDoubleCoinsFx({
+          dedupeKey: `checkin_${getTodayKey()}`,
+          badgeLabel: `Sunday Special • ${multiplier}x Check-In`,
+          heading: 'DOUBLE COINS!',
+          coinsAwarded: displayCoins,
+          multiplier,
+          headlineText: alreadyAwarded
+            ? 'Sunday 2x Double Bonus Day is Active!'
+            : `+${displayCoins} Check-In Coins Credited (${multiplier} × 10)`,
+          subtext: 'WFH tasks today also unlock shining 2x Double Bonus rewards!'
+        });
+      }
     } catch (error) {
       console.error('Checkin failed:', error);
       Swal.fire({
@@ -2289,11 +2372,41 @@ const Layout = () => {
     const handleTaskGraded = (data) => {
       playNotifSound('task_graded');
       fetchCounts();
-      if (typeof data?.coinsAwarded === 'number' && data.coinsAwarded > 0) {
+      if (typeof data?.newCoins === 'number') {
+        setUserCoins(data.newCoins);
+        setCoinsLoaded(true);
+        try {
+          if (userRef.current?._id) {
+            sessionStorage.setItem(`ssms_coins_${userRef.current._id}`, String(data.newCoins));
+          }
+        } catch (cacheErr) {
+          console.warn('Failed updating coins session cache:', cacheErr);
+        }
+        updateUser?.({ coins: data.newCoins });
+      } else if (typeof data?.coinsAwarded === 'number' && data.coinsAwarded > 0) {
         setUserCoins(prev => prev + data.coinsAwarded);
       }
+      const isSundayTaskReward = Boolean(
+        user?.role === 'student' &&
+        data?.coinsAwarded > 0 &&
+        (data?.isSundaySpecial || isSundayIST(getTodayKey()))
+      );
+      if (isSundayTaskReward) {
+        const multiplier = Number(data?.coinMultiplier || 2);
+        triggerDoubleCoinsFx({
+          dedupeKey: data?.submissionId ? `task_${data.submissionId}` : undefined,
+          badgeLabel: `Sunday Special • ${multiplier}x Task Bonus`,
+          heading: 'DOUBLE COINS!',
+          coinsAwarded: Number(data.coinsAwarded),
+          multiplier,
+          headlineText: `+${Number(data.coinsAwarded).toLocaleString()} Task Coins Credited (${multiplier}× Bonus!)`,
+          subtext: data?.title
+            ? `"${data.title}" completed on Sunday Special!`
+            : 'Sunday Special 2x task coins added to your wallet!'
+        });
+      }
       const isSaruAi = data?.gradedBy === 'SaRu AI';
-      const coinNote = data?.coinsAwarded > 0 ? ` • +${data.coinsAwarded} Coins` : '';
+      const coinNote = data?.coinsAwarded > 0 ? ` • +${data.coinsAwarded} Coins${isSundayTaskReward ? ' (2× Sunday!)' : ''}` : '';
       const caseNote = data?.passedCount !== undefined && data?.totalCount
         ? ` (${data.passedCount}/${data.totalCount} cases)`
         : '';
@@ -4624,6 +4737,14 @@ const Layout = () => {
           </div>
         </div>
       )}
+
+      <DoubleCoinsCelebration
+        celebration={doubleCoinsFx}
+        onClose={() => {
+          if (doubleCoinsTimerRef.current) clearTimeout(doubleCoinsTimerRef.current);
+          setDoubleCoinsFx(null);
+        }}
+      />
 
       {canCustomizeSidebar && (
         <SidebarEditorModal

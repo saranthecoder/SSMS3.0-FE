@@ -10,6 +10,7 @@ import {
 import Loader from '../../components/Loader';
 import { useAuth } from '../../context/AuthContext';
 import { buildMobileCycleEntries } from '../../utils/mobileCollectionTimeline';
+import { isSundayIST } from '../../utils/taskFormatter';
 
 const STATUS_DISPLAY = {
   deposited: {
@@ -430,7 +431,12 @@ const StudentMobileCollection = ({ standaloneScan = false }) => {
   const effectiveStatus = record?.status || 'not_submitted';
   const meta = STATUS_DISPLAY[effectiveStatus] || STATUS_DISPLAY.not_submitted;
   const StatusIcon = meta.icon;
-  const isWfhOnlyToday = statusData?.accessType === 'wfh';
+  const isSundayToday = Boolean(
+    statusData?.isSundaySpecial ||
+    statusData?.restriction?.sundayExempt ||
+    isSundayIST()
+  );
+  const isWfhOnlyToday = statusData?.accessType === 'wfh' || isSundayToday;
   const isInitialCleared = Boolean(
     record?.initialCheckInGranted ||
     (record?.depositCount || 0) >= 1 ||
@@ -501,10 +507,16 @@ const StudentMobileCollection = ({ standaloneScan = false }) => {
                 <ShieldCheck size={22} />
               </div>
               <div>
-                <p className="text-[11px] font-black uppercase tracking-wider opacity-80">WFH Schedule Today</p>
-                <h2 className="text-lg font-black">No Mobile Deposit Required for WFH</h2>
+                <p className="text-[11px] font-black uppercase tracking-wider opacity-80">
+                  {isSundayToday ? 'Sunday Special • WFH Only' : 'WFH Schedule Today'}
+                </p>
+                <h2 className="text-lg font-black">
+                  {isSundayToday ? 'No Mobile Submission Required on Sundays' : 'No Mobile Deposit Required for WFH'}
+                </h2>
                 <p className="text-xs opacity-90 mt-0.5 leading-relaxed">
-                  Daily front-bench mobile submission is required only for initial On-Site check-in access. You can check in directly for WFH on your dashboard.
+                  {isSundayToday
+                    ? 'Sundays run in WFH mode only (no On-Site session). You do not need to scan or submit your mobile today.'
+                    : 'Daily front-bench mobile submission is required only for initial On-Site check-in access. You can check in directly for WFH on your dashboard.'}
                 </p>
               </div>
             </div>

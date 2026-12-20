@@ -153,6 +153,12 @@ export const getISTDateStr = (date = new Date()) => {
   return `${y}-${m}-${d}`;
 };
 
+export const isSundayIST = (dateStr = getISTDateStr()) => {
+  if (!dateStr) return false;
+  const d = new Date(`${String(dateStr).trim()}T12:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.getUTCDay() === 0;
+};
+
 export const isTaskFromTodayIST = (task, todayIST = getISTDateStr()) => {
   if (!task) return false;
   const effectiveRelease = task.allocationMeta?.scheduledAt || task.scheduledAt || task.createdAt;

@@ -3,11 +3,13 @@ import { useOutletContext, Link } from 'react-router-dom';
 import axios from 'axios';
 import { useAuth } from '../../context/AuthContext';
 import Swal from 'sweetalert2';
-import { BookOpen, CheckCircle, CheckCircle2, Clock, Target, Play, Square, Bell, User as UserIcon, CreditCard, ChevronRight, TrendingUp, TrendingDown, Award, Trophy, Users, MessageCircle, FileText, Gamepad2, Code, Calendar, Loader2, ClipboardCheck, Briefcase, Flame, Coins, Sparkles, X, Lock, Building2, Home, AlertTriangle, Crown, Camera, Palette, ShieldCheck, Smartphone, QrCode } from 'lucide-react';
+import { BookOpen, CheckCircle, CheckCircle2, Clock, Target, Play, Square, Bell, User as UserIcon, CreditCard, ChevronRight, TrendingUp, TrendingDown, Award, Trophy, Users, MessageCircle, FileText, Gamepad2, Code, Calendar, Loader2, ClipboardCheck, Briefcase, Flame, Coins, Sparkles, Sun, X, Lock, Building2, Home, AlertTriangle, Crown, Camera, Palette, ShieldCheck, Smartphone, QrCode } from 'lucide-react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, AreaChart, Area, PieChart, Pie, Cell } from 'recharts';
 import SkeletonLoader from '../../components/SkeletonLoader';
 import ClusterBadge from '../../components/ClusterBadge';
+import GoldCoinIcon from '../../components/GoldCoinIcon';
 import { resolveMediaUrl, handleMediaImgError } from '../../utils/mediaUrl';
+import { isSundayIST } from '../../utils/taskFormatter';
 
 const MagicDust = lazy(() =>
   import('../../components/ui/magic-dust-shader').then((m) => ({ default: m.MagicDust }))
@@ -396,10 +398,20 @@ const StudentDashboard = () => {
     { name: 'My Profile', path: '/student/profile', icon: <UserIcon size={20} />, color: 'text-slate-500', bg: 'bg-slate-50 dark:bg-slate-500/10' },
   ];
 
+  const isSundayHomeSpecial = Boolean(
+    checkInAccess?.isSundaySpecial ||
+    checkInAccess?.mobileCollection?.sundayExempt ||
+    isSundayIST()
+  );
+
   return (
     <div className="max-w-7xl mx-auto space-y-6 pb-12">
       {/* Dynamic Magic Dust Shader Header Banner */}
-      <div className="relative w-full min-h-[180px] bg-slate-950 rounded-3xl overflow-hidden border border-slate-800 flex flex-col justify-center p-6 md:p-8 shadow-2xl mb-6 text-left">
+      <div className={`relative w-full min-h-[180px] bg-slate-950 rounded-3xl overflow-hidden border flex flex-col justify-center p-6 md:p-8 shadow-2xl mb-6 text-left ${
+        isSundayHomeSpecial
+          ? 'border-amber-400/50 shadow-[0_14px_40px_-10px_rgba(245,158,11,0.35)]'
+          : 'border-slate-800'
+      }`}>
         <div className="absolute inset-0 z-0 pointer-events-none bg-slate-950" />
         <div className="absolute inset-0 z-2 pointer-events-none">
           <Suspense fallback={null}>
@@ -462,6 +474,11 @@ const StudentDashboard = () => {
                     size="xs"
                   />
                 )}
+                {isSundayHomeSpecial && (
+                  <span className="sunday-shine-pill inline-flex items-center gap-1 text-[9px] uppercase font-black tracking-widest px-2.5 py-0.5 rounded-full bg-gradient-to-r from-amber-400 via-yellow-300 to-orange-400 text-slate-950 border border-yellow-200 shadow-sm">
+                    <Sparkles size={10} /> Sunday Special • 2x Coins
+                  </span>
+                )}
               </div>
               <h1 className="text-2xl font-black text-white leading-tight drop-shadow-md">
                 Hello, {user?.name.split(' ')[0]}!
@@ -508,16 +525,64 @@ const StudentDashboard = () => {
             </div>
 
             {/* Coins */}
-            <Link to="/student/wardrobe" className="flex items-center gap-2.5 bg-amber-500/10 hover:bg-amber-500/20 px-3.5 py-2.5 rounded-2xl border border-amber-500/25 text-xs font-bold text-amber-450 shadow-sm transition-all hover:scale-[1.02] active:scale-[0.98] w-[160px] justify-between">
+            <Link to="/student/wardrobe" className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-2xl border text-xs font-bold text-amber-450 shadow-sm transition-all hover:scale-[1.02] active:scale-[0.98] w-[160px] justify-between ${
+              isSundayHomeSpecial
+                ? 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/50'
+                : 'bg-amber-500/10 hover:bg-amber-500/20 border-amber-500/25'
+            }`}>
               <div className="flex items-center gap-1.5 min-w-0">
                 <Coins size={14} className="text-amber-550 shrink-0" />
                 <span className="truncate">Coins</span>
+                {isSundayHomeSpecial && (
+                  <span className="px-1 py-0.2 rounded bg-amber-400 text-slate-950 text-[9px] font-black leading-none">
+                    2×
+                  </span>
+                )}
               </div>
               <span className="text-white font-black text-[11px] shrink-0">{userCoins}</span>
             </Link>
           </div>
         </div>
       </div>
+
+      {/* Sunday Special 2x Coins Celebration Strip */}
+      {isSundayHomeSpecial && (
+        <div className="sunday-shine-card rounded-3xl border border-amber-300/90 dark:border-amber-500/45 bg-gradient-to-r from-amber-50 via-yellow-50/90 to-orange-50 dark:from-amber-950/45 dark:via-slate-900/95 dark:to-orange-950/35 px-5 py-4 shadow-lg flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex items-start sm:items-center gap-3.5 relative z-10 min-w-0">
+            <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 text-slate-950 flex items-center justify-center shadow-md shrink-0">
+              <Sun size={22} className="animate-pulse" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm sm:text-base font-black text-amber-900 dark:text-amber-200 tracking-tight">
+                  Sunday Special • 2x Double Coins Day!
+                </h2>
+                <span className="sunday-shine-pill inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-gradient-to-r from-amber-500 via-yellow-400 to-orange-500 text-slate-950 text-[10px] font-black uppercase tracking-wider shadow-2xs">
+                  <Sparkles size={10} /> WFH Only • No Mobile Deposit
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 mt-1.5 text-[11px] font-bold text-amber-800/90 dark:text-amber-100/85">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/80 dark:bg-slate-950/55 border border-amber-200/80 dark:border-amber-700/50">
+                  <GoldCoinIcon size={13} /> 2× Check-In (+20)
+                </span>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/80 dark:bg-slate-950/55 border border-amber-200/80 dark:border-amber-700/50">
+                  <GoldCoinIcon size={13} /> 2× Each Task Coins
+                </span>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/80 dark:bg-slate-950/55 border border-amber-200/80 dark:border-amber-700/50">
+                  <GoldCoinIcon size={13} /> 2× WFH Bonus (Up to +20,000)
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <Link
+            to="/student/tasks"
+            className="relative z-10 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-2xl bg-gradient-to-r from-amber-500 via-yellow-400 to-orange-500 hover:brightness-105 text-slate-950 text-xs font-black uppercase tracking-wider shadow-md shrink-0 transition-all"
+          >
+            Earn 2x WFH Coins <ChevronRight size={14} />
+          </Link>
+        </div>
+      )}
 
       {/* Rank #1 Perks Announcement */}
       {gamificationData?.isRankOne && (
@@ -705,6 +770,12 @@ const StudentDashboard = () => {
                       color={analytics?.activeCluster?.color || checkInAccess?.cluster?.color || 'indigo'}
                       size="xs"
                     />
+                  )}
+                  {isSundayHomeSpecial && !checkInAccess.hasAccess && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-amber-300 text-slate-950 border border-yellow-200">
+                      <Sun size={11} className="shrink-0" />
+                      Sunday • WFH Only
+                    </span>
                   )}
                   {checkInAccess.hasAccess && (() => {
                     const dw = checkInAccess.dailyWorkload || {};
@@ -1051,6 +1122,8 @@ const StudentDashboard = () => {
                     <p className="text-[11px] text-white/70 truncate mt-0.5">
                       {checkInAccess?.dailyWorkload?.autoWfhEnabled && !checkInAccess?.dailyWorkload?.autoWfhGranted
                         ? 'Your Work From Home check-in will open automatically at the scheduled time.'
+                        : isSundayHomeSpecial
+                        ? 'Sunday Special runs in WFH mode only (no mobile submission required).'
                         : 'Please contact your mentor to authorize attendance.'}
                     </p>
                   </div>
@@ -1063,8 +1136,11 @@ const StudentDashboard = () => {
 
             {/* Check-In Access Not Granted Banner */}
 
-            {/* Daily Mobile Collection Gate Status (On-Site Only — never shown for WFH) */}
+            {/* Daily Mobile Collection Gate Status (On-Site Only — never shown for WFH or Sundays) */}
             {checkInAccess?.mobileCollection?.enforced &&
+              !checkInAccess?.isSundaySpecial &&
+              !checkInAccess?.mobileCollection?.sundayExempt &&
+              !isSundayIST() &&
               (sessionActive ? currentAccessType : checkInAccess?.accessType) !== 'wfh' &&
               (() => {
               const mc = checkInAccess.mobileCollection;
@@ -1122,116 +1198,132 @@ const StudentDashboard = () => {
               );
             })()}
 
-            <div className={`relative z-10 flex items-center justify-between mt-auto pt-3 border-t ${
-              themeColor === 'Emerald' ? 'border-emerald-400/30' : 'border-primary-400/30'
-            }`}>
-              <div>
-                <p className={`text-xs mb-1 flex items-center gap-1.5 ${themeColor === 'Emerald' ? 'text-emerald-100' : 'text-primary-100'}`}>
-                  {(sessionActive ? currentAccessType : (checkInAccess.accessType || currentAccessType)) === 'wfh' ? <Home size={12} className="shrink-0 text-sky-200" /> : <Building2 size={12} className="shrink-0 text-emerald-200" />}
-                  <span>
-                    {(sessionOnHold || checkInAccess?.mobileCollection?.checkInOnHold) && (checkInAccess.accessType || currentAccessType) !== 'wfh'
-                      ? 'Timer Paused (Check-In On Hold)'
-                      : `Active Timer (${(sessionActive ? currentAccessType : (checkInAccess.accessType || currentAccessType)) === 'wfh' ? 'WFH' : 'On-Site'})`}
-                  </span>
-                </p>
-                <p className="font-mono font-bold text-2xl">{formatTime(sessionSeconds)}</p>
-              </div>
-              <div>
-                {sessionActive ? (
-                  <button 
-                    onClick={() => endSession()} 
-                    disabled={isCheckingIn}
-                    className={`bg-rose-500 hover:bg-rose-600 text-white px-8 py-3 rounded-xl text-base font-black transition-all shadow-lg shadow-rose-500/40 flex items-center gap-2 cursor-pointer ${isCheckingIn ? 'opacity-70 cursor-not-allowed' : 'hover:shadow-xl hover:-translate-y-1 active:translate-y-0.5'}`}
-                  >
-                    {isCheckingIn ? <Loader2 size={16} className="animate-spin" /> : <Square size={16} fill="currentColor" />} 
-                    Check Out
-                  </button>
-                ) : (sessionOnHold || checkInAccess?.mobileCollection?.checkInOnHold) && (checkInAccess.accessType || currentAccessType) !== 'wfh' ? (
-                  <div className="flex flex-col items-end">
-                    <span className="text-[11px] font-bold text-amber-200 mb-1.5 max-w-[260px] text-right">
-                      {sessionHoldReason || checkInAccess?.mobileCollection?.checkInHoldReason || 'Mobile released — timer stopped until mobile is submitted & confirmed again.'}
-                    </span>
-                    <Link
-                      to="/student/mobile-collection"
-                      className="bg-amber-400 hover:bg-amber-300 text-slate-950 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-black flex items-center gap-2 shadow-lg transition-all"
-                    >
-                      <Smartphone size={15} />
-                      Check-In On Hold • Submit Mobile to Resume
-                    </Link>
+            {(() => {
+              const isSundayWfhOnly = Boolean(
+                checkInAccess?.isSundaySpecial ||
+                checkInAccess?.mobileCollection?.sundayExempt ||
+                isSundayIST()
+              );
+              const displayMode = sessionActive
+                ? currentAccessType
+                : (checkInAccess?.accessType || (isSundayWfhOnly ? 'wfh' : currentAccessType));
+              const showMobileHold = !isSundayWfhOnly && (sessionOnHold || checkInAccess?.mobileCollection?.checkInOnHold) && displayMode !== 'wfh';
+              const showMobileBlock = !isSundayWfhOnly && Boolean(checkInAccess?.mobileCollection?.checkInBlocked);
+              return (
+                <div className={`relative z-10 flex items-center justify-between mt-auto pt-3 border-t ${
+                  themeColor === 'Emerald' ? 'border-emerald-400/30' : 'border-primary-400/30'
+                }`}>
+                  <div>
+                    <p className={`text-xs mb-1 flex items-center gap-1.5 ${themeColor === 'Emerald' ? 'text-emerald-100' : 'text-primary-100'}`}>
+                      {displayMode === 'wfh' ? <Home size={12} className="shrink-0 text-sky-200" /> : <Building2 size={12} className="shrink-0 text-emerald-200" />}
+                      <span>
+                        {showMobileHold
+                          ? 'Timer Paused (Check-In On Hold)'
+                          : isSundayWfhOnly
+                          ? 'Active Timer (WFH • Sunday Special)'
+                          : `Active Timer (${displayMode === 'wfh' ? 'WFH' : 'On-Site'})`}
+                      </span>
+                    </p>
+                    <p className="font-mono font-bold text-2xl">{formatTime(sessionSeconds)}</p>
                   </div>
-                ) : checkInAccess?.tempAccess?.active && checkInAccess?.tempAccess?.withoutCheckIn ? (
-                  <div className="flex flex-col items-end">
-                    <span className="text-[11px] font-bold text-sky-100 mb-1.5 max-w-[240px] text-right">
-                      {checkInAccess.tempAccess.reason || `Temporary panel access granted for ${checkInAccess.tempAccess.dateStr}`}
-                    </span>
-                    <span className="bg-sky-500/30 text-white px-5 py-2.5 rounded-xl text-xs font-black flex items-center gap-2 border border-sky-200/40 shadow-sm">
-                      <ShieldCheck size={15} />
-                      Temp Access Today (No Check-In)
-                    </span>
-                  </div>
-                ) : activeLeaveStatus?.isOnLeave ? (
-                  <div className="flex flex-col items-end">
-                    <span className="text-xs font-bold text-amber-200 mb-2 max-w-[180px] text-right">
-                      {activeLeaveStatus.message}
-                    </span>
-                    <button 
-                      disabled
-                      className="bg-white/50 text-slate-800/50 px-8 py-3 rounded-xl text-base font-black flex items-center gap-2 cursor-not-allowed"
-                    >
-                      <Calendar size={16} /> 
-                      On Leave
-                    </button>
-                  </div>
-                ) : !checkInAccess.hasAccess ? (
-                  checkInAccess?.mobileCollection?.checkInBlocked ? (
-                    <Link
-                      to="/student/mobile-collection"
-                      className="bg-amber-400 hover:bg-amber-300 text-slate-950 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-black flex items-center gap-2 shadow-lg transition-all"
-                    >
-                      <QrCode size={15} />
-                      {checkInAccess.mobileCollection.status === 'awaiting_deposit'
-                        ? 'Awaiting Front-Bench Confirm'
-                        : checkInAccess.mobileCollection.status === 'not_brought_pending'
-                        ? 'Awaiting Admin Approval'
-                        : 'Submit Mobile via Google Lens'}
-                    </Link>
-                  ) : (
-                    <button 
-                      disabled
-                      className="bg-white/20 hover:bg-white/20 text-white/70 px-6 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 border border-white/15 cursor-not-allowed shadow-inner"
-                    >
-                      <Lock size={15} /> 
-                      Check-In Locked
-                    </button>
-                  )
-                ) : checkInAccess?.mobileCollection?.checkInBlocked ? (
-                  <Link
-                    to="/student/mobile-collection"
-                    className="bg-amber-400 hover:bg-amber-300 text-slate-950 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-black flex items-center gap-2 shadow-lg transition-all"
-                  >
-                    <Smartphone size={15} />
-                    {checkInAccess.mobileCollection.status === 'awaiting_deposit'
-                      ? 'Confirm Mobile at Bench'
-                      : checkInAccess.mobileCollection.status === 'not_brought_pending'
-                      ? 'Admin Approval Pending'
-                      : 'Submit Mobile to Check In'}
-                  </Link>
-                ) : (
-                  <button 
-                    onClick={() => startSession()} 
-                    disabled={isCheckingIn}
-                    className={`px-8 py-3 rounded-xl text-base font-black transition-all shadow-lg shadow-black/10 flex items-center gap-2 cursor-pointer ${
-                      themeColor === 'Emerald'
-                        ? 'bg-white text-emerald-600 hover:bg-emerald-50'
+                  <div>
+                    {sessionActive ? (
+                      <button 
+                        onClick={() => endSession()} 
+                        disabled={isCheckingIn}
+                        className={`bg-rose-500 hover:bg-rose-600 text-white px-8 py-3 rounded-xl text-base font-black transition-all shadow-lg shadow-rose-500/40 flex items-center gap-2 cursor-pointer ${isCheckingIn ? 'opacity-70 cursor-not-allowed' : 'hover:shadow-xl hover:-translate-y-1 active:translate-y-0.5'}`}
+                      >
+                        {isCheckingIn ? <Loader2 size={16} className="animate-spin" /> : <Square size={16} fill="currentColor" />} 
+                        Check Out
+                      </button>
+                    ) : showMobileHold ? (
+                      <div className="flex flex-col items-end">
+                        <span className="text-[11px] font-bold text-amber-200 mb-1.5 max-w-[260px] text-right">
+                          {sessionHoldReason || checkInAccess?.mobileCollection?.checkInHoldReason || 'Mobile released — timer stopped until mobile is submitted & confirmed again.'}
+                        </span>
+                        <Link
+                          to="/student/mobile-collection"
+                          className="bg-amber-400 hover:bg-amber-300 text-slate-950 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-black flex items-center gap-2 shadow-lg transition-all"
+                        >
+                          <Smartphone size={15} />
+                          Check-In On Hold • Submit Mobile to Resume
+                        </Link>
+                      </div>
+                    ) : checkInAccess?.tempAccess?.active && checkInAccess?.tempAccess?.withoutCheckIn ? (
+                      <div className="flex flex-col items-end">
+                        <span className="text-[11px] font-bold text-sky-100 mb-1.5 max-w-[240px] text-right">
+                          {checkInAccess.tempAccess.reason || `Temporary panel access granted for ${checkInAccess.tempAccess.dateStr}`}
+                        </span>
+                        <span className="bg-sky-500/30 text-white px-5 py-2.5 rounded-xl text-xs font-black flex items-center gap-2 border border-sky-200/40 shadow-sm">
+                          <ShieldCheck size={15} />
+                          Temp Access Today (No Check-In)
+                        </span>
+                      </div>
+                    ) : activeLeaveStatus?.isOnLeave ? (
+                      <div className="flex flex-col items-end">
+                        <span className="text-xs font-bold text-amber-200 mb-2 max-w-[180px] text-right">
+                          {activeLeaveStatus.message}
+                        </span>
+                        <button 
+                          disabled
+                          className="bg-white/50 text-slate-800/50 px-8 py-3 rounded-xl text-base font-black flex items-center gap-2 cursor-not-allowed"
+                        >
+                          <Calendar size={16} /> 
+                          On Leave
+                        </button>
+                      </div>
+                    ) : !checkInAccess.hasAccess ? (
+                      showMobileBlock ? (
+                        <Link
+                          to="/student/mobile-collection"
+                          className="bg-amber-400 hover:bg-amber-300 text-slate-950 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-black flex items-center gap-2 shadow-lg transition-all"
+                        >
+                          <QrCode size={15} />
+                          {checkInAccess.mobileCollection.status === 'awaiting_deposit'
+                            ? 'Awaiting Front-Bench Confirm'
+                            : checkInAccess.mobileCollection.status === 'not_brought_pending'
+                            ? 'Awaiting Admin Approval'
+                            : 'Submit Mobile via Google Lens'}
+                        </Link>
+                      ) : (
+                        <button 
+                          disabled
+                          className="bg-white/20 hover:bg-white/20 text-white/70 px-6 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 border border-white/15 cursor-not-allowed shadow-inner"
+                        >
+                          <Lock size={15} /> 
+                          Check-In Locked
+                        </button>
+                      )
+                    ) : showMobileBlock ? (
+                      <Link
+                        to="/student/mobile-collection"
+                        className="bg-amber-400 hover:bg-amber-300 text-slate-950 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-black flex items-center gap-2 shadow-lg transition-all"
+                      >
+                        <Smartphone size={15} />
+                        {checkInAccess.mobileCollection.status === 'awaiting_deposit'
+                          ? 'Confirm Mobile at Bench'
+                          : checkInAccess.mobileCollection.status === 'not_brought_pending'
+                          ? 'Admin Approval Pending'
+                          : 'Submit Mobile to Check In'}
+                      </Link>
+                    ) : (
+                      <button 
+                        onClick={() => startSession()} 
+                        disabled={isCheckingIn}
+                        className={`px-8 py-3 rounded-xl text-base font-black transition-all shadow-lg shadow-black/10 flex items-center gap-2 cursor-pointer ${
+                          themeColor === 'Emerald'
+                            ? 'bg-white text-emerald-600 hover:bg-emerald-50'
                         : 'bg-white text-theme-primary hover:bg-primary-50'
                     } ${isCheckingIn ? 'opacity-70 cursor-not-allowed' : 'hover:shadow-xl hover:-translate-y-1 active:translate-y-0.5'}`}
                   >
                     {isCheckingIn ? <Loader2 size={16} className="animate-spin" /> : <Play size={16} fill="currentColor" />} 
-                    Check In {checkInAccess.accessType === 'wfh' ? '(WFH)' : ''}
+                    Check In {displayMode === 'wfh' ? '(WFH)' : ''}
                   </button>
                 )}
               </div>
             </div>
+              );
+            })()}
           </div>
         </div>
       </div>

@@ -35,7 +35,8 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import SaruAiAvatar from '../../components/SaruAiAvatar';
 import GoldCoinIcon from '../../components/GoldCoinIcon';
-import { sanitizeTaskHtml } from '../../utils/taskFormatter';
+import DoubleCoinsCelebration from '../../components/DoubleCoinsCelebration';
+import { sanitizeTaskHtml, isSundayIST } from '../../utils/taskFormatter';
 import { registerJavaIdeCompletions } from '../../utils/javaIdeCompletions';
 import { classifyIdeExecutionError } from '../../utils/codingErrorClassifier';
 import { isNodeEligible, normalizeUrl, sortNodesForLoadSpread } from '../../utils/trafficRouter';
@@ -222,11 +223,14 @@ const StudentCodingIDE = () => {
   const { taskId } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const { user, socket, focusModeEnabled, isLoadingBatches } = useAuth();
+  const { user, updateUser, socket, focusModeEnabled, isLoadingBatches } = useAuth();
   const focusModeEnabledRef = useRef(focusModeEnabled);
   focusModeEnabledRef.current = focusModeEnabled;
   const isLoadingBatchesRef = useRef(isLoadingBatches);
   isLoadingBatchesRef.current = isLoadingBatches;
+
+  const [doubleCoinsFx, setDoubleCoinsFx] = useState(null);
+  const doubleCoinsResolveRef = useRef(null);
 
   const [loading, setLoading] = useState(true);
   const [task, setTask] = useState(null);
@@ -1238,6 +1242,45 @@ const StudentCodingIDE = () => {
       setSelectedCaseIdx(0);
       setBottomTab('testcases');
 
+      if (typeof data?.newCoins === 'number') {
+        try {
+          if (user?._id) sessionStorage.setItem(`ssms_coins_${user._id}`, String(data.newCoins));
+        } catch { /* ignore storage error */ }
+        updateUser?.({ coins: data.newCoins });
+      }
+
+      const ideCoinsAwarded = Number(data?.coinsAwarded || 0);
+      const isSundayTaskBonus = Boolean(data?.isSundaySpecial || (ideCoinsAwarded > 0 && isSundayIST()));
+      if (ideCoinsAwarded > 0 && isSundayTaskBonus) {
+        const multiplier = Number(data?.coinMultiplier || 2);
+        await new Promise((resolve) => {
+          let settled = false;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            doubleCoinsResolveRef.current = null;
+            setDoubleCoinsFx(null);
+            resolve();
+          };
+          const timer = setTimeout(finish, 3000);
+          doubleCoinsResolveRef.current = () => {
+            clearTimeout(timer);
+            finish();
+          };
+          setDoubleCoinsFx({
+            badgeLabel: `Sunday Special • ${multiplier}x Coding Bonus`,
+            heading: 'DOUBLE COINS!',
+            coinsAwarded: ideCoinsAwarded,
+            multiplier,
+            headlineText: `+${ideCoinsAwarded.toLocaleString()} Task Coins Credited (${multiplier}× Bonus!)`,
+            subtext: task?.title
+              ? `"${task.title}" completed on Sunday Special!`
+              : 'Sunday Special 2x task coins added to your wallet!',
+            buttonLabel: 'Continue'
+          });
+        });
+      }
+
       const allResults = Array.isArray(data.execRes?.results) ? data.execRes.results : [];
       const hiddenResults = allResults.filter((r) => r && r.isSample === false);
       const hiddenPassed = hiddenResults.filter((r) => r.passed).length;
@@ -1262,7 +1305,7 @@ const StudentCodingIDE = () => {
           <p><b>Test Cases Passed:</b> ${data.autoGrade?.passedCount} / ${data.autoGrade?.totalCount} (${data.autoGrade?.passPercent}%)</p>
           ${hiddenPillsHtml}
           <p><b>Estimated Complexity:</b> TC ${data.saruComplexity?.timeComplexity} • SC ${data.saruComplexity?.spaceComplexity}</p>
-          <p><b>Rewards Earned:</b> +${data.coinsAwarded || 0} Coins &amp; +${data.xpAwarded || 0} XP</p>
+          <p><b>Rewards Earned:</b> +${data.coinsAwarded || 0} Coins${isSundayTaskBonus && ideCoinsAwarded > 0 ? ' <span style="color:#d97706;font-weight:800;">(2× Sunday Double Coins!)</span>' : ''} &amp; +${data.xpAwarded || 0} XP</p>
           <p style="margin-top:8px;color:#059669;font-weight:700;">Returning to Student Panel...</p>
         </div>`,
         timer: 2500,
@@ -2565,6 +2608,10 @@ const StudentCodingIDE = () => {
           </footer>
         </section>
       </div>
+      <DoubleCoinsCelebration
+        celebration={doubleCoinsFx}
+        onClose={() => doubleCoinsResolveRef.current?.()}
+      />
     </div>
   );
 };

@@ -11,7 +11,7 @@ import ClusterBWeeklyWorkloadSection from '../../components/ClusterBWeeklyWorklo
 import SaruAiAvatar from '../../components/SaruAiAvatar';
 import { useAuth } from '../../context/AuthContext';
 import { soundManager } from '../../utils/soundManager';
-import { sanitizeTaskHtml, MAX_TEXT_SUBMISSION_LINES, countSubmissionTextLines, validateSubmissionUrl, partitionStudentTasks } from '../../utils/taskFormatter';
+import { sanitizeTaskHtml, MAX_TEXT_SUBMISSION_LINES, countSubmissionTextLines, validateSubmissionUrl, partitionStudentTasks, isSundayIST } from '../../utils/taskFormatter';
 import GoldCoinIcon, { getGoldCoinHtml } from '../../components/GoldCoinIcon';
 
 const escapeHtml = (value) => {
@@ -455,6 +455,7 @@ const MyTasks = () => {
           </div>`
         : '';
 
+      const submittedTaskTitle = activeTask.title;
       setActiveTask(null);
       setSelectedTaskForDetails(null);
       setSubData({ submissionType: 'text', textContent: '', linkUrl: '', remarks: '' });
@@ -464,16 +465,36 @@ const MyTasks = () => {
         fetchCounts();
       }
 
+      const isSundayTaskReward = Boolean(resData?.isSundaySpecial || (coinsAwarded > 0 && isSundayIST()));
+      const coinMultiplier = Number(resData?.coinMultiplier || (isSundayTaskReward ? 2 : 1));
+      if (coinsAwarded > 0 && isSundayTaskReward) {
+        window.dispatchEvent(new CustomEvent('ssms:double-coins-fx', {
+          detail: {
+            dedupeKey: resData?._id ? `task_${resData._id}` : undefined,
+            badgeLabel: `Sunday Special • ${coinMultiplier}x Task Bonus`,
+            heading: 'DOUBLE COINS!',
+            coinsAwarded: Number(coinsAwarded),
+            multiplier: coinMultiplier,
+            newCoins: resData?.newCoins,
+            headlineText: `+${Number(coinsAwarded).toLocaleString()} Task Coins Credited (${coinMultiplier}× Bonus!)`,
+            subtext: submittedTaskTitle
+              ? `"${submittedTaskTitle}" completed on Sunday Special!`
+              : 'Sunday Special 2x task coins added to your wallet!'
+          }
+        }));
+      }
+
       if (coinsAwarded > 0 || xpAwarded > 0) {
         try {
           soundManager.playSuccess();
-        } catch (_) {}
+        } catch { /* ignore sound playback errors */ }
 
         Swal.fire({
           title: responseLatePenalty > 0 ? '⏰ Submitted Late!' : '🎉 Graded by SaRu AI!',
           html: `
             <div class="space-y-3 py-2 text-center">
               <div class="flex justify-center animate-bounce">${getGoldCoinHtml(42)}</div>
+              ${isSundayTaskReward && coinsAwarded > 0 ? `<div class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 text-[11px] font-black uppercase">✨ Sunday Special 2x Double Coins!</div>` : ''}
               <p class="text-base font-bold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-2 flex-wrap">
                 You earned <span class="text-amber-500 font-extrabold text-xl">+${coinsAwarded} Coins</span>
                 ${xpAwarded > 0 ? `<span class="text-slate-400">&amp;</span> <span class="text-violet-500 font-extrabold text-xl">+${xpAwarded} XP</span>` : ''}!
