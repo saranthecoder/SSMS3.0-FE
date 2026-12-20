@@ -8,8 +8,9 @@ import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContai
 import SkeletonLoader from '../../components/SkeletonLoader';
 import ClusterBadge from '../../components/ClusterBadge';
 import GoldCoinIcon from '../../components/GoldCoinIcon';
+import { LeagueSvgIcon } from '../../components/gamification/GamificationSvgIcons';
 import { resolveMediaUrl, handleMediaImgError } from '../../utils/mediaUrl';
-import { isSundayIST } from '../../utils/taskFormatter';
+import { resolveActiveSpecialDay } from '../../utils/taskFormatter';
 
 const MagicDust = lazy(() =>
   import('../../components/ui/magic-dust-shader').then((m) => ({ default: m.MagicDust }))
@@ -398,19 +399,20 @@ const StudentDashboard = () => {
     { name: 'My Profile', path: '/student/profile', icon: <UserIcon size={20} />, color: 'text-slate-500', bg: 'bg-slate-50 dark:bg-slate-500/10' },
   ];
 
-  const isSundayHomeSpecial = Boolean(
-    checkInAccess?.isSundaySpecial ||
-    checkInAccess?.mobileCollection?.sundayExempt ||
-    isSundayIST()
-  );
+  const activeSpecial = resolveActiveSpecialDay(checkInAccess);
+  const isFestivalHomeSpecial = activeSpecial.isFestival;
+  const isSundayHomeSpecial = activeSpecial.isSunday;
+  const isAnySpecialDay = activeSpecial.isSpecial;
 
   return (
     <div className="max-w-7xl mx-auto space-y-6 pb-12">
       {/* Dynamic Magic Dust Shader Header Banner */}
       <div className={`relative w-full min-h-[180px] bg-slate-950 rounded-3xl overflow-hidden border flex flex-col justify-center p-6 md:p-8 shadow-2xl mb-6 text-left ${
-        isSundayHomeSpecial
-          ? 'border-amber-400/50 shadow-[0_14px_40px_-10px_rgba(245,158,11,0.35)]'
-          : 'border-slate-800'
+        isFestivalHomeSpecial
+          ? 'border-purple-400/60 shadow-[0_14px_40px_-10px_rgba(168,85,247,0.45)]'
+          : isSundayHomeSpecial
+            ? 'border-amber-400/50 shadow-[0_14px_40px_-10px_rgba(245,158,11,0.35)]'
+            : 'border-slate-800'
       }`}>
         <div className="absolute inset-0 z-0 pointer-events-none bg-slate-950" />
         <div className="absolute inset-0 z-2 pointer-events-none">
@@ -507,9 +509,9 @@ const StudentDashboard = () => {
             </div>
             
             {/* League */}
-            <div className="flex items-center gap-2.5 bg-slate-900/90 backdrop-blur-md px-3.5 py-2.5 rounded-2xl border border-slate-800/80 text-xs font-bold text-slate-350 shadow-inner w-[160px] justify-between">
+            <div className="flex items-center gap-2 bg-slate-900/90 backdrop-blur-md px-3 py-2 rounded-2xl border border-slate-800/80 text-xs font-bold text-slate-350 shadow-inner w-[172px] justify-between">
               <div className="flex items-center gap-1.5 min-w-0">
-                <Trophy size={14} className="text-cyan-400 shrink-0" />
+                <LeagueSvgIcon league={gamificationData?.league || 'Bronze'} size={22} animated />
                 <span className="truncate">League</span>
               </div>
               <span className="text-white font-black text-[11px] shrink-0 truncate">{gamificationData?.league || 'Bronze'}</span>
@@ -545,31 +547,55 @@ const StudentDashboard = () => {
         </div>
       </div>
 
-      {/* Sunday Special 2x Coins Celebration Strip */}
-      {isSundayHomeSpecial && (
-        <div className="sunday-shine-card rounded-3xl border border-amber-300/90 dark:border-amber-500/45 bg-gradient-to-r from-amber-50 via-yellow-50/90 to-orange-50 dark:from-amber-950/45 dark:via-slate-900/95 dark:to-orange-950/35 px-5 py-4 shadow-lg flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      {/* Festival Special (Purple Gold 3x) / Sunday Special (Gold 2x) Celebration Strip */}
+      {isAnySpecialDay && (
+        <div className={`rounded-3xl border px-5 py-4 shadow-lg flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
+          isFestivalHomeSpecial
+            ? 'festival-shine-card border-amber-300/80 dark:border-purple-400/55 bg-gradient-to-r from-purple-50 via-fuchsia-50/90 to-amber-50 dark:from-purple-950/60 dark:via-slate-900/95 dark:to-amber-950/40'
+            : 'sunday-shine-card border-amber-300/90 dark:border-amber-500/45 bg-gradient-to-r from-amber-50 via-yellow-50/90 to-orange-50 dark:from-amber-950/45 dark:via-slate-900/95 dark:to-orange-950/35'
+        }`}>
           <div className="flex items-start sm:items-center gap-3.5 relative z-10 min-w-0">
-            <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 text-slate-950 flex items-center justify-center shadow-md shrink-0">
-              <Sun size={22} className="animate-pulse" />
+            <div className={`w-11 h-11 rounded-2xl flex items-center justify-center shadow-md shrink-0 ${
+              isFestivalHomeSpecial
+                ? 'bg-gradient-to-br from-purple-600 via-fuchsia-500 to-amber-400 text-white'
+                : 'bg-gradient-to-br from-amber-400 to-orange-500 text-slate-950'
+            }`}>
+              {isFestivalHomeSpecial ? <Sparkles size={22} className="animate-pulse" /> : <Sun size={22} className="animate-pulse" />}
             </div>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-sm sm:text-base font-black text-amber-900 dark:text-amber-200 tracking-tight">
-                  Sunday Special • 2x Double Coins Day!
+                <h2 className={`text-sm sm:text-base font-black tracking-tight ${
+                  isFestivalHomeSpecial ? 'text-purple-900 dark:text-amber-200' : 'text-amber-900 dark:text-amber-200'
+                }`}>
+                  {isFestivalHomeSpecial
+                    ? `Festival Special (${activeSpecial.festivalName}) • 3x Triple Coins Day!`
+                    : 'Sunday Special • 2x Double Coins Day!'}
                 </h2>
-                <span className="sunday-shine-pill inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-gradient-to-r from-amber-500 via-yellow-400 to-orange-500 text-slate-950 text-[10px] font-black uppercase tracking-wider shadow-2xs">
+                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider shadow-2xs ${
+                  isFestivalHomeSpecial
+                    ? 'festival-shine-pill bg-gradient-to-r from-purple-600 via-fuchsia-500 to-amber-400 text-white'
+                    : 'sunday-shine-pill bg-gradient-to-r from-amber-500 via-yellow-400 to-orange-500 text-slate-950'
+                }`}>
                   <Sparkles size={10} /> WFH Only • No Mobile Deposit
                 </span>
               </div>
-              <div className="flex flex-wrap items-center gap-2 mt-1.5 text-[11px] font-bold text-amber-800/90 dark:text-amber-100/85">
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/80 dark:bg-slate-950/55 border border-amber-200/80 dark:border-amber-700/50">
-                  <GoldCoinIcon size={13} /> 2× Check-In (+20)
+              <div className={`flex flex-wrap items-center gap-2 mt-1.5 text-[11px] font-bold ${
+                isFestivalHomeSpecial ? 'text-purple-800/90 dark:text-purple-100/85' : 'text-amber-800/90 dark:text-amber-100/85'
+              }`}>
+                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/80 dark:bg-slate-950/55 border ${
+                  isFestivalHomeSpecial ? 'border-purple-200/80 dark:border-purple-700/50' : 'border-amber-200/80 dark:border-amber-700/50'
+                }`}>
+                  <GoldCoinIcon size={13} /> {isFestivalHomeSpecial ? '3× Check-In (+30)' : '2× Check-In (+20)'}
                 </span>
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/80 dark:bg-slate-950/55 border border-amber-200/80 dark:border-amber-700/50">
-                  <GoldCoinIcon size={13} /> 2× Each Task Coins
+                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/80 dark:bg-slate-950/55 border ${
+                  isFestivalHomeSpecial ? 'border-purple-200/80 dark:border-purple-700/50' : 'border-amber-200/80 dark:border-amber-700/50'
+                }`}>
+                  <GoldCoinIcon size={13} /> {isFestivalHomeSpecial ? '3× Each Task Coins' : '2× Each Task Coins'}
                 </span>
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/80 dark:bg-slate-950/55 border border-amber-200/80 dark:border-amber-700/50">
-                  <GoldCoinIcon size={13} /> 2× WFH Bonus (Up to +20,000)
+                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/80 dark:bg-slate-950/55 border ${
+                  isFestivalHomeSpecial ? 'border-purple-200/80 dark:border-purple-700/50' : 'border-amber-200/80 dark:border-amber-700/50'
+                }`}>
+                  <GoldCoinIcon size={13} /> {isFestivalHomeSpecial ? '3× WFH Bonus (Up to +30,000)' : '2× WFH Bonus (Up to +20,000)'}
                 </span>
               </div>
             </div>
@@ -577,9 +603,13 @@ const StudentDashboard = () => {
 
           <Link
             to="/student/tasks"
-            className="relative z-10 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-2xl bg-gradient-to-r from-amber-500 via-yellow-400 to-orange-500 hover:brightness-105 text-slate-950 text-xs font-black uppercase tracking-wider shadow-md shrink-0 transition-all"
+            className={`relative z-10 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-2xl hover:brightness-105 text-xs font-black uppercase tracking-wider shadow-md shrink-0 transition-all ${
+              isFestivalHomeSpecial
+                ? 'bg-gradient-to-r from-purple-600 via-fuchsia-500 to-amber-400 text-white'
+                : 'bg-gradient-to-r from-amber-500 via-yellow-400 to-orange-500 text-slate-950'
+            }`}
           >
-            Earn 2x WFH Coins <ChevronRight size={14} />
+            {isFestivalHomeSpecial ? 'Earn 3x Festival Coins' : 'Earn 2x WFH Coins'} <ChevronRight size={14} />
           </Link>
         </div>
       )}
@@ -1138,9 +1168,7 @@ const StudentDashboard = () => {
 
             {/* Daily Mobile Collection Gate Status (On-Site Only — never shown for WFH or Sundays) */}
             {checkInAccess?.mobileCollection?.enforced &&
-              !checkInAccess?.isSundaySpecial &&
-              !checkInAccess?.mobileCollection?.sundayExempt &&
-              !isSundayIST() &&
+              !isAnySpecialDay &&
               (sessionActive ? currentAccessType : checkInAccess?.accessType) !== 'wfh' &&
               (() => {
               const mc = checkInAccess.mobileCollection;
@@ -1199,11 +1227,7 @@ const StudentDashboard = () => {
             })()}
 
             {(() => {
-              const isSundayWfhOnly = Boolean(
-                checkInAccess?.isSundaySpecial ||
-                checkInAccess?.mobileCollection?.sundayExempt ||
-                isSundayIST()
-              );
+              const isSundayWfhOnly = isAnySpecialDay;
               const displayMode = sessionActive
                 ? currentAccessType
                 : (checkInAccess?.accessType || (isSundayWfhOnly ? 'wfh' : currentAccessType));
@@ -1311,7 +1335,9 @@ const StudentDashboard = () => {
                         onClick={() => startSession()} 
                         disabled={isCheckingIn}
                         className={`px-7 py-3 rounded-xl text-base font-black transition-all flex items-center gap-2 cursor-pointer ${
-                          isSundayWfhOnly
+                          isFestivalHomeSpecial
+                            ? 'festival-shine-pill bg-gradient-to-r from-purple-600 via-fuchsia-500 to-amber-400 hover:brightness-105 text-white border border-amber-200/90 shadow-lg shadow-purple-500/40'
+                            : isSundayWfhOnly
                             ? 'sunday-shine-pill bg-gradient-to-r from-amber-400 via-yellow-300 to-orange-400 hover:brightness-105 text-slate-950 border border-yellow-200 shadow-lg shadow-amber-500/40'
                             : themeColor === 'Emerald'
                             ? 'bg-white text-emerald-600 hover:bg-emerald-50 shadow-lg shadow-black/10'
@@ -1319,7 +1345,7 @@ const StudentDashboard = () => {
                         } ${isCheckingIn ? 'opacity-70 cursor-not-allowed' : 'hover:shadow-xl hover:-translate-y-1 active:translate-y-0.5'}`}
                       >
                         {isCheckingIn ? <Loader2 size={16} className="animate-spin" /> : isSundayWfhOnly ? <Sparkles size={16} /> : <Play size={16} fill="currentColor" />} 
-                        {isSundayWfhOnly ? 'Sunday 2 X Bonus' : `Check In ${displayMode === 'wfh' ? '(WFH)' : ''}`}
+                        {isFestivalHomeSpecial ? 'Festival 3 X Bonus' : isSundayWfhOnly ? 'Sunday 2 X Bonus' : `Check In ${displayMode === 'wfh' ? '(WFH)' : ''}`}
                       </button>
                 )}
               </div>

@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import ClusterBadge from './ClusterBadge';
 import { useAuth } from '../context/AuthContext';
-import { getISTDateStr, isSundayIST, summarizeTodayTasksByCategory } from '../utils/taskFormatter';
+import { getISTDateStr, resolveActiveSpecialDay, summarizeTodayTasksByCategory } from '../utils/taskFormatter';
 
 const WORKLOAD_PERCENT_OPTIONS = [100, 75, 50, 25];
 
@@ -240,11 +240,13 @@ const ClusterBWeeklyWorkloadSection = ({
   const displayClusterName = isClusterB ? (data.cluster?.name || 'Cluster B') : todaySummary.cluster.name;
   const displayClusterColor = isClusterB ? 'emerald' : todaySummary.cluster.color;
 
-  const isSundaySpecial = Boolean(
-    bonusData?.isSundaySpecial ||
-    bonusData?.tracks?.onsite?.enabled === false ||
-    isSundayIST(todayIST)
+  const activeSpecial = resolveActiveSpecialDay(
+    bonusData ? { ...bonusData, specialDateStr: bonusData.dateStr } : null,
+    todayIST
   );
+  const isFestivalSpecial = activeSpecial.isFestival;
+  const isSundaySpecial = activeSpecial.isSpecial;
+  const specialMultiplier = activeSpecial.multiplier;
 
   const fallbackTrack = (trackKey, label, catKey, multiplier = 1) => {
     let total = 0;
@@ -286,9 +288,13 @@ const ClusterBWeeklyWorkloadSection = ({
     onsite: fallbackTrack('onsite', 'Daily Onsite Work', 'regular_classroom', 1),
     wfh: fallbackTrack(
       'wfh',
-      isSundaySpecial ? 'Sunday Special WFH Work' : 'Daily WFH Work',
+      isFestivalSpecial
+        ? 'Festival Special WFH Work'
+        : isSundaySpecial
+          ? 'Sunday Special WFH Work'
+          : 'Daily WFH Work',
       'daily_wfh',
-      isSundaySpecial ? 2 : 1
+      isSundaySpecial ? specialMultiplier : 1
     )
   };
   const visibleTrackConfigs = isSundaySpecial
@@ -379,8 +385,15 @@ const ClusterBWeeklyWorkloadSection = ({
                 </h3>
                 <ClusterBadge name={displayClusterName} color={displayClusterColor} size="xs" />
                 {isSundaySpecial && (
-                  <span className="sunday-shine-pill inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-amber-500 via-yellow-400 to-orange-500 text-slate-950 text-[10px] font-black uppercase tracking-wider shadow-sm border border-amber-300/80">
-                    <Sparkles size={10} /> Sunday Special • 2x Double Bonus
+                  <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider shadow-sm border ${
+                    isFestivalSpecial
+                      ? 'festival-shine-pill bg-gradient-to-r from-purple-600 via-fuchsia-500 to-amber-400 text-white border-amber-300/80'
+                      : 'sunday-shine-pill bg-gradient-to-r from-amber-500 via-yellow-400 to-orange-500 text-slate-950 border-amber-300/80'
+                  }`}>
+                    <Sparkles size={10} />{' '}
+                    {isFestivalSpecial
+                      ? `Festival Special (${activeSpecial.festivalName}) • 3x Triple Bonus`
+                      : 'Sunday Special • 2x Double Bonus'}
                   </span>
                 )}
               </div>
@@ -479,7 +492,9 @@ const ClusterBWeeklyWorkloadSection = ({
               <div
                 key={key}
                 className={`rounded-2xl border p-3.5 space-y-3 ${
-                  isSundaySpecial
+                  isFestivalSpecial
+                    ? 'festival-shine-card border-amber-300/85 dark:border-purple-400/55 bg-gradient-to-br from-purple-50/90 via-fuchsia-50/75 to-amber-50/60 dark:from-purple-950/45 dark:via-slate-900/90 dark:to-amber-950/30'
+                    : isSundaySpecial
                     ? 'sunday-shine-card border-amber-300/95 dark:border-amber-500/50 bg-gradient-to-br from-amber-50/90 via-yellow-50/75 to-orange-50/60 dark:from-amber-950/35 dark:via-slate-900/90 dark:to-orange-950/25'
                     : 'border-slate-200/80 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-950/30'
                 }`}
@@ -493,8 +508,12 @@ const ClusterBWeeklyWorkloadSection = ({
                       <div className="flex flex-wrap items-center gap-1.5 text-xs font-extrabold text-slate-800 dark:text-slate-100 leading-tight">
                         <span>{tr.label}</span>
                         {isSundaySpecial && (
-                          <span className="sunday-shine-pill inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 border border-amber-300 text-[9px] font-black uppercase shadow-2xs">
-                            <Sparkles size={9} /> 2x Double Bonus
+                          <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[9px] font-black uppercase shadow-2xs ${
+                            isFestivalSpecial
+                              ? 'festival-shine-pill bg-gradient-to-r from-purple-600 via-fuchsia-500 to-amber-400 text-white border-amber-300'
+                              : 'sunday-shine-pill bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 border-amber-300'
+                          }`}>
+                            <Sparkles size={9} /> {isFestivalSpecial ? '3x Triple Bonus' : '2x Double Bonus'}
                           </span>
                         )}
                       </div>

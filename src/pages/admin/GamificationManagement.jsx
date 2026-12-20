@@ -1091,9 +1091,9 @@ const GamificationManagement = () => {
                       <td className="py-2.5 text-amber-400 font-bold">BYPASS (Yes)</td>
                     </tr>
                     <tr>
-                      <td className="py-2.5 font-bold text-slate-700 dark:text-slate-200">Mock Drive A+ Grade</td>
-                      <td className="py-2.5 text-amber-500 font-extrabold"><span className="inline-flex items-center gap-1">+300 <GoldCoinIcon size={13} /></span></td>
-                      <td className="py-2.5 text-violet-400 font-extrabold">+500 ⚡</td>
+                      <td className="py-2.5 font-bold text-slate-700 dark:text-slate-200">Mock Drive Performance (Participation → S+)</td>
+                      <td className="py-2.5 text-amber-500 font-extrabold"><span className="inline-flex items-center gap-1">+400 to +10,000 <GoldCoinIcon size={13} /></span></td>
+                      <td className="py-2.5 text-violet-400 font-extrabold">+800 to +20,000 ⚡</td>
                       <td className="py-2.5 text-amber-400 font-bold">BYPASS (Yes)</td>
                     </tr>
                   </tbody>
@@ -1150,17 +1150,22 @@ const GamificationManagement = () => {
               </h3>
               <div className="grid grid-cols-2 gap-2 text-xs">
                 {[
-                  { days: 3, coins: 50, xp: 100 },
-                  { days: 7, coins: 100, xp: 250 },
-                  { days: 14, coins: 250, xp: 500 },
-                  { days: 21, coins: 400, xp: 900 },
-                  { days: 30, coins: 700, xp: 1500, badge: 'Coding Legend (Epic)' },
-                  { days: 60, coins: 2500, xp: 5000, badge: 'Coding Master (Legendary)' }
+                  { days: 3, coins: 250, xp: 500 },
+                  { days: 7, coins: 600, xp: 1200 },
+                  { days: 14, coins: 1400, xp: 2800, chest: 'Silver' },
+                  { days: 21, coins: 2250, xp: 4500, chest: 'Silver' },
+                  { days: 30, coins: 4000, xp: 8000, chest: 'Gold', badge: 'Coding Legend (Epic)' },
+                  { days: 45, coins: 6500, xp: 13000, chest: 'Gold' },
+                  { days: 60, coins: 10000, xp: 20000, chest: 'Diamond', badge: 'Coding Master (Legendary)' },
+                  { days: 90, coins: 15000, xp: 30000, chest: 'Diamond', badge: 'Code Centurion (Legendary)' },
+                  { days: 120, coins: 25000, xp: 50000, chest: 'Legendary', badge: 'Algorithm Titan (Mythic)' },
+                  { days: 180, coins: 45000, xp: 90000, chest: 'Legendary', badge: 'Grandmaster Coder (Mythic)' }
                 ].map(m => (
                   <div key={m.days} className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800">
                     <span className="font-black text-orange-500 text-xs">{m.days} Consecutive Days</span>
-                    <p className="text-[11px] font-mono text-slate-600 dark:text-slate-300 mt-0.5 inline-flex items-center gap-1">+{m.coins} <GoldCoinIcon size={12} /> / +{m.xp} ⚡</p>
-                    {m.badge && <p className="text-[9px] font-bold text-amber-400 mt-1">🏆 {m.badge}</p>}
+                    <p className="text-[11px] font-mono text-slate-600 dark:text-slate-300 mt-0.5 inline-flex items-center gap-1">+{m.coins.toLocaleString()} <GoldCoinIcon size={12} /> / +{m.xp.toLocaleString()} ⚡</p>
+                    {m.chest && <p className="text-[9px] font-bold text-indigo-400 mt-0.5">🎁 {m.chest} Chest</p>}
+                    {m.badge && <p className="text-[9px] font-bold text-amber-400 mt-0.5">🏆 {m.badge}</p>}
                   </div>
                 ))}
               </div>
@@ -1173,15 +1178,20 @@ const GamificationManagement = () => {
               </h3>
               <div className="grid grid-cols-2 gap-2 text-xs">
                 {[
-                  { days: 7, coins: 100, xp: 200, badge: 'Punctual Student' },
-                  { days: 15, coins: 250, xp: 500 },
-                  { days: 30, coins: 500, xp: 1200, badge: 'Perfect Attendance (Rare)' },
-                  { days: 60, coins: 1500, xp: 3000, badge: 'Attendance Sovereign (Legendary)' }
+                  { days: 7, coins: 600, xp: 1200, badge: 'Punctual Student (Common)' },
+                  { days: 15, coins: 1500, xp: 3000, chest: 'Silver' },
+                  { days: 30, coins: 3500, xp: 7000, chest: 'Gold', badge: 'Perfect Attendance (Rare)' },
+                  { days: 45, coins: 6000, xp: 12000, chest: 'Gold' },
+                  { days: 60, coins: 9000, xp: 18000, chest: 'Diamond', badge: 'Attendance Sovereign (Legendary)' },
+                  { days: 90, coins: 14000, xp: 28000, chest: 'Diamond', badge: 'Ironclad Presence (Legendary)' },
+                  { days: 120, coins: 21000, xp: 42000, chest: 'Legendary', badge: 'Discipline Champion (Mythic)' },
+                  { days: 180, coins: 32000, xp: 64000, chest: 'Legendary', badge: 'SRSMS Immortal (Mythic)' }
                 ].map(m => (
                   <div key={m.days} className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800">
                     <span className="font-black text-sky-500 text-xs">{m.days} Check-In Days</span>
-                    <p className="text-[11px] font-mono text-slate-600 dark:text-slate-300 mt-0.5 inline-flex items-center gap-1">+{m.coins} <GoldCoinIcon size={12} /> / +{m.xp} ⚡</p>
-                    {m.badge && <p className="text-[9px] font-bold text-sky-400 mt-1">🏆 {m.badge}</p>}
+                    <p className="text-[11px] font-mono text-slate-600 dark:text-slate-300 mt-0.5 inline-flex items-center gap-1">+{m.coins.toLocaleString()} <GoldCoinIcon size={12} /> / +{m.xp.toLocaleString()} ⚡</p>
+                    {m.chest && <p className="text-[9px] font-bold text-indigo-400 mt-0.5">🎁 {m.chest} Chest</p>}
+                    {m.badge && <p className="text-[9px] font-bold text-sky-400 mt-0.5">🏆 {m.badge}</p>}
                   </div>
                 ))}
               </div>
@@ -1191,18 +1201,30 @@ const GamificationManagement = () => {
           {/* Grid 3: League Thresholds */}
           <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm">
             <h3 className="text-sm font-extrabold uppercase tracking-wider text-slate-800 dark:text-white mb-4 flex items-center gap-2">
-              <Trophy size={16} className="text-yellow-500" /> League Progression (Levels 1 to 100)
+              <Trophy size={16} className="text-yellow-500" /> League Progression (20 Tiers • Levels 1 to 500)
             </h3>
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3 text-center">
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-3 text-center">
               {[
-                { name: 'Bronze', icon: '🥉', minLevel: 1, color: 'text-amber-700' },
-                { name: 'Silver', icon: '🥈', minLevel: 6, color: 'text-slate-400' },
-                { name: 'Gold', icon: '🥇', minLevel: 11, color: 'text-yellow-500' },
-                { name: 'Platinum', icon: '💎', minLevel: 15, color: 'text-teal-400' },
-                { name: 'Diamond', icon: '💠', minLevel: 20, color: 'text-cyan-400' },
-                { name: 'Master', icon: '🏆', minLevel: 30, color: 'text-purple-400' },
-                { name: 'Grandmaster', icon: '⚡', minLevel: 45, color: 'text-rose-500' },
-                { name: 'Legend', icon: '👑', minLevel: 60, color: 'text-amber-400' }
+                { name: 'Bronze',      icon: '🥉', minLevel: 1,   color: 'text-amber-700' },
+                { name: 'Silver',      icon: '🥈', minLevel: 6,   color: 'text-slate-400' },
+                { name: 'Gold',        icon: '🥇', minLevel: 11,  color: 'text-yellow-500' },
+                { name: 'Platinum',    icon: '💎', minLevel: 15,  color: 'text-teal-400' },
+                { name: 'Diamond',     icon: '💠', minLevel: 20,  color: 'text-cyan-400' },
+                { name: 'Master',      icon: '🏆', minLevel: 30,  color: 'text-purple-400' },
+                { name: 'Grandmaster', icon: '⚡', minLevel: 45,  color: 'text-rose-500' },
+                { name: 'Legend',      icon: '👑', minLevel: 60,  color: 'text-amber-400' },
+                { name: 'Mythic',      icon: '🌟', minLevel: 80,  color: 'text-pink-400' },
+                { name: 'Champion',    icon: '🏅', minLevel: 100, color: 'text-emerald-400' },
+                { name: 'Celestial',   icon: '🌌', minLevel: 120, color: 'text-indigo-400' },
+                { name: 'Immortal',    icon: '🔥', minLevel: 140, color: 'text-purple-300' },
+                { name: 'Titan',       icon: '🛡️', minLevel: 160, color: 'text-sky-400' },
+                { name: 'Vanguard',    icon: '⚔️', minLevel: 185, color: 'text-teal-300' },
+                { name: 'Ascendant',   icon: '✨', minLevel: 210, color: 'text-green-400' },
+                { name: 'Ethereal',    icon: '💫', minLevel: 240, color: 'text-fuchsia-300' },
+                { name: 'Sovereign',   icon: '🔱', minLevel: 270, color: 'text-rose-400' },
+                { name: 'Paragon',     icon: '💠', minLevel: 310, color: 'text-blue-400' },
+                { name: 'Eternal',     icon: '♾️', minLevel: 360, color: 'text-fuchsia-400' },
+                { name: 'Apex',        icon: '☄️', minLevel: 450, color: 'text-yellow-300' }
               ].map(league => (
                 <div key={league.name} className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800 flex flex-col items-center">
                   <span className="text-2xl mb-1">{league.icon}</span>

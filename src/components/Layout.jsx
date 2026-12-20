@@ -25,7 +25,7 @@ import {
   loadLocalSidebarPreferences,
   saveLocalSidebarPreferences
 } from '../utils/sidebarCustomization';
-import { invalidateCacheForRoute, markManualReloadActive } from '../utils/clientApiCache';
+import { invalidateCacheForRoute, invalidateCacheForSocketEvent, markManualReloadActive } from '../utils/clientApiCache';
 import { triggerInternalPageReload } from '../utils/useInternalReload';
 import {
   PET_EMOJIS,
@@ -155,13 +155,13 @@ const Layout = () => {
   const customPanelName = user?.role === 'admin' 
     ? 'SRAC 2.0' 
     : user?.role === 'mentor'
-    ? "SRSMS - SaRu Student's Management System"
-    : (authPanelName || activeBatch?.panelName?.trim() || 'SRSMS');
+    ? "SRMS - SaRu's Management System"
+    : (authPanelName || activeBatch?.panelName?.trim() || 'SRMS');
   const customPanelSubheading = user?.role === 'admin' 
     ? 'SR Admin Console & Maintenance System' 
     : user?.role === 'mentor'
-    ? "SaRu Student's Management System"
-    : (authPanelSubheading || activeBatch?.panelSubheading?.trim() || "SaRu Student's Management System");
+    ? "SaRu's Management System"
+    : (authPanelSubheading || activeBatch?.panelSubheading?.trim() || "SaRu's Management System");
   const navigate = useNavigate();
   const location = useLocation();
   const pathnameRef = useRef(location.pathname);
@@ -980,7 +980,7 @@ const Layout = () => {
 
   useEffect(() => {
     if (user?.role === 'mentor') {
-      document.title = "SRSMS - SaRu Student's Management System";
+      document.title = "SRMS - SaRu's Management System";
       return;
     }
     if (customPanelName && customPanelSubheading) {
@@ -988,7 +988,7 @@ const Layout = () => {
     } else if (customPanelName) {
       document.title = customPanelName;
     } else {
-      document.title = "SRSMS - SaRu Student's Management System";
+      document.title = "SRMS - SaRu's Management System";
     }
   }, [user?.role, customPanelName, customPanelSubheading]);
 
@@ -1469,6 +1469,7 @@ const Layout = () => {
   const [isCheckingIn, setIsCheckingIn] = useState(false);
   const [doubleCoinsFx, setDoubleCoinsFx] = useState(null);
   const doubleCoinsTimerRef = useRef(null);
+  const doubleCoinsSeqRef = useRef(0);
   const lastDoubleCoinsFxRef = useRef({ key: '', at: 0 });
   const checkingInRef = useRef(false);
   const timerIntervalRef = useRef(null);
@@ -1485,7 +1486,8 @@ const Layout = () => {
       lastDoubleCoinsFxRef.current = { key: dedupeKey, at: now };
     }
     if (doubleCoinsTimerRef.current) clearTimeout(doubleCoinsTimerRef.current);
-    setDoubleCoinsFx(payload);
+    doubleCoinsSeqRef.current += 1;
+    setDoubleCoinsFx({ ...payload, fxId: doubleCoinsSeqRef.current });
     doubleCoinsTimerRef.current = setTimeout(() => {
       setDoubleCoinsFx(null);
     }, 4200);
@@ -1496,27 +1498,36 @@ const Layout = () => {
   }, [updateUser]);
 
   useEffect(() => {
+    const syncNavbarCoins = (nextCoins) => {
+      if (typeof nextCoins !== 'number' || Number.isNaN(nextCoins)) return;
+      setUserCoins(nextCoins);
+      setCoinsLoaded(true);
+      try {
+        if (userRef.current?._id) {
+          sessionStorage.setItem(`ssms_coins_${userRef.current._id}`, String(nextCoins));
+        }
+      } catch (cacheErr) {
+        console.warn('Failed updating coins session cache:', cacheErr);
+      }
+      if (userRef.current && userRef.current.coins !== nextCoins) {
+        updateUserRef.current?.({ ...userRef.current, coins: nextCoins });
+      }
+    };
+    const onGlobalCoinsUpdated = (event) => {
+      syncNavbarCoins(Number(event?.detail?.newCoins));
+    };
     const onGlobalDoubleCoins = (event) => {
       const detail = event?.detail;
       if (!detail) return;
       if (typeof detail.newCoins === 'number') {
-        setUserCoins(detail.newCoins);
-        setCoinsLoaded(true);
-        try {
-          if (userRef.current?._id) {
-            sessionStorage.setItem(`ssms_coins_${userRef.current._id}`, String(detail.newCoins));
-          }
-        } catch (cacheErr) {
-          console.warn('Failed updating coins session cache:', cacheErr);
-        }
-        if (userRef.current) {
-          updateUserRef.current?.({ ...userRef.current, coins: detail.newCoins });
-        }
+        syncNavbarCoins(detail.newCoins);
       }
       triggerDoubleCoinsFx(detail);
     };
+    window.addEventListener('ssms:coins-updated', onGlobalCoinsUpdated);
     window.addEventListener('ssms:double-coins-fx', onGlobalDoubleCoins);
     return () => {
+      window.removeEventListener('ssms:coins-updated', onGlobalCoinsUpdated);
       window.removeEventListener('ssms:double-coins-fx', onGlobalDoubleCoins);
       if (doubleCoinsTimerRef.current) clearTimeout(doubleCoinsTimerRef.current);
     };
@@ -1548,7 +1559,8 @@ const Layout = () => {
       await syncAttendanceSession();
 
       const rewardInfo = data?.checkInReward || null;
-      const isSundaySpecialCheckIn = Boolean(rewardInfo?.isSundaySpecial ?? isSundayIST(getTodayKey()));
+      const isFestivalSpecialCheckIn = Boolean(rewardInfo?.isFestivalSpecial || rewardInfo?.specialType === 'festival');
+      const isSundaySpecialCheckIn = !isFestivalSpecialCheckIn && Boolean(rewardInfo?.isSundaySpecial ?? isSundayIST(getTodayKey()));
       if (rewardInfo?.totalCoins !== undefined && rewardInfo?.totalCoins !== null) {
         const nextCoins = Number(rewardInfo.totalCoins);
         setUserCoins(nextCoins);
@@ -1562,21 +1574,28 @@ const Layout = () => {
           updateUser?.({ ...(userRef.current || user), coins: nextCoins });
         }
       }
-      if (isSundaySpecialCheckIn) {
+      if (isFestivalSpecialCheckIn || isSundaySpecialCheckIn) {
         const coinsAwarded = Number(rewardInfo?.coinsAwarded || 0);
         const alreadyAwarded = Boolean(rewardInfo?.alreadyAwardedToday && coinsAwarded === 0);
-        const multiplier = Number(rewardInfo?.multiplier || 2);
-        const displayCoins = coinsAwarded > 0 ? coinsAwarded : 20;
+        const multiplier = Number(rewardInfo?.multiplier || (isFestivalSpecialCheckIn ? 3 : 2));
+        const displayCoins = coinsAwarded > 0 ? coinsAwarded : (10 * multiplier);
         triggerDoubleCoinsFx({
           dedupeKey: `checkin_${getTodayKey()}`,
-          badgeLabel: `Sunday Special • ${multiplier}x Check-In`,
-          heading: 'DOUBLE COINS!',
+          theme: isFestivalSpecialCheckIn ? 'purple-gold' : 'gold',
+          specialType: isFestivalSpecialCheckIn ? 'festival' : 'sunday',
+          festivalName: rewardInfo?.festivalName || null,
+          badgeLabel: isFestivalSpecialCheckIn
+            ? `Festival Special${rewardInfo?.festivalName ? ` • ${rewardInfo.festivalName}` : ''} • ${multiplier}x Check-In`
+            : `Sunday Special • ${multiplier}x Check-In`,
+          heading: isFestivalSpecialCheckIn ? 'TRIPLE COINS!' : 'DOUBLE COINS!',
           coinsAwarded: displayCoins,
           multiplier,
           headlineText: alreadyAwarded
-            ? 'Sunday 2x Double Bonus Day is Active!'
+            ? (isFestivalSpecialCheckIn ? `Festival ${multiplier}x Triple Bonus Day is Active!` : `Sunday ${multiplier}x Double Bonus Day is Active!`)
             : `+${displayCoins} Check-In Coins Credited (${multiplier} × 10)`,
-          subtext: 'WFH tasks today also unlock shining 2x Double Bonus rewards!'
+          subtext: isFestivalSpecialCheckIn
+            ? `WFH tasks today also unlock shining Purple Gold ${multiplier}x Triple Bonus rewards!`
+            : `WFH tasks today also unlock shining ${multiplier}x Double Bonus rewards!`
         });
       }
     } catch (error) {
@@ -3260,23 +3279,23 @@ const Layout = () => {
       {/* Sidebar (Desktop only - hidden on mobile, use bottom nav instead) */}
       <aside
         style={{ fontFamily: "'ALEXANDER', 'Alexandria', sans-serif" }}
-        className={`fixed z-50 flex-col overflow-hidden transition-transform duration-300 ease-in-out hidden lg:flex inset-y-0 left-0 w-64 glass-panel rounded-none border-r border-slate-200/60 dark:border-white/10 translate-x-0`}
+        className={`fixed z-50 flex-col overflow-visible transition-transform duration-300 ease-in-out hidden lg:flex inset-y-0 left-0 w-64 glass-panel rounded-none border-r border-slate-200/60 dark:border-white/10 translate-x-0`}
       >
         {/* Drag indicator removed - sidebar is desktop-only now */}
         <div className="h-16 lg:h-18 flex items-center px-4 border-b border-slate-200/60 dark:border-white/10 bg-slate-50/40 dark:bg-black/10">
           <div className="flex items-center gap-3 group cursor-pointer min-w-0 flex-1">
             <div className="relative shrink-0">
               <div className="absolute inset-0 bg-theme-primary/20 blur-xl rounded-full scale-150 group-hover:bg-theme-primary/30 transition-all duration-500"></div>
-              <div className="relative w-11 h-11 rounded-xl bg-white shadow-[0_4px_12px_-2px_rgba(0,0,0,0.5)] border-t border-white/80 border-b-[3px] border-slate-300 dark:border-b-slate-900/80 p-0.5 flex items-center justify-center transition-all duration-300 group-hover:-translate-y-0.5 overflow-hidden">
-                <img src="/logo.png" alt="SRSMS Logo" className="w-full h-full object-contain rounded-lg" />
+              <div className="relative w-11 h-11 rounded-xl brand-logo-3d p-0.5 flex items-center justify-center overflow-hidden">
+                <img src="/logo.png" alt="SRMS Logo" className="w-full h-full object-contain rounded-lg" />
               </div>
             </div>
             <div className="flex flex-col relative z-10 min-w-0 flex-1 justify-center">
-              <span className="font-extrabold text-[19px] leading-tight tracking-tight text-slate-800 dark:text-white transition-all group-hover:text-theme-primary truncate" title={user?.role === 'mentor' ? "SRSMS - SaRu Student's Management System" : (customPanelName || 'SRSMS')}>
-                {user?.role === 'mentor' ? 'SRSMS' : (customPanelName || 'SRSMS')}
+              <span className="brand-title-3d font-black text-[20px] leading-tight text-slate-900 dark:text-white group-hover:text-theme-primary truncate" title={user?.role === 'mentor' ? "SRMS - SaRu's Management System" : (customPanelName || 'SRMS')}>
+                {user?.role === 'mentor' ? 'SRMS' : (customPanelName || 'SRMS')}
               </span>
-              <span className="text-[9px] font-black tracking-wider text-theme-primary uppercase leading-[1.2] line-clamp-2" title={customPanelSubheading || "SaRu Student's Management System"}>
-                {customPanelSubheading || "SaRu Student's Management System"}
+              <span className="brand-sub-3d text-[9px] font-black tracking-wider text-theme-primary uppercase leading-[1.2] line-clamp-2" title={customPanelSubheading || "SaRu's Management System"}>
+                {customPanelSubheading || "SaRu's Management System"}
               </span>
             </div>
           </div>
@@ -3288,16 +3307,17 @@ const Layout = () => {
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto py-3 px-3 custom-scrollbar pr-2">
+        <div className="flex-1 overflow-y-auto overflow-x-hidden py-3 lg:pr-[84px] lg:-mr-[84px] sidebar-left-scrollbar lg:pointer-events-none">
+          <div className="px-3 lg:pl-4 lg:pr-3 w-full" dir="ltr">
           {canCustomizeSidebar && (
-            <div className="mb-2.5 px-1">
+            <div className="mb-2.5 px-1 lg:w-full lg:pointer-events-auto">
               <button
                 type="button"
                 onClick={() => {
                   setSidebarEditorOpen(true);
                   setSidebarOpen(false);
                 }}
-                className="w-full flex items-center justify-between px-3 py-2 rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/80 dark:bg-white/5 hover:bg-theme-primary/10 hover:border-theme-primary/40 text-slate-600 dark:text-slate-300 hover:text-theme-primary text-[11px] font-bold transition-all cursor-pointer"
+                className="w-full flex items-center justify-between px-3 py-2 rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/80 dark:bg-white/5 hover:bg-theme-primary/10 hover:border-theme-primary/40 text-slate-600 dark:text-slate-300 hover:text-theme-primary text-[11px] font-bold transition-colors duration-200 cursor-pointer"
                 title="Customize sidebar buttons: pin, reorder, rename, or hide tabs"
               >
                 <span className="flex items-center gap-2">
@@ -3318,7 +3338,7 @@ const Layout = () => {
               ? expandedSections[section.label] !== false
               : Boolean(expandedSections[section.label]);
             return (
-              <div key={section.label} className="mb-2">
+              <div key={section.label} className="mb-2 lg:w-full lg:pointer-events-auto">
                 {sIdx > 0 && (
                   <div className="mx-3 my-2 border-t border-slate-100 dark:border-white/5"></div>
                 )}
@@ -3345,7 +3365,7 @@ const Layout = () => {
 
                 {/* Section Links */}
                 {isSectionExpanded && (
-                  <div className="space-y-1 mt-1 animate-in slide-in-from-top-1 duration-150">
+                  <div className="sidebar-dock-list space-y-1 mt-1 animate-in slide-in-from-top-1 duration-150">
                     {section.links.map((link) => {
                       const [linkPathname, linkSearch] = link.path.split('?');
                       const isActive = linkSearch 
@@ -3358,18 +3378,18 @@ const Layout = () => {
                         <Link
                           key={`${section.label}-${link.path}`}
                           to={link.path}
-                          className={`flex items-center justify-between px-3 py-2 rounded-xl transition-all duration-200 text-[13px] border-l-4 ${
+                          className={`sidebar-dock-item group flex items-center justify-between px-3 py-2 rounded-xl text-[13px] border-l-4 ${
                             isActive
                               ? 'bg-gradient-to-r from-theme-primary/10 to-theme-accent/5 text-theme-primary font-bold border-theme-primary shadow-[0_2px_10px_-3px_var(--color-theme-primary)]'
-                              : 'text-slate-500 dark:text-slate-400 hover:bg-slate-50/40 dark:hover:bg-white/5 hover:text-slate-800 dark:hover:text-slate-200 font-medium border-transparent hover:border-slate-300 dark:hover:border-slate-700'
+                              : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white font-medium border-transparent hover:border-theme-primary/70'
                           }`}
                           onClick={() => setSidebarOpen(false)}
                         >
-                          <div className="flex items-center gap-3">
-                            <span className={`transition-transform duration-250 ${isActive ? 'text-theme-primary scale-105' : 'text-slate-400 dark:text-slate-500 group-hover:text-slate-600'}`}>
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span className={`sidebar-dock-icon shrink-0 ${isActive ? 'text-theme-primary scale-105' : 'text-slate-400 dark:text-slate-500 group-hover:text-theme-primary'}`}>
                               {link.icon}
                             </span>
-                            <span>{link.name}</span>
+                            <span className="truncate">{link.name}</span>
                           </div>
                           {link.badge > 0 && !isActive && (
                             <span className="bg-gradient-to-r from-indigo-500 to-purple-600 text-white text-[10px] font-black px-2 py-0.5 rounded-full shadow-sm shadow-indigo-500/30 animate-pulse">
@@ -3384,14 +3404,15 @@ const Layout = () => {
               </div>
             );
           })}
+          </div>
         </div>
 
-        <div className="p-4 border-t border-slate-100 dark:border-white/10">
+        <div className="p-4 border-t border-slate-100 dark:border-white/10 relative z-50">
           <button
             onClick={handleLogout}
-            className="flex items-center gap-3 px-3 py-2.5 rounded-lg w-full text-left text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors duration-200 text-[13px] font-bold"
+            className="sidebar-dock-item group flex items-center gap-3 px-3 py-2.5 rounded-xl w-full text-left text-red-600 dark:text-red-400 hover:text-red-500 border border-transparent text-[13px] font-bold cursor-pointer"
           >
-            <LogOut size={20} />
+            <LogOut size={20} className="sidebar-dock-icon shrink-0" />
             Logout
           </button>
         </div>
@@ -3400,16 +3421,16 @@ const Layout = () => {
       {/* Main Content */}
       <main className={`flex-1 flex flex-col min-w-0 w-full overflow-x-clip lg:ml-64 relative ${location.pathname.includes('/chat') ? 'h-screen overflow-hidden' : ''}`}>
         {/* Frozen Top Bar Header */}
-        <header className="sticky top-0 z-40 h-16 lg:h-18 w-full shrink-0 flex items-center justify-between gap-2 px-3 sm:px-6 lg:px-8 bg-white/75 dark:bg-slate-900/75 backdrop-blur-2xl border-b border-slate-200/60 dark:border-white/10 transition-colors duration-300">
+        <header className="sticky top-0 z-40 h-16 lg:h-[68px] w-full shrink-0 flex items-center justify-between gap-2 lg:gap-3 px-3 sm:px-5 lg:px-6 bg-white/75 dark:bg-slate-900/75 backdrop-blur-2xl border-b border-slate-200/60 dark:border-white/10 transition-colors duration-300 overflow-x-clip">
           {/* Left: Mobile Brand / Desktop Title & Badge */}
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0 min-w-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
             {/* Mobile Branding */}
             <div className="lg:hidden flex items-center gap-2 min-w-0">
               <div className="w-8 h-8 rounded-xl bg-white/80 dark:bg-slate-800/80 shadow-2xs p-1 flex items-center justify-center overflow-hidden shrink-0 border border-slate-200/60 dark:border-white/10">
                 <img src="/logo.png" alt="Logo" className="w-full h-full object-contain" />
               </div>
               <span className="hidden sm:inline font-black text-xs tracking-tight text-slate-800 dark:text-white uppercase truncate max-w-[120px]">
-                {user?.role === 'admin' ? 'SRAC 2.0' : 'SRSMS'}
+                {user?.role === 'admin' ? 'SRAC 2.0' : 'SRMS'}
               </span>
               <button
                 type="button"
@@ -3424,7 +3445,7 @@ const Layout = () => {
 
             {/* Desktop Active Page Title & Custom Panel Name Badge */}
             <div className="hidden lg:flex items-center gap-2.5 min-w-0">
-              <h1 className="text-lg font-black text-slate-900 dark:text-white capitalize tracking-tight truncate">
+              <h1 className="text-base xl:text-lg font-black text-slate-900 dark:text-white capitalize tracking-tight truncate whitespace-nowrap">
                 {activePageTitle}
               </h1>
               <button
@@ -3437,7 +3458,7 @@ const Layout = () => {
                 <RefreshCw size={13} className={reloadingInternal ? 'animate-spin text-theme-primary' : ''} />
               </button>
               {user?.role !== 'mentor' && customPanelName && (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-theme-primary/10 text-theme-primary border border-theme-primary/20 truncate max-w-[260px] shadow-2xs">
+                <span className="hidden 2xl:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-theme-primary/10 text-theme-primary border border-theme-primary/20 truncate max-w-[180px] shadow-2xs shrink-0">
                   <Building2 size={12} className="shrink-0" />
                   <span className="truncate">{customPanelName}</span>
                 </span>
@@ -3445,27 +3466,30 @@ const Layout = () => {
             </div>
           </div>
 
-          <div className="ml-auto flex items-center justify-end gap-1.5 sm:gap-2.5 min-w-0 flex-1">
+          <div className="ml-auto flex items-center justify-end gap-1.5 xl:gap-2 shrink-0">
 
              {/* Online Students Count */}
-            <div className="hidden md:flex items-center gap-2 bg-slate-500/10 dark:bg-white/5 text-slate-700 dark:text-slate-300 px-3 py-1.5 rounded-full text-xs font-semibold border border-slate-300/40 dark:border-white/10 shrink-0">
-              <div className="w-2 h-2 rounded-full bg-theme-primary animate-pulse"></div>
-              <span>{onlineStudentsCount} Online</span>
+            <div
+              title={`${onlineStudentsCount} Online`}
+              className="hidden md:flex items-center gap-1.5 bg-slate-500/10 dark:bg-white/5 text-slate-700 dark:text-slate-300 px-2.5 py-1 rounded-full text-xs font-semibold border border-slate-300/40 dark:border-white/10 shrink-0 whitespace-nowrap"
+            >
+              <div className="w-2 h-2 rounded-full bg-theme-primary animate-pulse shrink-0"></div>
+              <span>{onlineStudentsCount} <span className="hidden xl:inline">Online</span></span>
             </div>
 
             {/* Student Timer */}
             {user?.role === 'student' && sessionActive && (
-              <div className="hidden sm:flex items-center gap-2 bg-theme-primary/10 text-theme-primary px-3 py-1.5 rounded-full text-xs font-bold border border-theme-primary/20 shrink-0">
-                <Clock size={16} className="animate-pulse" />
+              <div className="hidden sm:flex items-center gap-1.5 bg-theme-primary/10 text-theme-primary px-2.5 py-1 rounded-full text-xs font-bold border border-theme-primary/20 shrink-0 whitespace-nowrap tabular-nums">
+                <Clock size={14} className="animate-pulse shrink-0" />
                 <span>{formatTime(sessionSeconds)}</span>
               </div>
             )}
             {user?.role === 'student' && !sessionActive && sessionOnHold && (
               <div
-                className="hidden sm:flex items-center gap-1.5 bg-amber-500/15 text-amber-600 dark:text-amber-300 px-3 py-1.5 rounded-full text-xs font-black border border-amber-500/35 shrink-0"
+                className="hidden sm:flex items-center gap-1.5 bg-amber-500/15 text-amber-600 dark:text-amber-300 px-2.5 py-1 rounded-full text-xs font-black border border-amber-500/35 shrink-0 whitespace-nowrap tabular-nums"
                 title={sessionHoldReason || 'Check-In on Hold — submit & confirm your mobile to resume timer'}
               >
-                <Clock size={15} />
+                <Clock size={14} className="shrink-0" />
                 <span>{formatTime(sessionSeconds)}</span>
                 <span className="px-1.5 py-0.2 rounded bg-amber-500 text-slate-950 text-[9px] font-black uppercase">HOLD</span>
               </div>
@@ -3473,10 +3497,10 @@ const Layout = () => {
 
             {/* Student Coins Display */}
             {user?.role === 'student' && (
-              <div className="flex items-center gap-1.5 bg-amber-500/10 text-amber-600 dark:text-amber-400 px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-full text-xs font-extrabold border border-amber-500/20 shrink-0">
-                <GoldCoinIcon size={17} className="sm:w-[19px] sm:h-[19px]" />
+              <div className="flex items-center gap-1.5 bg-amber-500/10 text-amber-600 dark:text-amber-400 px-2.5 py-1 rounded-full text-xs font-extrabold border border-amber-500/20 shrink-0 whitespace-nowrap tabular-nums">
+                <GoldCoinIcon size={16} className="shrink-0" />
                 {coinsLoaded ? (
-                  <span>{userCoins} <span className="hidden sm:inline">Coins</span></span>
+                  <span>{Number(userCoins || 0).toLocaleString()} <span className="hidden xl:inline">Coins</span></span>
                 ) : (
                   <span className="inline-block w-10 h-3.5 bg-amber-500/20 rounded animate-pulse" />
                 )}
@@ -3487,15 +3511,15 @@ const Layout = () => {
             <button
               onClick={toggleDndMode}
               title={dndMode ? 'Do Not Disturb is ON — Click to resume notification popups & sounds' : 'Enable Do Not Disturb (Mute notification popups & sounds)'}
-              className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 sm:py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer shrink-0 ${
+              className={`hidden sm:flex items-center gap-1.5 px-2 py-1.5 rounded-xl border text-xs font-bold transition-all cursor-pointer shrink-0 whitespace-nowrap ${
                 dndMode
                   ? 'bg-rose-500/15 text-rose-500 dark:text-rose-400 border-rose-500/30 shadow-sm'
                   : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white border-slate-300/40 dark:border-white/10 hover:bg-slate-500/10 dark:hover:bg-white/10'
               }`}
               aria-label="Toggle Do Not Disturb"
             >
-              <BellOff size={15} className="sm:w-[16px] sm:h-[16px]" />
-              <span>{dndMode ? 'DND On' : 'DND'}</span>
+              <BellOff size={15} className="shrink-0" />
+              <span className="hidden xl:inline">{dndMode ? 'DND On' : 'DND'}</span>
             </button>
 
             {/* Notification Sound Studio Button (Desktop/Tablet inline; mobile inside Notifications panel) */}
@@ -3870,7 +3894,7 @@ const Layout = () => {
 
             {/* Active Cluster Pill for Student */}
             {user?.role === 'student' && checkInAccess?.cluster?.name && (
-              <div className="hidden sm:flex items-center">
+              <div className="hidden sm:flex items-center shrink-0 whitespace-nowrap">
                 <ClusterBadge
                   name={checkInAccess.cluster.name}
                   color={checkInAccess.cluster.color || 'indigo'}
@@ -3888,11 +3912,11 @@ const Layout = () => {
               {darkMode ? <Sun size={16} className="sm:w-[18px] sm:h-[18px]" /> : <Moon size={16} className="sm:w-[18px] sm:h-[18px]" />}
             </button>
 
-            <div className="hidden md:block text-right border-l border-slate-200 dark:border-white/10 pl-4 pr-2">
-              <p className={`text-sm font-bold leading-tight ${getNamecolorClass(gamificationData?.currentNamecolor || user?.currentNamecolor) || 'text-slate-800 dark:text-white'} namecolor-shine`}>{user?.name}</p>
-              <p className={`text-[10px] font-bold capitalize mt-0.5 ${
+            <div className="hidden md:flex flex-col items-end text-right border-l border-slate-200 dark:border-white/10 pl-3 pr-1 shrink-0 max-w-[160px]">
+              <p className={`text-sm font-bold leading-tight whitespace-nowrap truncate max-w-full ${getNamecolorClass(gamificationData?.currentNamecolor || user?.currentNamecolor) || 'text-slate-800 dark:text-white'} namecolor-shine`}>{user?.name}</p>
+              <p className={`text-[10px] font-bold capitalize mt-0.5 whitespace-nowrap ${
                 (gamificationData?.equippedTitle || gamificationData?.currentTitle || user?.equippedTitle || user?.currentTitle)
-                  ? `inline-flex items-center px-2 py-0.5 rounded-full border ${getTitleEffectClass(gamificationData?.equippedTitle || gamificationData?.currentTitle || user?.equippedTitle || user?.currentTitle)}`
+                  ? `inline-flex items-center gap-1 px-2 py-0.5 rounded-full border whitespace-nowrap ${getTitleEffectClass(gamificationData?.equippedTitle || gamificationData?.currentTitle || user?.equippedTitle || user?.currentTitle)}`
                   : 'text-slate-400 dark:text-slate-500'
               }`}>
                 {(gamificationData?.equippedTitle || gamificationData?.currentTitle || user?.equippedTitle || user?.currentTitle) ? `🏆 ${gamificationData?.equippedTitle || gamificationData?.currentTitle || user?.equippedTitle || user?.currentTitle}` : user?.role}
@@ -4031,13 +4055,13 @@ const Layout = () => {
                   <Wrench size={32} />
                 </div>
                 <span className="px-3 py-1 rounded-full bg-amber-500/15 border border-amber-400/30 text-[11px] font-black uppercase tracking-widest text-amber-300">
-                  SRSMS • Scheduled Maintenance
+                  SRMS • Scheduled Maintenance
                 </span>
                 <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
                   System Under Maintenance
                 </h1>
                 <p className="text-xs sm:text-sm text-slate-300 font-medium leading-relaxed max-w-md">
-                  {maintenanceMode.message || 'We are upgrading SRSMS to serve you better. Your portal will automatically return to normal once the countdown completes.'}
+                  {maintenanceMode.message || 'We are upgrading SRMS to serve you better. Your portal will automatically return to normal once the countdown completes.'}
                 </p>
               </div>
 
@@ -4095,11 +4119,11 @@ const Layout = () => {
               <div className="flex items-center justify-between mb-3 pb-2 border-b border-slate-700/40">
                 <div className="flex items-center gap-2.5">
                   <div className="w-8 h-8 rounded-lg bg-white shadow p-0.5 flex items-center justify-center overflow-hidden shrink-0">
-                    <img src="/logo.png" alt="SRSMS" className="w-full h-full object-contain rounded" />
+                    <img src="/logo.png" alt="SRMS" className="w-full h-full object-contain rounded" />
                   </div>
                   <div>
-                    <span className="font-bold text-sm text-white leading-tight">{customPanelName || 'SRSMS'}</span>
-                    <span className="block text-[8px] font-bold tracking-wider text-theme-primary uppercase">{customPanelSubheading || "SaRu Student's Management System"}</span>
+                    <span className="brand-title-3d font-black text-sm text-white leading-tight">{customPanelName || 'SRMS'}</span>
+                    <span className="block text-[8px] font-bold tracking-wider text-theme-primary uppercase">{customPanelSubheading || "SaRu's Management System"}</span>
                   </div>
                 </div>
                 <button onClick={() => setMobileMoreOpen(false)} className="p-1.5 text-slate-400 hover:text-white rounded-lg bg-slate-800/60 border border-slate-700/30 cursor-pointer">
@@ -4745,6 +4769,7 @@ const Layout = () => {
       )}
 
       <DoubleCoinsCelebration
+        key={doubleCoinsFx?.fxId || 'idle'}
         celebration={doubleCoinsFx}
         onClose={() => {
           if (doubleCoinsTimerRef.current) clearTimeout(doubleCoinsTimerRef.current);

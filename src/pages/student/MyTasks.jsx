@@ -465,21 +465,27 @@ const MyTasks = () => {
         fetchCounts();
       }
 
-      const isSundayTaskReward = Boolean(resData?.isSundaySpecial || (coinsAwarded > 0 && isSundayIST()));
-      const coinMultiplier = Number(resData?.coinMultiplier || (isSundayTaskReward ? 2 : 1));
-      if (coinsAwarded > 0 && isSundayTaskReward) {
+      const isFestivalTaskReward = Boolean(resData?.isFestivalSpecial || resData?.specialTheme === 'purple-gold' || Number(resData?.coinMultiplier) >= 3);
+      const isSundayTaskReward = !isFestivalTaskReward && Boolean(resData?.isSundaySpecial || (coinsAwarded > 0 && isSundayIST()));
+      const coinMultiplier = Number(resData?.coinMultiplier || (isFestivalTaskReward ? 3 : isSundayTaskReward ? 2 : 1));
+      if (coinsAwarded > 0 && (isFestivalTaskReward || isSundayTaskReward)) {
         window.dispatchEvent(new CustomEvent('ssms:double-coins-fx', {
           detail: {
             dedupeKey: resData?._id ? `task_${resData._id}` : undefined,
-            badgeLabel: `Sunday Special • ${coinMultiplier}x Task Bonus`,
-            heading: 'DOUBLE COINS!',
+            theme: isFestivalTaskReward ? 'purple-gold' : 'gold',
+            specialType: isFestivalTaskReward ? 'festival' : 'sunday',
+            festivalName: resData?.festivalName || null,
+            badgeLabel: isFestivalTaskReward
+              ? `Festival Special${resData?.festivalName ? ` • ${resData.festivalName}` : ''} • ${coinMultiplier}x Task Bonus`
+              : `Sunday Special • ${coinMultiplier}x Task Bonus`,
+            heading: isFestivalTaskReward ? 'TRIPLE COINS!' : 'DOUBLE COINS!',
             coinsAwarded: Number(coinsAwarded),
             multiplier: coinMultiplier,
             newCoins: resData?.newCoins,
             headlineText: `+${Number(coinsAwarded).toLocaleString()} Task Coins Credited (${coinMultiplier}× Bonus!)`,
             subtext: submittedTaskTitle
-              ? `"${submittedTaskTitle}" completed on Sunday Special!`
-              : 'Sunday Special 2x task coins added to your wallet!'
+              ? `"${submittedTaskTitle}" completed on ${isFestivalTaskReward ? 'Festival Special' : 'Sunday Special'}!`
+              : `${isFestivalTaskReward ? 'Festival Special 3x' : 'Sunday Special 2x'} task coins added to your wallet!`
           }
         }));
       }

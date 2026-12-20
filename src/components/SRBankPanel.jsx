@@ -157,6 +157,11 @@ const SRBankPanel = ({ mode = 'student', onBalanceChanged }) => {
         setBalances(data.balances || { wallet: 0, vault: 0, total: 0 });
         setSummary(data.summary || { totalCredited: 0, totalDebited: 0, totalTransactions: 0 });
         setTransactions(data.transactions || []);
+        if (typeof data?.balances?.wallet === 'number') {
+          window.dispatchEvent(new CustomEvent('ssms:coins-updated', {
+            detail: { newCoins: Number(data.balances.wallet) }
+          }));
+        }
       }
     } catch (err) {
       setError(err.response?.data?.message || 'Unable to load SR Bank of India details.');

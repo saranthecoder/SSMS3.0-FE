@@ -10,7 +10,7 @@ import {
 import Loader from '../../components/Loader';
 import { useAuth } from '../../context/AuthContext';
 import { buildMobileCycleEntries } from '../../utils/mobileCollectionTimeline';
-import { isSundayIST } from '../../utils/taskFormatter';
+import { resolveActiveSpecialDay } from '../../utils/taskFormatter';
 
 const STATUS_DISPLAY = {
   deposited: {
@@ -431,11 +431,11 @@ const StudentMobileCollection = ({ standaloneScan = false }) => {
   const effectiveStatus = record?.status || 'not_submitted';
   const meta = STATUS_DISPLAY[effectiveStatus] || STATUS_DISPLAY.not_submitted;
   const StatusIcon = meta.icon;
-  const isSundayToday = Boolean(
-    statusData?.isSundaySpecial ||
-    statusData?.restriction?.sundayExempt ||
-    isSundayIST()
+  const activeSpecial = resolveActiveSpecialDay(
+    statusData ? { ...statusData, specialDateStr: statusData.dateStr } : null
   );
+  const isFestivalToday = activeSpecial.isFestival;
+  const isSundayToday = activeSpecial.isSpecial;
   const isWfhOnlyToday = statusData?.accessType === 'wfh' || isSundayToday;
   const isInitialCleared = Boolean(
     record?.initialCheckInGranted ||
@@ -501,7 +501,13 @@ const StudentMobileCollection = ({ standaloneScan = false }) => {
 
         {/* Today's Live Status Banner */}
         {isWfhOnlyToday ? (
-          <div className="rounded-3xl p-5 sm:p-6 border bg-sky-500/15 border-sky-500/35 text-sky-700 dark:text-sky-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className={`rounded-3xl p-5 sm:p-6 border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+            isFestivalToday
+              ? 'festival-shine-card bg-gradient-to-r from-purple-50 via-fuchsia-50 to-amber-50 dark:from-purple-950/60 dark:via-slate-900 dark:to-amber-950/40 border-amber-300/80 dark:border-purple-400/50 text-purple-900 dark:text-amber-200'
+              : isSundayToday
+                ? 'sunday-shine-card bg-gradient-to-r from-amber-50 via-yellow-50 to-orange-50 dark:from-amber-950/45 dark:via-slate-900 dark:to-orange-950/35 border-amber-300/80 dark:border-amber-500/45 text-amber-900 dark:text-amber-200'
+                : 'bg-sky-500/15 border-sky-500/35 text-sky-700 dark:text-sky-300'
+          }`}>
             <div className="flex items-start gap-3">
               <div className="p-2.5 rounded-2xl bg-white/60 dark:bg-black/25 shrink-0">
                 <ShieldCheck size={22} />

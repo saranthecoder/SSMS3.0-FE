@@ -159,6 +159,48 @@ export const isSundayIST = (dateStr = getISTDateStr()) => {
   return !Number.isNaN(d.getTime()) && d.getUTCDay() === 0;
 };
 
+/**
+ * Resolves whether a cached backend special-day payload applies to TODAY in IST.
+ * Prevents stale Sunday/Festival flags from spilling over past midnight.
+ */
+export const resolveActiveSpecialDay = (payload = null, todayStr = getISTDateStr()) => {
+  const payloadMatchesToday = Boolean(payload?.specialDateStr && payload.specialDateStr === todayStr);
+  const isFestival = Boolean(
+    payloadMatchesToday && (payload?.isFestivalSpecial || payload?.specialType === 'festival')
+  );
+  if (isFestival) {
+    return {
+      isSpecial: true,
+      isFestival: true,
+      isSunday: false,
+      specialType: 'festival',
+      theme: 'purple-gold',
+      multiplier: Number(payload?.bonusMultiplier || 3),
+      festivalName: payload?.festivalName || 'Festival Holiday'
+    };
+  }
+  if (isSundayIST(todayStr)) {
+    return {
+      isSpecial: true,
+      isFestival: false,
+      isSunday: true,
+      specialType: 'sunday',
+      theme: 'gold',
+      multiplier: 2,
+      festivalName: null
+    };
+  }
+  return {
+    isSpecial: false,
+    isFestival: false,
+    isSunday: false,
+    specialType: 'none',
+    theme: null,
+    multiplier: 1,
+    festivalName: null
+  };
+};
+
 export const isTaskFromTodayIST = (task, todayIST = getISTDateStr()) => {
   if (!task) return false;
   const effectiveRelease = task.allocationMeta?.scheduledAt || task.scheduledAt || task.createdAt;

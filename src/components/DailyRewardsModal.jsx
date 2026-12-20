@@ -1,8 +1,9 @@
 import { useState, useEffect } from 'react';
 import axios from 'axios';
-import { Gift, X, Sparkles, Star } from 'lucide-react';
+import { Gift, X, Sparkles, Check, Star } from 'lucide-react';
 import Swal from 'sweetalert2';
 import GoldCoinIcon from './GoldCoinIcon';
+import { ChestSvgIcon, GiftBox3DSvg, XpBoltSvg } from './gamification/GamificationSvgIcons';
 
 const DailyRewardsModal = ({ isOpen, onClose, onClaimed }) => {
   const [weekRewards, setWeekRewards] = useState([]);
@@ -108,15 +109,17 @@ const DailyRewardsModal = ({ isOpen, onClose, onClaimed }) => {
                   }`}>
                     Day {i + 1}
                   </span>
-                  <div className="mt-1 flex items-center justify-center">{i === 6 ? <span className="text-lg">🎁</span> : <GoldCoinIcon size={20} />}</div>
+                  <div className="mt-1 flex items-center justify-center">
+                    {i === 6 ? <ChestSvgIcon type="Silver" size={26} animated={isToday} /> : <GoldCoinIcon size={20} />}
+                  </div>
                   <span className={`text-xs font-bold mt-0.5 ${
                     isClaimed ? 'text-emerald-300' : isToday ? 'text-amber-300' : 'text-slate-400'
                   }`}>
                     +{r.coins}
                   </span>
                   {isPast && (
-                    <div className="absolute inset-0 flex items-center justify-center bg-slate-900/40 rounded-2xl">
-                      <span className="text-emerald-400 text-lg">✓</span>
+                    <div className="absolute inset-0 flex items-center justify-center bg-slate-900/45 rounded-2xl">
+                      <Check size={20} className="text-emerald-400" strokeWidth={3} />
                     </div>
                   )}
                 </div>
@@ -133,13 +136,17 @@ const DailyRewardsModal = ({ isOpen, onClose, onClaimed }) => {
               <p className="text-emerald-300 font-bold text-sm">Reward Claimed!</p>
               <div className="flex items-center justify-center gap-4 mt-2">
                 <span className="text-amber-400 font-bold inline-flex items-center gap-1">+{claimedReward.coinsAwarded} <GoldCoinIcon size={16} /></span>
-                <span className="text-violet-400 font-bold">+{claimedReward.xpAwarded} XP</span>
+                <span className="text-violet-400 font-bold inline-flex items-center gap-1">+{claimedReward.xpAwarded} <XpBoltSvg size={13} /> XP</span>
               </div>
               {claimedReward.chestAwarded && (
-                <p className="text-cyan-400 text-xs mt-2 font-bold">🎁 {claimedReward.chestAwarded} Chest Earned!</p>
+                <p className="text-cyan-400 text-xs mt-2 font-bold inline-flex items-center justify-center gap-1.5">
+                  <ChestSvgIcon type={claimedReward.chestAwarded} size={22} animated /> {claimedReward.chestAwarded} Chest Earned!
+                </p>
               )}
               {claimedReward.leveledUp && (
-                <p className="text-yellow-400 text-xs mt-1 font-bold animate-bounce">⭐ Level Up! → Level {claimedReward.newLevel}</p>
+                <p className="text-yellow-400 text-xs mt-1 font-bold animate-bounce inline-flex items-center justify-center gap-1">
+                  <Star size={13} className="fill-yellow-400" /> Level Up! Level {claimedReward.newLevel}
+                </p>
               )}
             </div>
           </div>
@@ -151,9 +158,10 @@ const DailyRewardsModal = ({ isOpen, onClose, onClaimed }) => {
             <button
               onClick={handleClaim}
               disabled={claiming}
-              className="w-full py-3.5 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-white font-extrabold rounded-2xl shadow-lg shadow-amber-500/30 disabled:opacity-50 transition-all text-sm tracking-wide"
+              className="w-full py-3.5 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-white font-extrabold rounded-2xl shadow-lg shadow-amber-500/30 disabled:opacity-50 transition-all text-sm tracking-wide flex items-center justify-center gap-2 cursor-pointer"
             >
-              {claiming ? 'Claiming...' : '🎁 Claim Daily Reward'}
+              <GiftBox3DSvg size={22} animated={!claiming} />
+              {claiming ? 'Claiming...' : 'Claim Daily Reward'}
             </button>
           ) : (
             <button

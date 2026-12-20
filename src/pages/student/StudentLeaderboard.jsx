@@ -7,6 +7,7 @@ import ClusterBadge from '../../components/ClusterBadge';
 import { useAuth } from '../../context/AuthContext';
 import { useGlobalBatch } from '../../context/GlobalBatchContext';
 import GoldCoinIcon from '../../components/GoldCoinIcon';
+import { LeagueSvgIcon } from '../../components/gamification/GamificationSvgIcons';
 import {
   PET_EMOJIS,
   getBorderPreviewClass,
@@ -467,6 +468,11 @@ const StudentLeaderboard = ({ boardMode = 'mock_drive' }) => {
                                 : (isCurrentUser ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-800 dark:text-slate-100')
                             }`}>
                               <span className="truncate">{student.name}</span>
+                              {student.league && (
+                                <span className="inline-flex items-center gap-1 shrink-0" title={`${student.league} League • Lvl ${student.level || 1}`}>
+                                  <LeagueSvgIcon league={student.league} size={18} animated={false} />
+                                </span>
+                              )}
                               {student.clusterName && (
                                 <ClusterBadge name={student.clusterName} color={student.clusterColor || 'indigo'} size="xs" />
                               )}
@@ -610,6 +616,15 @@ const StudentLeaderboard = ({ boardMode = 'mock_drive' }) => {
                               : (isCurrentUser ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-800 dark:text-slate-100')
                           }`} title={student.name}>
                             <span className="truncate">{student.name}</span>
+                            {student.league && (
+                              <span
+                                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-slate-100/80 dark:bg-slate-800/80 border border-slate-200/70 dark:border-slate-700/70 text-[10px] font-black text-slate-600 dark:text-slate-300 shrink-0"
+                                title={`${student.league} League • Level ${student.level || 1}`}
+                              >
+                                <LeagueSvgIcon league={student.league} size={18} animated={student.rank <= 3} />
+                                <span>{student.league}</span>
+                              </span>
+                            )}
                             {student.clusterName && (
                               <ClusterBadge name={student.clusterName} color={student.clusterColor || 'indigo'} size="xs" />
                             )}
@@ -786,11 +801,11 @@ const StudentLeaderboard = ({ boardMode = 'mock_drive' }) => {
                       
                       {/* Level */}
                       <div className="p-3 bg-slate-50/60 dark:bg-slate-900/30 border border-slate-100 dark:border-slate-800/80 rounded-2xl flex items-center gap-3 hover:scale-[1.02] transition-transform">
-                        <div className="w-9 h-9 rounded-xl bg-indigo-500/10 text-indigo-500 flex items-center justify-center text-lg font-black shrink-0">
-                          {profileData.level}
+                        <div className="w-10 h-10 rounded-xl bg-indigo-500/10 text-indigo-500 flex items-center justify-center shrink-0">
+                          <LeagueSvgIcon league={profileData.league || 'Bronze'} size={30} animated />
                         </div>
                         <div>
-                          <p className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase leading-none">Level</p>
+                          <p className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase leading-none">Level {profileData.level}</p>
                           <p className="text-xs font-black text-slate-700 dark:text-slate-200 mt-1">{profileData.league} League</p>
                         </div>
                       </div>
