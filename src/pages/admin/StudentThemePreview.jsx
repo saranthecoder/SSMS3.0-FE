@@ -139,7 +139,8 @@ const StudentThemePreview = () => {
   });
   const [loading, setLoading] = useState(!theme);
   const [isDark, setIsDark] = useState(() => (
-    typeof document !== 'undefined' && document.documentElement.classList.contains('dark')
+    String(slug || '').toLowerCase().includes('christmas') ||
+    (typeof document !== 'undefined' && document.documentElement.classList.contains('dark'))
   ));
   const [releasing, setReleasing] = useState(false);
 

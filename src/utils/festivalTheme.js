@@ -84,6 +84,18 @@ export const applyCustomThemeVars = (slug, palette) => {
   root.style.setProperty('--color-theme-primary', primary);
   root.style.setProperty('--color-theme-accent', accent);
 
+  // Default to Dark Mode for Christmas Ruby Frost (users can still toggle manually afterwards)
+  if (String(slug || '').toLowerCase().includes('christmas')) {
+    try {
+      const manualChoice = sessionStorage.getItem('ssms_christmas_mode_override');
+      if (manualChoice !== 'light') {
+        root.classList.add('dark');
+      }
+    } catch {
+      root.classList.add('dark');
+    }
+  }
+
   // Reset any personal theme font/radius overrides so old student themes never leak through
   root.style.setProperty('--font-family-theme', "'Inter', sans-serif");
   root.style.setProperty('--theme-font-size-adjust', '100%');

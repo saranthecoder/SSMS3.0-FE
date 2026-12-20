@@ -1300,6 +1300,30 @@ html.dark[data-theme*="christmas"] .glass-panel:not(aside)::before {
 }
 
 /* Sleek Obsidian/Crimson/Emerald Glossy Glass on Component Boxes (Christmas Ruby Frost) */
+html[data-theme*="christmas"] .sidebar-dock-item {
+  position: relative;
+}
+
+html[data-theme*="christmas"] .sidebar-dock-item:hover::before {
+  content: '';
+  position: absolute;
+  top: -4px;
+  left: 4px;
+  right: 6px;
+  height: 9px;
+  pointer-events: none;
+  z-index: 3;
+  border-radius: 9999px;
+  background:
+    radial-gradient(ellipse 14px 6px at 8% 75%, rgba(255, 255, 255, 0.96) 55%, transparent 72%),
+    radial-gradient(ellipse 9px 4.5px at 21% 85%, rgba(241, 245, 249, 0.9) 55%, transparent 72%),
+    radial-gradient(ellipse 19px 7px at 38% 68%, rgba(255, 255, 255, 0.98) 55%, transparent 72%),
+    radial-gradient(ellipse 11px 5px at 56% 82%, rgba(226, 232, 240, 0.9) 55%, transparent 72%),
+    radial-gradient(ellipse 17px 6.5px at 73% 70%, rgba(255, 255, 255, 0.96) 55%, transparent 72%),
+    radial-gradient(ellipse 12px 5.5px at 89% 78%, rgba(248, 250, 252, 0.94) 55%, transparent 72%);
+  filter: drop-shadow(0 1px 4px rgba(255, 255, 255, 0.55));
+}
+
 html[data-theme*="christmas"] main .rounded-3xl.border-t {
   background: linear-gradient(
     145deg,

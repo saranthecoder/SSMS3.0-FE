@@ -1011,6 +1011,15 @@ const Layout = () => {
           const festSlug = fest.slug || 'festival-active';
           applyCustomThemeVars(festSlug, fest.palette);
           setThemeColor(festSlug);
+          if (festSlug.toLowerCase().includes('christmas')) {
+            try {
+              if (sessionStorage.getItem('ssms_christmas_mode_override') !== 'light') {
+                setDarkMode(true);
+              }
+            } catch {
+              setDarkMode(true);
+            }
+          }
         } else {
           const personalTheme = gamificationData?.currentTheme || localStorage.getItem('theme-color') || user?.currentTheme || 'Emerald';
           applyThemeColor(personalTheme);
@@ -1583,12 +1592,14 @@ const Layout = () => {
       setDarkMode(false);
       try {
         localStorage.setItem('theme', 'light');
+        sessionStorage.setItem('ssms_christmas_mode_override', 'light');
       } catch (e) {}
     } else {
       document.documentElement.classList.add('dark');
       setDarkMode(true);
       try {
         localStorage.setItem('theme', 'dark');
+        sessionStorage.setItem('ssms_christmas_mode_override', 'dark');
       } catch (e) {}
     }
   };
