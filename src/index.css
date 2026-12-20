@@ -1341,6 +1341,33 @@ html[data-theme*="christmas"] main .rounded-3xl.border-t {
     0 4px 18px -6px rgba(16, 185, 129, 0.22) !important;
 }
 
+/* Top-Right Santa Cap / Christmas Hat on Component Boxes (Dashboard, My Tasks & glass cards) */
+html[data-theme*="christmas"] .glass-panel:not(aside),
+html[data-theme*="christmas"] main .rounded-3xl.border-t,
+html[data-theme*="christmas"] main .grid > .rounded-2xl.border,
+html[data-theme*="christmas"] main .grid > .rounded-3xl.border {
+  position: relative;
+}
+
+html[data-theme*="christmas"] .glass-panel:not(aside)::after,
+html[data-theme*="christmas"] main .rounded-3xl.border-t::after,
+html[data-theme*="christmas"] main .grid > .rounded-2xl.border::after,
+html[data-theme*="christmas"] main .grid > .rounded-3xl.border::after {
+  content: '';
+  position: absolute;
+  top: -12px;
+  right: -8px;
+  width: 34px;
+  height: 30px;
+  pointer-events: none;
+  z-index: 20;
+  transform: rotate(18deg);
+  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.5));
+  background-repeat: no-repeat;
+  background-size: contain;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 36' fill='none'%3E%3Cpath d='M7 26C9 12 18 4 28 8C33 10 35 16 36 22L28 19C26 16 24 14 22 14L27 26H7Z' fill='%23dc2626' stroke='%23fecaca' stroke-width='0.9'/%3E%3Cpath d='M12 22C14 14 19 9 24 10' stroke='%23f87171' stroke-width='1.8' stroke-linecap='round' opacity='0.65'/%3E%3Crect x='4' y='24' width='26' height='7' rx='3.5' fill='%23f8fafc' stroke='%23e2e8f0' stroke-width='0.8'/%3E%3Ccircle cx='35.5' cy='22' r='4.2' fill='%23ffffff' stroke='%23e2e8f0' stroke-width='0.8'/%3E%3C/svg%3E");
+}
+
 html[data-theme-kind="festival"] .btn-primary,
 html[data-theme*="christmas"] .btn-primary {
   box-shadow:
