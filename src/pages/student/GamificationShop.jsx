@@ -866,7 +866,10 @@ const GamificationShop = () => {
         const comboQuest = dailyQuests.find(q => q.questKey === 'daily_combo');
         const completedCoreCount = coreQuests.filter(q => q.completed).length;
         const readyToClaimCount = dailyQuests.filter(q => q.completed && !q.claimed).length;
-        const dayIndex = Math.max(0, ((gamificationData?.dailyLoginStreak || 0) % 7));
+        const streakCount = Math.max(0, Number(gamificationData?.dailyLoginStreak) || 0);
+        const dayIndex = canClaimDaily
+          ? (streakCount % 7)
+          : (streakCount > 0 ? ((streakCount - 1) % 7) : 0);
         return (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           {/* Daily Login Card with 7-Day Preview Strip */}
@@ -888,8 +891,8 @@ const GamificationShop = () => {
 
             <div className="grid grid-cols-7 gap-1.5">
               {[1, 2, 3, 4, 5, 6, 7].map((dayNum, i) => {
-                const isDone = i < dayIndex || (i === dayIndex && !canClaimDaily && gamificationData?.hasCheckedInToday);
-                const isCurrent = i === dayIndex && canClaimDaily;
+                const isDone = canClaimDaily ? i < dayIndex : i <= dayIndex;
+                const isCurrent = canClaimDaily && i === dayIndex;
                 return (
                   <div
                     key={dayNum}
@@ -924,10 +927,8 @@ const GamificationShop = () => {
             >
               {canClaimDaily ? (
                 <><Gift size={16} /> Claim Daily Reward</>
-              ) : gamificationData?.hasCheckedInToday ? (
-                <><CheckCircle2 size={16} className="text-emerald-500" /> Claimed Today</>
               ) : (
-                <><Lock size={15} /> Check In Today First</>
+                <><CheckCircle2 size={16} className="text-emerald-500" /> Claimed Today</>
               )}
             </button>
           </div>
@@ -942,29 +943,20 @@ const GamificationShop = () => {
                 <div>
                   <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">SR Lucky Spin Wheel</h3>
                   <p className="text-xs text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
-                    <span>Free Today: <span className="font-black text-emerald-500">{gamificationData?.freeSpinsLeft ?? 0}/{gamificationData?.dailySpinLimit ?? 3}</span></span>
-                    <span>•</span>
-                    <span>Tickets: <span className="font-black text-violet-500">{gamificationData?.spinTickets || 0}</span></span>
+                    <span>Free Today: <span className="font-black text-emerald-500">{gamificationData?.freeSpinsLeft ?? 0}/{gamificationData?.dailySpinLimit ?? 1}</span></span>
                   </p>
                 </div>
               </div>
-              <button
-                onClick={handleBuySpinTicket}
-                disabled={buyingTicket}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-pink-50 dark:bg-pink-950/50 border border-pink-200 dark:border-pink-700/60 text-pink-600 dark:text-pink-300 text-xs font-extrabold hover:bg-pink-100 dark:hover:bg-pink-900/50 transition-all disabled:opacity-50 cursor-pointer"
-              >
-                <Ticket size={14} />
-                {buyingTicket
-                  ? 'Buying...'
-                  : `+Ticket (${Number(gamificationData?.spinTicketPrice || 1500).toLocaleString()})`}
-              </button>
+              <span className="px-2.5 py-1 rounded-full bg-violet-50 dark:bg-violet-950/40 border border-violet-200 dark:border-violet-800/60 text-[10px] font-black text-violet-700 dark:text-violet-300 uppercase">
+                1 Free / Day
+              </span>
             </div>
             <div className="grid grid-cols-4 gap-1.5 text-center">
               {[
-                { label: '150–1,500', sub: 'Coins', cls: 'text-amber-600 dark:text-amber-400' },
-                { label: '100–250', sub: 'XP', cls: 'text-violet-600 dark:text-violet-400' },
-                { label: '+1', sub: 'Ticket', cls: 'text-pink-600 dark:text-pink-400' },
-                { label: 'Bronze', sub: 'Box', cls: 'text-indigo-600 dark:text-indigo-400' }
+                { label: '500–10K', sub: 'Coins', cls: 'text-amber-600 dark:text-amber-400' },
+                { label: '500–1.5K', sub: 'XP', cls: 'text-violet-600 dark:text-violet-400' },
+                { label: '2,000', sub: 'Bonus', cls: 'text-pink-600 dark:text-pink-400' },
+                { label: 'Gold', sub: 'Box', cls: 'text-indigo-600 dark:text-indigo-400' }
               ].map(p => (
                 <div key={p.sub} className="rounded-xl bg-slate-50 dark:bg-slate-900/40 border border-slate-200/70 dark:border-slate-700/50 py-2 px-1">
                   <p className={`text-[11px] font-black ${p.cls}`}>{p.label}</p>
@@ -981,7 +973,7 @@ const GamificationShop = () => {
               }`}
             >
               <Sparkles size={16} />
-              {canSpin ? 'Spin Now!' : 'View Wheel / Buy Ticket'}
+              {canSpin ? 'Spin Now!' : 'Daily Spin Used • View Wheel'}
             </button>
           </div>
 
@@ -1218,11 +1210,11 @@ const GamificationShop = () => {
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
                     {[
-                      { type: 'Bronze', cost: gamificationData?.mysteryBoxPrices?.Bronze || 600, color: 'text-amber-700 dark:text-amber-500', desc: '500–1,500 coins' },
-                      { type: 'Silver', cost: gamificationData?.mysteryBoxPrices?.Silver || 2500, color: 'text-slate-500 dark:text-slate-300', desc: '2,200–6,000 + rare drop' },
-                      { type: 'Gold', cost: gamificationData?.mysteryBoxPrices?.Gold || 7500, color: 'text-yellow-600 dark:text-yellow-400', desc: '7,000–18,000 + rare chance' },
-                      { type: 'Diamond', cost: gamificationData?.mysteryBoxPrices?.Diamond || 15000, color: 'text-cyan-600 dark:text-cyan-400', desc: '15,000–40,000 + epic drops' },
-                      { type: 'Legendary', cost: gamificationData?.mysteryBoxPrices?.Legendary || 30000, color: 'text-purple-600 dark:text-purple-400', desc: '35,000–90,000 jackpot' }
+                      { type: 'Bronze', cost: gamificationData?.mysteryBoxPrices?.Bronze || 600, color: 'text-amber-700 dark:text-amber-500', desc: '0–1,500 coins' },
+                      { type: 'Silver', cost: gamificationData?.mysteryBoxPrices?.Silver || 2500, color: 'text-slate-500 dark:text-slate-300', desc: '0–6,000 + rare drop' },
+                      { type: 'Gold', cost: gamificationData?.mysteryBoxPrices?.Gold || 7500, color: 'text-yellow-600 dark:text-yellow-400', desc: '0–18,000 + rare chance' },
+                      { type: 'Diamond', cost: gamificationData?.mysteryBoxPrices?.Diamond || 15000, color: 'text-cyan-600 dark:text-cyan-400', desc: '0–40,000 + epic drops' },
+                      { type: 'Legendary', cost: gamificationData?.mysteryBoxPrices?.Legendary || 30000, color: 'text-purple-600 dark:text-purple-400', desc: '0–90,000 jackpot' }
                     ].map((chest) => (
                       <div key={chest.type} className="flex flex-col items-center justify-between p-4 bg-slate-50 dark:bg-slate-900/30 border border-slate-200 dark:border-slate-700/50 rounded-2xl transition-all hover:-translate-y-1 hover:shadow-lg text-center gami-card-float">
                         <div className="flex flex-col items-center">
@@ -1957,15 +1949,19 @@ const GamificationShop = () => {
         isOpen={spinOpen}
         onClose={() => setSpinOpen(false)}
         canSpin={canSpin}
-        spinTickets={gamificationData?.spinTickets || 0}
-        spinTicketPrice={gamificationData?.spinTicketPrice || 1500}
         freeSpinsLeft={gamificationData?.freeSpinsLeft ?? 0}
-        dailySpinLimit={gamificationData?.dailySpinLimit ?? 3}
+        dailySpinLimit={gamificationData?.dailySpinLimit ?? 1}
         segments={gamificationData?.spinSegments || null}
-        onBuyTicket={handleBuySpinTicket}
         onSpun={() => { if (fetchCounts) fetchCounts(); }}
       />
-      <DailyRewardsModal isOpen={dailyOpen} onClose={() => setDailyOpen(false)} onClaimed={() => { if (fetchCounts) fetchCounts(); }} />
+      <DailyRewardsModal
+        isOpen={dailyOpen}
+        onClose={() => setDailyOpen(false)}
+        initialStreak={gamificationData?.dailyLoginStreak || 0}
+        canClaimDaily={Boolean(canClaimDaily)}
+        serverWeekRewards={gamificationData?.dailyLoginRewards || null}
+        onClaimed={() => { if (fetchCounts) fetchCounts(); }}
+      />
     </div>
   );
 };

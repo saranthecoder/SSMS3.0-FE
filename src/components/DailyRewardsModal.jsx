@@ -5,36 +5,59 @@ import Swal from 'sweetalert2';
 import GoldCoinIcon from './GoldCoinIcon';
 import { ChestSvgIcon, GiftBox3DSvg, XpBoltSvg } from './gamification/GamificationSvgIcons';
 
-const DailyRewardsModal = ({ isOpen, onClose, onClaimed }) => {
-  const [weekRewards, setWeekRewards] = useState([]);
-  const [currentStreak, setCurrentStreak] = useState(0);
+const DEFAULT_WEEK_REWARDS = [
+  { day: 1, coins: 10, xp: 20 },
+  { day: 2, coins: 10, xp: 20 },
+  { day: 3, coins: 10, xp: 20 },
+  { day: 4, coins: 10, xp: 20 },
+  { day: 5, coins: 10, xp: 20 },
+  { day: 6, coins: 10, xp: 20 },
+  { day: 7, coins: 10, xp: 20, chest: 'Silver' }
+];
+
+const DailyRewardsModal = ({
+  isOpen,
+  onClose,
+  onClaimed,
+  initialStreak = 0,
+  canClaimDaily = true,
+  serverWeekRewards = null
+}) => {
+  const [weekRewards, setWeekRewards] = useState(DEFAULT_WEEK_REWARDS);
+  const [currentStreak, setCurrentStreak] = useState(initialStreak);
   const [claiming, setClaiming] = useState(false);
   const [claimedReward, setClaimedReward] = useState(null);
-  const [canClaim, setCanClaim] = useState(true);
+  const [canClaim, setCanClaim] = useState(Boolean(canClaimDaily));
 
   useEffect(() => {
     if (isOpen) {
-      // Set default week rewards
-      setWeekRewards([
-        { day: 1, coins: 10, xp: 20 },
-        { day: 2, coins: 15, xp: 30 },
-        { day: 3, coins: 20, xp: 40 },
-        { day: 4, coins: 25, xp: 50 },
-        { day: 5, coins: 30, xp: 60 },
-        { day: 6, coins: 40, xp: 80 },
-        { day: 7, coins: 100, xp: 150 }
-      ]);
+      setClaimedReward(null);
+      setCurrentStreak(Number(initialStreak) || 0);
+      setCanClaim(Boolean(canClaimDaily));
+      setWeekRewards(
+        Array.isArray(serverWeekRewards) && serverWeekRewards.length === 7
+          ? serverWeekRewards
+          : DEFAULT_WEEK_REWARDS
+      );
     }
-  }, [isOpen]);
+  }, [isOpen, initialStreak, canClaimDaily, serverWeekRewards]);
 
   const handleClaim = async () => {
+    if (claiming || !canClaim) return;
     try {
       setClaiming(true);
       const { data } = await axios.post('/gamification/daily-login');
       setClaimedReward(data);
       setCurrentStreak(data.streak);
       setCanClaim(false);
-      if (data.weekRewards) setWeekRewards(data.weekRewards);
+      if (Array.isArray(data.weekRewards) && data.weekRewards.length === 7) {
+        setWeekRewards(data.weekRewards);
+      }
+      if (typeof data?.totalCoins === 'number') {
+        window.dispatchEvent(new CustomEvent('ssms:coins-updated', {
+          detail: { newCoins: Number(data.totalCoins) }
+        }));
+      }
       if (onClaimed) onClaimed(data);
     } catch (err) {
       if (err.response?.data?.alreadyClaimed) {
@@ -57,7 +80,10 @@ const DailyRewardsModal = ({ isOpen, onClose, onClaimed }) => {
 
   if (!isOpen) return null;
 
-  const dayIndex = currentStreak > 0 ? ((currentStreak - 1) % 7) : 0;
+  const safeStreak = Math.max(0, Number(currentStreak) || 0);
+  const dayIndex = canClaim
+    ? (safeStreak % 7)
+    : (safeStreak > 0 ? ((safeStreak - 1) % 7) : 0);
 
   return (
     <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 backdrop-blur-sm" onClick={onClose}>
@@ -77,7 +103,9 @@ const DailyRewardsModal = ({ isOpen, onClose, onClaimed }) => {
             </div>
             <div>
               <h2 className="text-xl font-extrabold text-white">Daily Login Reward</h2>
-              <p className="text-sm text-white/80 font-medium">Day {currentStreak || '?'} of your streak!</p>
+              <p className="text-sm text-white/80 font-medium">
+                {safeStreak > 0 ? `Day ${safeStreak} streak!` : 'Start your streak today!'}
+              </p>
             </div>
           </div>
         </div>
@@ -86,10 +114,9 @@ const DailyRewardsModal = ({ isOpen, onClose, onClaimed }) => {
         <div className="px-6 py-5">
           <div className="grid grid-cols-7 gap-2">
             {weekRewards.map((r, i) => {
-              const isPast = i < dayIndex;
-              const isToday = i === dayIndex && canClaim;
-              const isClaimed = i === dayIndex && !canClaim && claimedReward;
-              const isFuture = i > dayIndex;
+              const isPast = canClaim ? i < dayIndex : i <= dayIndex;
+              const isToday = canClaim && i === dayIndex;
+              const isClaimed = !canClaim && i === dayIndex;
 
               return (
                 <div

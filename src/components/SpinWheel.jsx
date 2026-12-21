@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import axios from 'axios';
-import { RotateCw, Ticket, Sparkles, Clock, X } from 'lucide-react';
+import { RotateCw, Sparkles, Clock, X } from 'lucide-react';
 import GoldCoinIcon from './GoldCoinIcon';
 import { ChestSvgIcon, SpinWheelEmblemSvg } from './gamification/GamificationSvgIcons';
 
@@ -11,7 +11,7 @@ const DEFAULT_SEGMENTS = [
   { label: '10,000 Coins',   title: '10,000', sub: 'JACKPOT', color: '#EF4444', mid: '#DC2626', dark: '#7F1D1D', glow: '#FECACA', jackpot: true },
   { label: '500 XP',         title: '500',    sub: 'XP',      color: '#10B981', mid: '#059669', dark: '#064E3B', glow: '#A7F3D0' },
   { label: '1,500 XP',       title: '1,500',  sub: 'XP',      color: '#06B6D4', mid: '#0891B2', dark: '#164E63', glow: '#A5F3FC' },
-  { label: '2 Spin Tickets', title: '2×',     sub: 'TICKETS', color: '#EC4899', mid: '#DB2777', dark: '#831843', glow: '#FBCFE8' },
+  { label: '2,000 Coins',    title: '2,000',  sub: 'COINS',   color: '#EC4899', mid: '#DB2777', dark: '#831843', glow: '#FBCFE8' },
   { label: 'Gold Box',       title: 'GOLD',   sub: 'BOX',     color: '#6366F1', mid: '#4F46E5', dark: '#1E1B4B', glow: '#C7D2FE' }
 ];
 
@@ -35,16 +35,12 @@ const SpinWheel = ({
   isOpen,
   onClose,
   canSpin,
-  spinTickets = 0,
-  spinTicketPrice = 1500,
   freeSpinsLeft = 0,
-  dailySpinLimit = 3,
+  dailySpinLimit = 1,
   segments = null,
-  onSpun,
-  onBuyTicket
+  onSpun
 }) => {
   const [spinning, setSpinning] = useState(false);
-  const [buyingTicket, setBuyingTicket] = useState(false);
   const [rotation, setRotation] = useState(0);
   const [result, setResult] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
@@ -53,7 +49,7 @@ const SpinWheel = ({
   const useServerSegments =
     Array.isArray(segments) &&
     segments.length === DEFAULT_SEGMENTS.length &&
-    segments.some((s) => /10,000|Gold Box|2 Spin/i.test(String(s?.label || '')));
+    segments.some((s) => /10,000|Gold Box|2,000 Coins/i.test(String(s?.label || '')));
 
   const wheelSegments = useServerSegments
     ? segments.map((s, idx) => {
@@ -117,24 +113,6 @@ const SpinWheel = ({
     }
   };
 
-  const handleQuickBuyTicket = async () => {
-    if (buyingTicket || spinning) return;
-    try {
-      setBuyingTicket(true);
-      setErrorMsg('');
-      if (onBuyTicket) {
-        await onBuyTicket();
-      } else {
-        await axios.post('/gamification/buy-spin-ticket', { quantity: 1 });
-        if (onSpun) onSpun(null);
-      }
-    } catch (err) {
-      setErrorMsg(err.response?.data?.message || 'Failed to buy spin ticket.');
-    } finally {
-      setBuyingTicket(false);
-    }
-  };
-
   if (!isOpen) return null;
 
   const segAngle = 360 / wheelSegments.length;
@@ -165,16 +143,13 @@ const SpinWheel = ({
               <span>SR Lucky Spin Wheel</span>
             </h2>
             <p className="text-xs font-semibold text-amber-200/85 mt-0.5">
-              {dailySpinLimit} free spins daily • Win up to <span className="text-yellow-300 font-black">10,000 Coins</span> or a <span className="text-yellow-300 font-black">Gold Box</span>!
+              {dailySpinLimit} free spin daily • Win up to <span className="text-yellow-300 font-black">10,000 Coins</span> or a <span className="text-yellow-300 font-black">Gold Box</span>!
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <div className="flex flex-col items-end gap-1">
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px] font-black uppercase tracking-wide">
                 <Sparkles size={11} /> {freeSpinsLeft}/{dailySpinLimit} Free
-              </span>
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-pink-500/20 border border-pink-400/40 text-pink-300 text-[10px] font-bold">
-                <Ticket size={11} /> {spinTickets} Ticket{spinTickets === 1 ? '' : 's'}
               </span>
             </div>
             <button
@@ -419,11 +394,6 @@ const SpinWheel = ({
               {result.xpWon > 0 && (
                 <span className="text-violet-300 font-black">+{Number(result.xpWon).toLocaleString()} XP</span>
               )}
-              {result.ticketWon > 0 && (
-                <span className="text-pink-300 font-black inline-flex items-center gap-1">
-                  +{result.ticketWon} Spin Tickets <Ticket size={14} />
-                </span>
-              )}
               {result.chestWon && (
                 <span className="text-indigo-200 font-black inline-flex items-center gap-1.5">
                   +1 {result.chestWon} Box <ChestSvgIcon type={result.chestWon} size={22} animated />
@@ -443,22 +413,11 @@ const SpinWheel = ({
             {spinning ? (
               <><SpinWheelEmblemSvg size={22} animated /> Spinning Wheel...</>
             ) : !canSpin ? (
-              <><Clock size={18} /> All {dailySpinLimit} free spins used • Come back tomorrow</>
+              <><Clock size={18} /> Daily spin used • Come back tomorrow</>
             ) : (
-              <><SpinWheelEmblemSvg size={22} animated={false} /> {freeSpinsLeft > 0 ? `SPIN NOW! (${freeSpinsLeft}/${dailySpinLimit} Free Left)` : 'SPIN WITH TICKET!'}</>
+              <><SpinWheelEmblemSvg size={22} animated={false} /> SPIN NOW! ({freeSpinsLeft}/{dailySpinLimit} Free Today)</>
             )}
           </button>
-
-          {!canSpin && (
-            <button
-              onClick={handleQuickBuyTicket}
-              disabled={buyingTicket || spinning}
-              className="w-full py-2.5 bg-pink-600/90 hover:bg-pink-500 text-white font-bold rounded-xl text-xs inline-flex items-center justify-center gap-1.5 transition-all disabled:opacity-50 cursor-pointer"
-            >
-              <Ticket size={14} />
-              {buyingTicket ? 'Buying Spin Ticket...' : `Buy 1 Spin Ticket (${spinTicketPrice.toLocaleString()} Coins)`}
-            </button>
-          )}
         </div>
       </div>
     </div>
