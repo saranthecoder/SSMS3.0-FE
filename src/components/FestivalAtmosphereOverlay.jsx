@@ -1,4 +1,4 @@
-import { useMemo, useEffect, useRef, lazy, Suspense } from 'react';
+import { useMemo, useEffect, useRef, useState, useCallback, lazy, Suspense } from 'react';
 import { resolveFestivalAtmosphere } from '../utils/festivalAtmosphereConfig';
 
 const FestivalProp3D = lazy(() => import('./Festival3DModels'));
@@ -215,10 +215,64 @@ const getParticleVisualStyle = (style, p) => {
   };
 };
 
+const GIFT_PALETTES = [
+  { box: '#dc2626', shade: '#991b1b', lid: '#ef4444', ribbon: '#facc15' }, // Ruby & Gold
+  { box: '#059669', shade: '#065f46', lid: '#10b981', ribbon: '#fde047' }, // Pine & Gold
+  { box: '#f59e0b', shade: '#b45309', lid: '#fbbf24', ribbon: '#dc2626' }, // Gold & Crimson
+  { box: '#2563eb', shade: '#1e3a8a', lid: '#3b82f6', ribbon: '#f8fafc' }  // Frost Blue & Silver
+];
+
+const DroppedGiftBoxSvg = ({ palette, size = 40 }) => (
+  <svg width={size} height={size} viewBox="0 0 48 48" fill="none" aria-hidden="true">
+    {/* Glossy Gift Body */}
+    <rect x="8" y="20" width="32" height="22" rx="4" fill={palette.box} />
+    <rect x="8" y="20" width="32" height="22" rx="4" fill="url(#giftShade)" opacity="0.28" />
+    {/* Vertical Ribbon */}
+    <rect x="21" y="20" width="6" height="22" fill={palette.ribbon} />
+    {/* Horizontal Ribbon */}
+    <rect x="8" y="28" width="32" height="4.5" fill={palette.ribbon} />
+    {/* Lid */}
+    <rect x="5" y="13" width="38" height="9" rx="3" fill={palette.lid} stroke="rgba(255,255,255,0.45)" strokeWidth="0.8" />
+    <rect x="21" y="13" width="6" height="9" fill={palette.ribbon} />
+    {/* 3D Bow Loops */}
+    <path d="M24 13C19 5 11 6 12 11C13 14 19 13.5 24 13Z" fill={palette.ribbon} stroke="rgba(255,255,255,0.5)" strokeWidth="0.8" />
+    <path d="M24 13C29 5 37 6 36 11C35 14 29 13.5 24 13Z" fill={palette.ribbon} stroke="rgba(255,255,255,0.5)" strokeWidth="0.8" />
+    <circle cx="24" cy="13" r="3.2" fill={palette.ribbon} stroke="rgba(255,255,255,0.65)" strokeWidth="0.8" />
+    {/* Top-left glossy highlight */}
+    <rect x="10" y="22" width="5" height="14" rx="2.5" fill="#ffffff" opacity="0.22" />
+    <defs>
+      <linearGradient id="giftShade" x1="8" y1="20" x2="40" y2="42" gradientUnits="userSpaceOnUse">
+        <stop stopColor="#ffffff" stopOpacity="0.25" />
+        <stop offset="1" stopColor={palette.shade} stopOpacity="0.9" />
+      </linearGradient>
+    </defs>
+  </svg>
+);
+
 const FestivalAtmosphereOverlay = ({ slug = '' }) => {
   const cfg = useMemo(() => resolveFestivalAtmosphere(slug), [slug]);
   const isChristmas = String(slug || '').toLowerCase().includes('christmas');
   const trailLayerRef = useRef(null);
+  const [droppedGifts, setDroppedGifts] = useState([]);
+  const giftIdRef = useRef(0);
+
+  const handleSantaClick = useCallback((e) => {
+    if (!isChristmas) return;
+    e.stopPropagation();
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = rect.width ? rect.left + rect.width * 0.42 : e.clientX;
+    const y = rect.height ? rect.top + rect.height * 0.68 : e.clientY;
+    const id = ++giftIdRef.current;
+    const palette = GIFT_PALETTES[id % GIFT_PALETTES.length];
+    const drift = (Math.random() - 0.5) * 90;
+    const spin = (Math.random() > 0.5 ? 1 : -1) * (18 + Math.floor(Math.random() * 24));
+    const size = 34 + Math.floor(Math.random() * 14);
+
+    setDroppedGifts((prev) => [...prev.slice(-10), { id, x, y, palette, drift, spin, size }]);
+    window.setTimeout(() => {
+      setDroppedGifts((prev) => prev.filter((g) => g.id !== id));
+    }, 3200);
+  }, [isChristmas]);
 
   const particles = useMemo(() => {
     if (!cfg) return [];
@@ -355,7 +409,14 @@ const FestivalAtmosphereOverlay = ({ slug = '' }) => {
       </div>
 
       {/* Flying Upper-Sky 3D Hero Prop */}
-      <div className="christmas-santa-flyer">
+      <div
+        className={`christmas-santa-flyer ${isChristmas ? 'christmas-santa-flyer--interactive' : ''}`}
+        onClick={isChristmas ? handleSantaClick : undefined}
+        title={isChristmas ? 'Click Santa to drop a gift box!' : undefined}
+        role={isChristmas ? 'button' : undefined}
+        tabIndex={isChristmas ? 0 : undefined}
+        onKeyDown={isChristmas ? (e) => { if (e.key === 'Enter' || e.key === ' ') handleSantaClick(e); } : undefined}
+      >
         <Suspense fallback={null}>
           <FestivalProp3D
             modelType={cfg.flyerModel}
@@ -367,6 +428,23 @@ const FestivalAtmosphereOverlay = ({ slug = '' }) => {
           />
         </Suspense>
       </div>
+
+      {/* Dropped Gift Boxes from Santa */}
+      {isChristmas && droppedGifts.map((g) => (
+        <div
+          key={g.id}
+          className="santa-dropped-gift"
+          style={{
+            left: `${g.x}px`,
+            top: `${g.y}px`,
+            '--gift-drift': `${g.drift}px`,
+            '--gift-spin': `${g.spin}deg`
+          }}
+        >
+          <span className="santa-gift-spark" />
+          <DroppedGiftBoxSvg palette={g.palette} size={g.size} />
+        </div>
+      ))}
 
       {/* Festival-Matched Ambient Particles (snow / sparks / petals / gulal / confetti / celestial) */}
       {particles.map((p) => (

@@ -1379,7 +1379,7 @@ const StudentDashboard = () => {
                             ? 'Awaiting Front-Bench Confirm'
                             : checkInAccess.mobileCollection.status === 'not_brought_pending'
                             ? 'Awaiting Admin Approval'
-                            : 'Submit Mobile via Google Lens'}
+                            : 'Submit your mobile from the SR Mobile App.'}
                         </Link>
                       ) : (
                         <button 
