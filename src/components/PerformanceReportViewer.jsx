@@ -107,6 +107,9 @@ const PerformanceReportViewer = ({
               }`}>
                 {report.status}
               </span>
+              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-gradient-to-r from-indigo-500/25 to-purple-500/25 text-indigo-200 border border-indigo-400/40">
+                Report by SaRu AI
+              </span>
             </div>
             <h2 className="text-lg font-black mt-1">
               {student.name || 'Student'} <span className="text-slate-400 font-mono text-xs">({student.rollNumber || 'N/A'})</span>

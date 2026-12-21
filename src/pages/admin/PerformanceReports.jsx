@@ -59,6 +59,7 @@ const PerformanceReports = () => {
     recentEntries: []
   });
   const activeJobIdRef = useRef(null);
+  const finalJobFromSocketRef = useRef(null);
   const [reports, setReports] = useState([]);
   const [availablePeriods, setAvailablePeriods] = useState([]);
   const [selectedPeriodKey, setSelectedPeriodKey] = useState('');
@@ -235,6 +236,9 @@ const PerformanceReports = () => {
         currentRoll: evt.currentStudentRoll ?? prev.currentRoll,
         recentEntries: Array.isArray(evt.recentEntries) ? evt.recentEntries : prev.recentEntries
       }));
+      if (evt.status === 'completed' || evt.status === 'failed') {
+        finalJobFromSocketRef.current = evt;
+      }
     };
     socket.on('report-gen-progress', handleGenProgress);
     return () => {
@@ -268,6 +272,12 @@ const PerformanceReports = () => {
     });
     if (!confirmRes.isConfirmed) return;
 
+    const opStartTime = Date.now();
+    const getElapsedLabel = () => {
+      const secs = Math.max(0, Math.round((Date.now() - opStartTime) / 1000));
+      return secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`;
+    };
+
     setGenerating(true);
     setOpProgress({
       active: true,
@@ -280,94 +290,155 @@ const PerformanceReports = () => {
       primaryStatCount: 0,
       secondaryStatLabel: 'Existing',
       secondaryStatCount: 0,
-      currentName: 'Computing batch metrics & rankings...',
+      currentName: 'Loading active batch student list...',
       currentRoll: '',
+      statusNote: 'Fetching only currently approved students from this batch...',
+      elapsedText: '0s',
       recentEntries: []
     });
 
     try {
-      const payload = {
-        batchId: activeBatchId,
-        reportType,
-        regenerate,
-        asyncJob: true
-      };
-      if (clusterGenScope && clusterGenScope !== 'all') payload.clusterId = clusterGenScope;
-      if (reportType === 'monthly') payload.month = month;
-      if (reportType === 'weekly') {
-        if (startDate) payload.startDate = startDate;
-        if (endDate) payload.endDate = endDate;
-      }
-      if (reportType === 'cumulative') {
-        payload.endDate = cumulativeEndDate || todayStr;
+      const params = {};
+      if (clusterGenScope && clusterGenScope !== 'all') params.clusterId = clusterGenScope;
+      const listRes = await axios.get(`/reports/batch/${activeBatchId}/students`, { params });
+      const students = Array.isArray(listRes.data?.students) ? listRes.data.students : [];
+
+      if (students.length === 0) {
+        setOpProgress(prev => ({ ...prev, active: false }));
+        return Swal.fire('No Students', 'No approved students found in the selected batch/cluster.', 'info');
       }
 
-      const { data } = await axios.post('/reports/generate', payload);
-      const generatedPeriodKey = data?.period?.periodKey || '';
+      setOpProgress(prev => ({
+        ...prev,
+        total: students.length,
+        currentName: students[0].name,
+        currentRoll: students[0].rollNumber || ''
+      }));
 
-      if (data?.async && data?.jobId) {
-        activeJobIdRef.current = String(data.jobId);
+      let createdCount = 0;
+      let reusedCount = 0;
+      let failedCount = 0;
+      let generatedPeriodKey = '';
+      let finalPeriodStart = '';
+      let finalPeriodEnd = '';
+      const recentEntries = [];
+
+      // Strictly generate & store ONE student at a time to avoid MongoDB timeouts / 503s
+      for (let i = 0; i < students.length; i++) {
+        const student = students[i];
         setOpProgress(prev => ({
           ...prev,
-          total: data.totalStudents || 0,
-          currentName: 'Starting student-by-student snapshot...'
+          total: students.length,
+          completed: i,
+          primaryStatCount: createdCount,
+          secondaryStatCount: reusedCount,
+          currentName: student.name || 'Student',
+          currentRoll: student.rollNumber || '',
+          statusNote: i === 0
+            ? `First student loads & caches batch tasks, workloads, and mock drives — subsequent students will be much faster. (${getElapsedLabel()})`
+            : `Analyzing attendance, tasks, grades, LeetCode & mock drives for ${student.name || 'student'}...`,
+          elapsedText: getElapsedLabel(),
+          recentEntries: [...recentEntries]
         }));
 
-        // Poll job status until completed or failed (works cleanly alongside socket updates)
-        let finalJob = null;
-        const deadline = Date.now() + 180000;
-        while (Date.now() < deadline) {
-          await new Promise(resolve => setTimeout(resolve, 350));
+        const payload = {
+          batchId: activeBatchId,
+          reportType,
+          regenerate,
+          asyncJob: false,
+          studentIds: [student._id]
+        };
+        if (reportType === 'monthly') payload.month = month;
+        if (reportType === 'weekly') {
+          if (startDate) payload.startDate = startDate;
+          if (endDate) payload.endDate = endDate;
+        }
+        if (reportType === 'cumulative') {
+          payload.endDate = cumulativeEndDate || todayStr;
+        }
+
+        let action = 'generated';
+        let note = '';
+        let succeeded = false;
+        for (let attempt = 1; attempt <= 2; attempt++) {
           try {
-            const jobRes = await axios.get(`/reports/jobs/${data.jobId}`);
-            const job = jobRes.data;
-            if (job) {
+            const { data } = await axios.post('/reports/generate', payload);
+            if (!generatedPeriodKey && data?.period?.periodKey) {
+              generatedPeriodKey = data.period.periodKey;
+              finalPeriodStart = data.period.startDate || '';
+              finalPeriodEnd = data.period.endDate || '';
+            }
+            const firstReport = Array.isArray(data?.reports) ? data.reports[0] : null;
+            if (!regenerate && firstReport && firstReport.version === 1 && (Date.now() - new Date(firstReport.generatedAt || 0).getTime()) > 15000) {
+              reusedCount++;
+              action = 'existing';
+            } else if (!regenerate && data?.count === 0) {
+              reusedCount++;
+              action = 'existing';
+            } else {
+              createdCount++;
+              action = 'generated';
+            }
+            succeeded = true;
+            break;
+          } catch (singleErr) {
+            const errText = singleErr?.response?.data?.message || singleErr?.message || 'Database timeout';
+            if (attempt === 1) {
               setOpProgress(prev => ({
                 ...prev,
-                total: job.totalStudents ?? prev.total,
-                completed: Math.max(prev.completed, job.processedStudents ?? 0),
-                primaryStatCount: Math.max(prev.primaryStatCount, job.createdCount ?? 0),
-                secondaryStatCount: Math.max(prev.secondaryStatCount, job.reusedCount ?? 0),
-                currentName: job.currentStudentName || prev.currentName,
-                currentRoll: job.currentStudentRoll ?? prev.currentRoll,
-                recentEntries: (Array.isArray(job.recentEntries) && job.recentEntries.length > 0) ? job.recentEntries : prev.recentEntries
+                statusNote: `Database busy for ${student.name || 'student'} (${errText}). Retrying attempt 2 of 2...`,
+                elapsedText: getElapsedLabel()
               }));
-              if (job.status === 'completed' || job.status === 'failed') {
-                finalJob = job;
-                break;
-              }
+              await new Promise(r => setTimeout(r, 900));
+              continue;
             }
-          } catch {
-            // Continue polling briefly on transient network hiccup
+            failedCount++;
+            action = 'failed';
+            note = errText;
+            console.warn(`Failed report for ${student.name}:`, errText);
           }
         }
-        activeJobIdRef.current = null;
 
-        if (!finalJob || finalJob.status === 'failed') {
-          throw new Error(finalJob?.error || 'Report generation timed out or failed.');
+        recentEntries.unshift({
+          name: student.name || 'Student',
+          rollNumber: student.rollNumber || '',
+          action,
+          note
+        });
+        if (recentEntries.length > 6) recentEntries.length = 6;
+
+        setOpProgress(prev => ({
+          ...prev,
+          total: students.length,
+          completed: i + 1,
+          primaryStatCount: createdCount,
+          secondaryStatCount: reusedCount,
+          currentName: student.name || 'Student',
+          currentRoll: student.rollNumber || '',
+          statusNote: action === 'failed'
+            ? `Skipped ${student.name || 'student'}: ${note || 'Database timeout'}`
+            : action === 'existing'
+              ? `Already generated for ${student.name || 'student'} — kept existing report.`
+              : `Saved snapshot for ${student.name || 'student'} to database.`,
+          elapsedText: getElapsedLabel(),
+          recentEntries: [...recentEntries]
+        }));
+
+        // Small breathing pause so Atlas pool stays healthy for other requests
+        if (succeeded && i < students.length - 1) {
+          await new Promise(r => setTimeout(r, 150));
         }
-
-        const totalProcessed = finalJob.processedStudents ?? data.totalStudents ?? 0;
-        setOpProgress(prev => ({ ...prev, active: false }));
-        await fetchBatchReports({ refresh: true, periodOverride: generatedPeriodKey });
-        Swal.fire({
-          icon: 'success',
-          title: 'Reports Generated',
-          text: `Processed ${totalProcessed} student(s) (${finalJob.createdCount || 0} newly generated, ${finalJob.reusedCount || 0} existing) for ${data.period?.startDate} to ${data.period?.endDate}.`,
-          timer: 2400,
-          showConfirmButton: false
-        });
-      } else {
-        setOpProgress(prev => ({ ...prev, active: false }));
-        await fetchBatchReports({ refresh: true, periodOverride: generatedPeriodKey });
-        Swal.fire({
-          icon: 'success',
-          title: 'Reports Generated',
-          text: `Generated ${data.count} student report(s) for ${data.period?.startDate} to ${data.period?.endDate}.`,
-          timer: 2000,
-          showConfirmButton: false
-        });
       }
+
+      setOpProgress(prev => ({ ...prev, active: false }));
+      await fetchBatchReports({ refresh: true, periodOverride: generatedPeriodKey });
+      Swal.fire({
+        icon: failedCount > 0 && createdCount === 0 && reusedCount === 0 ? 'error' : 'success',
+        title: failedCount > 0 ? 'Reports Finished (with some skipped)' : 'Reports Generated',
+        text: `Processed ${students.length} student(s) one by one (${createdCount} generated, ${reusedCount} existing${failedCount > 0 ? `, ${failedCount} failed` : ''})${finalPeriodStart ? ` for ${finalPeriodStart} to ${finalPeriodEnd}` : ''}.`,
+        timer: 2800,
+        showConfirmButton: false
+      });
     } catch (err) {
       activeJobIdRef.current = null;
       setOpProgress(prev => ({ ...prev, active: false }));
@@ -727,10 +798,15 @@ const PerformanceReports = () => {
       {/* Header */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-black text-slate-900 dark:text-white flex items-center gap-2.5">
-            <FileBarChart2 className="text-indigo-500" size={26} />
-            Student Performance Reports &amp; Batch Analytics
-          </h1>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-2xl font-black text-slate-900 dark:text-white flex items-center gap-2.5">
+              <FileBarChart2 className="text-indigo-500" size={26} />
+              Student Performance Reports &amp; Batch Analytics
+            </h1>
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-black uppercase tracking-wide bg-gradient-to-r from-indigo-500/15 to-purple-500/15 text-indigo-600 dark:text-indigo-300 border border-indigo-400/35">
+              Report by SaRu AI
+            </span>
+          </div>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
             Generate, review, add mentor feedback, export, and release Weekly, Monthly, and Cumulative student reports.
           </p>
@@ -1441,7 +1517,12 @@ const PerformanceReports = () => {
                 <Loader2 size={24} className="animate-spin" />
               </div>
               <div className="min-w-0 flex-1">
-                <h3 className="text-base font-black text-slate-900 dark:text-white truncate">{opProgress.title}</h3>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="text-base font-black text-slate-900 dark:text-white truncate">{opProgress.title}</h3>
+                  <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wide bg-gradient-to-r from-indigo-500/15 to-purple-500/15 text-indigo-600 dark:text-indigo-300 border border-indigo-400/35">
+                    Report by SaRu AI
+                  </span>
+                </div>
                 <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{opProgress.subtitle}</p>
               </div>
               <span className={`px-3 py-1 rounded-full text-xs font-black shrink-0 ${
@@ -1497,6 +1578,19 @@ const PerformanceReports = () => {
                 </div>
               </div>
             </div>
+
+            {opProgress.statusNote && (
+              <div className="px-3.5 py-2.5 rounded-xl bg-indigo-50/80 dark:bg-indigo-950/35 border border-indigo-200/70 dark:border-indigo-800/50 flex items-start justify-between gap-3">
+                <p className="text-[11px] font-medium text-indigo-700 dark:text-indigo-200 leading-snug">
+                  {opProgress.statusNote}
+                </p>
+                {opProgress.elapsedText && (
+                  <span className="text-[10px] font-black font-mono text-indigo-500 dark:text-indigo-300 shrink-0">
+                    {opProgress.elapsedText}
+                  </span>
+                )}
+              </div>
+            )}
 
             {/* Live Student Log */}
             {opProgress.recentEntries.length > 0 && (

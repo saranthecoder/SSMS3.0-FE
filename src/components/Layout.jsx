@@ -6,7 +6,7 @@ import {
   LayoutDashboard, Users, BookOpen, FileText, CheckCircle,
   LogOut, Menu, X, User as UserIcon, Sun, Moon, Clock, Gamepad2, MessageCircle, Bell, BellOff, Code, Trophy, Calendar, Monitor,
   Briefcase, ChevronDown, ChevronRight, Palette, Network, ShieldCheck, ShieldAlert, Activity, Lock, UserCheck, ArrowLeftRight,
-  AlertTriangle, Share2, Building2, BarChart3, Volume2, Play, RotateCcw, Layers, Scale, ClipboardCheck, Landmark, Wrench, Smartphone, Maximize2, Loader2, Sliders, Star, RefreshCw
+  AlertTriangle, Share2, Building2, BarChart3, Volume2, Play, RotateCcw, Layers, Scale, ClipboardCheck, Landmark, Wrench, Smartphone, Maximize2, Loader2, Sliders, Star, RefreshCw, Disc3
 } from 'lucide-react';
 import Swal from 'sweetalert2';
 import { soundManager, SOUND_PRESETS, NOTIFICATION_EVENT_TYPES } from '../utils/soundManager';
@@ -38,6 +38,7 @@ import {
 import { resolveMediaUrl, handleMediaImgError } from '../utils/mediaUrl';
 import { isSundayIST } from '../utils/taskFormatter';
 import DoubleCoinsCelebration from './DoubleCoinsCelebration';
+import ClassStudentSpinWheelModal from './ClassStudentSpinWheelModal';
 
 const themeDisplayNames = {
   Emerald: 'Emerald Classic',
@@ -120,6 +121,8 @@ const Layout = () => {
   const [togglingFocusMode, setTogglingFocusMode] = useState(false);
   const [focusModalOpen, setFocusModalOpen] = useState(false);
   const [sidebarEditorOpen, setSidebarEditorOpen] = useState(false);
+  const [classWheelOpen, setClassWheelOpen] = useState(false);
+  const [liveClassWheelSession, setLiveClassWheelSession] = useState(null);
   const [reloadingInternal, setReloadingInternal] = useState(false);
   const [routeReloadNonces, setRouteReloadNonces] = useState({});
   const [localSidebarPrefs, setLocalSidebarPrefs] = useState(() => loadLocalSidebarPreferences(user));
@@ -1104,6 +1107,47 @@ const Layout = () => {
       socket.off('daily-srst-deducted', presentSrstPopup);
     };
   }, [user?.role, socket, gamificationData?.pendingSrstPopup, presentSrstPopup]);
+
+  // Live Class Student Spin Wheel (Viva) — student overlay hydration + real-time Socket.io sync
+  useEffect(() => {
+    if (!user?._id || user.role !== 'student') return undefined;
+    let active = true;
+    axios.get('/class-wheel/active')
+      .then((res) => {
+        if (!active) return;
+        if (res.data?.active?.isOpen) {
+          setLiveClassWheelSession({ ...res.data.active, _event: 'hydrate' });
+        }
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [user?._id, user?.role]);
+
+  useEffect(() => {
+    if (!socket || user?.role !== 'student') return undefined;
+    const onOpen = (payload) => {
+      if (payload) setLiveClassWheelSession({ ...payload, _event: 'open' });
+    };
+    const onSpin = (payload) => {
+      if (payload) setLiveClassWheelSession({ ...payload, _event: 'spin' });
+    };
+    const onUpdated = (payload) => {
+      if (payload) setLiveClassWheelSession({ ...payload, _event: 'updated' });
+    };
+    const onClose = () => {
+      setLiveClassWheelSession(null);
+    };
+    socket.on('class-wheel:open', onOpen);
+    socket.on('class-wheel:spin', onSpin);
+    socket.on('class-wheel:updated', onUpdated);
+    socket.on('class-wheel:close', onClose);
+    return () => {
+      socket.off('class-wheel:open', onOpen);
+      socket.off('class-wheel:spin', onSpin);
+      socket.off('class-wheel:updated', onUpdated);
+      socket.off('class-wheel:close', onClose);
+    };
+  }, [socket, user?.role]);
 
   useEffect(() => {
     const handleShopThemeChange = (e) => {
@@ -2937,6 +2981,7 @@ const Layout = () => {
         { name: 'Check-In Permissions', path: '/checkin-permissions', icon: <ShieldCheck size={20} /> },
         { name: 'Mobile Collection', path: '/mobile-collection', icon: <Smartphone size={20} /> },
         { name: 'Focus Mode Monitor', path: '/focus-mode', icon: <Maximize2 size={20} /> },
+        { name: 'Class Spin Wheel', path: '#class-spin-wheel', icon: <Disc3 size={20} />, onClick: () => setClassWheelOpen(true) },
         { name: 'Attendance Tracker', path: '/attendance-tracker', icon: <Clock size={20} /> },
         { name: 'Performance Reports', path: '/performance-reports', icon: <BarChart3 size={20} /> },
         { name: 'Cluster Applications', path: '/cluster-applications', icon: <Layers size={20} />, badge: getBadge('clusterRequests', clusterRequestsCount) },
@@ -2998,6 +3043,7 @@ const Layout = () => {
         { name: 'Check-In Permissions', path: '/checkin-permissions', icon: <ShieldCheck size={20} /> },
         { name: 'Mobile Collection', path: '/mobile-collection', icon: <Smartphone size={20} /> },
         { name: 'Focus Mode Monitor', path: '/focus-mode', icon: <Maximize2 size={20} /> },
+        { name: 'Class Spin Wheel', path: '#class-spin-wheel', icon: <Disc3 size={20} />, onClick: () => setClassWheelOpen(true) },
         { name: 'Attendance Tracker', path: '/attendance-tracker', icon: <Clock size={20} /> },
         { name: 'Performance Reports', path: '/performance-reports', icon: <BarChart3 size={20} /> },
         { name: 'Cluster Applications', path: '/cluster-applications', icon: <Layers size={20} />, badge: getBadge('clusterRequests', clusterRequestsCount) },
@@ -3507,13 +3553,31 @@ const Layout = () => {
                 {isSectionExpanded && (
                   <div className="sidebar-dock-list space-y-1 mt-1 animate-in slide-in-from-top-1 duration-150">
                     {section.links.map((link) => {
+                      const isActionLink = typeof link.onClick === 'function';
                       const [linkPathname, linkSearch] = link.path.split('?');
-                      const isActive = linkSearch 
+                      const isActive = !isActionLink && (linkSearch 
                         ? (location.pathname === linkPathname && location.search.includes(linkSearch))
                         : (!location.search.includes('tab=') && (
                             location.pathname === linkPathname || 
                             (linkPathname !== '/' && linkPathname !== '/student' && location.pathname.startsWith(linkPathname))
-                          ));
+                          )));
+                      if (isActionLink) {
+                        return (
+                          <button
+                            key={`${section.label}-${link.path}`}
+                            type="button"
+                            onClick={() => { setSidebarOpen(false); link.onClick(); }}
+                            className="sidebar-dock-item group w-full flex items-center justify-between px-3 py-2 rounded-xl text-[13px] border-l-4 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white font-medium border-transparent hover:border-theme-primary/70 cursor-pointer text-left"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <span className="sidebar-dock-icon shrink-0 text-amber-500 group-hover:text-amber-400">
+                                {link.icon}
+                              </span>
+                              <span className="truncate">{link.name}</span>
+                            </div>
+                          </button>
+                        );
+                      }
                       return (
                         <Link
                           key={`${section.label}-${link.path}`}
@@ -4278,7 +4342,21 @@ const Layout = () => {
                     <p className="text-[9px] font-black uppercase tracking-widest text-slate-500 mb-1.5 px-0.5">{section.label}</p>
                     <div className="grid grid-cols-4 gap-2">
                       {section.links.map((link) => {
-                        const isActive = location.pathname === link.path || (link.path !== '/' && link.path !== '/student' && location.pathname.startsWith(link.path));
+                        const isActionLink = typeof link.onClick === 'function';
+                        const isActive = !isActionLink && (location.pathname === link.path || (link.path !== '/' && link.path !== '/student' && location.pathname.startsWith(link.path)));
+                        if (isActionLink) {
+                          return (
+                            <button
+                              key={link.path}
+                              type="button"
+                              onClick={() => { setMobileMoreOpen(false); link.onClick(); }}
+                              className="flex flex-col items-center gap-1 py-2 px-1 rounded-xl text-center transition-all active:scale-95 bg-slate-800/30 border border-slate-700/20 text-amber-400 cursor-pointer"
+                            >
+                              <div className="relative">{link.icon}</div>
+                              <span className="text-[9px] font-semibold leading-tight line-clamp-1">{link.name}</span>
+                            </button>
+                          );
+                        }
                         return (
                           <Link
                             key={link.path}
@@ -4925,6 +5003,28 @@ const Layout = () => {
           initialPreferences={activeSidebarPrefs}
           roleLabel={user?.role === 'mentor' ? 'Mentor' : 'Student'}
           onSave={handleSaveSidebarPreferences}
+        />
+      )}
+
+      {/* Host Modal (Admin & Mentor) */}
+      {(user?.role === 'admin' || user?.role === 'mentor') && classWheelOpen && (
+        <ClassStudentSpinWheelModal
+          isOpen={classWheelOpen}
+          isHost={true}
+          currentUserId={user?._id}
+          availableBatches={Array.isArray(batchesList) ? batchesList : []}
+          defaultBatchId={selectedBatchId || ''}
+          onCloseLocal={() => setClassWheelOpen(false)}
+        />
+      )}
+
+      {/* Live Overlay for Students */}
+      {user?.role === 'student' && liveClassWheelSession && (
+        <ClassStudentSpinWheelModal
+          isOpen={true}
+          isHost={false}
+          currentUserId={user?._id}
+          session={liveClassWheelSession}
         />
       )}
     </div>
