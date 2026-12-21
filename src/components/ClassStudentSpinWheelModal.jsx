@@ -317,7 +317,7 @@ const ClassStudentSpinWheelModal = ({
     if (!selectedBatchId || actionLoading) return;
     const confirm = await Swal.fire({
       title: 'Reset Spin Wheel?',
-      text: 'This will add ALL currently checked-in students back into the wheel and clear the saved Viva selection list.',
+      text: 'This will add ALL students present today back into the wheel and clear the saved Viva selection list.',
       icon: 'question',
       showCancelButton: true,
       confirmButtonColor: '#6366f1',
@@ -484,13 +484,13 @@ const ClassStudentSpinWheelModal = ({
                 <div className="w-[85%] h-[85%] rounded-full border-4 border-dashed border-amber-400/50 bg-slate-900/70 flex flex-col items-center justify-center text-center p-6">
                   <Sparkles size={40} className="text-amber-400 mb-3" />
                   <p className="text-lg font-black text-white">
-                    {totalInBatch === 0 ? 'No Checked-In Students' : 'All Checked-In Students Picked!'}
+                    {totalInBatch === 0 ? 'No Students Present Today' : 'All Present Students Picked!'}
                   </p>
                   <p className="text-xs text-slate-300 mt-1">
                     {totalInBatch === 0
-                      ? 'Only students currently checked in today appear in the wheel.'
+                      ? 'Only students present today appear in the wheel.'
                       : isHost
-                        ? 'Click "Reset All" to add all checked-in students back into the wheel.'
+                        ? 'Click "Reset All" to add all students present today back into the wheel.'
                         : 'Waiting for host to reset the wheel.'}
                   </p>
                 </div>
