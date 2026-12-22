@@ -656,19 +656,44 @@ const Layout = () => {
   const [activeFestivalTheme, setActiveFestivalTheme] = useState(null);
   const activeFestivalThemeRef = useRef(null);
   const storeThemeConfigsRef = useRef({});
+  const [userOverrodeFestival, setUserOverrodeFestival] = useState(() => {
+    try {
+      return localStorage.getItem('ssms_user_theme_override') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const userOverrodeFestivalRef = useRef(userOverrodeFestival);
 
-  const applyThemeColor = (themeName) => {
+  const applyThemeColor = (themeName, isExplicitUserChoice = false) => {
     const activeFest = activeFestivalThemeRef.current;
-    if (activeFest?.palette?.primary) {
-      const festSlug = activeFest.slug || 'festival-active';
-      applyCustomThemeVars(festSlug, activeFest.palette);
-      setThemeColor(festSlug);
+    const festSlug = activeFest?.slug || '';
+
+    if (isExplicitUserChoice) {
+      const pickedIsActiveFest = Boolean(festSlug && themeName === festSlug);
+      if (pickedIsActiveFest) {
+        userOverrodeFestivalRef.current = false;
+        setUserOverrodeFestival(false);
+        try { localStorage.removeItem('ssms_user_theme_override'); } catch {}
+      } else {
+        userOverrodeFestivalRef.current = true;
+        setUserOverrodeFestival(true);
+        try { localStorage.setItem('ssms_user_theme_override', '1'); } catch {}
+      }
+    }
+
+    if (activeFest?.palette?.primary && !userOverrodeFestivalRef.current) {
+      applyCustomThemeVars(festSlug || 'festival-active', activeFest.palette);
+      setThemeColor(festSlug || 'festival-active');
       return;
     }
+    // Clear festival theme attribute when student picks a personal theme
+    document.documentElement.removeAttribute('data-theme-kind');
     const resolvedInput = themeName || 'Emerald';
     const customShopTheme = storeThemeConfigsRef.current[resolvedInput];
     if (customShopTheme?.primary) {
       applyCustomThemeVars(resolvedInput, customShopTheme);
+      setThemeColor(resolvedInput);
       return;
     }
     let selected;
@@ -1010,7 +1035,7 @@ const Layout = () => {
         const fest = activeRes.status === 'fulfilled' ? (activeRes.value?.data?.activeTheme || null) : null;
         activeFestivalThemeRef.current = fest;
         setActiveFestivalTheme(fest);
-        if (fest?.palette?.primary) {
+        if (fest?.palette?.primary && !userOverrodeFestivalRef.current) {
           const festSlug = fest.slug || 'festival-active';
           applyCustomThemeVars(festSlug, fest.palette);
           setThemeColor(festSlug);
@@ -1037,7 +1062,7 @@ const Layout = () => {
       if (payload?.action === 'released' || payload?.action === 'updated') {
         activeFestivalThemeRef.current = next;
         setActiveFestivalTheme(next);
-        if (next?.palette?.primary) {
+        if (next?.palette?.primary && !userOverrodeFestivalRef.current) {
           const festSlug = next.slug || 'festival-active';
           applyCustomThemeVars(festSlug, next.palette);
           setThemeColor(festSlug);
@@ -1152,7 +1177,7 @@ const Layout = () => {
   useEffect(() => {
     const handleShopThemeChange = (e) => {
       const nextTheme = e?.detail?.theme || 'Emerald';
-      applyThemeColor(nextTheme);
+      applyThemeColor(nextTheme, true);
       setGamificationData(prev => (prev ? { ...prev, currentTheme: nextTheme } : prev));
     };
     window.addEventListener('ssms-theme-change', handleShopThemeChange);
@@ -3217,7 +3242,7 @@ const Layout = () => {
 
   return (
     <div className={`transition-colors duration-500 flex bg-transparent relative ${location.pathname.includes('/chat') ? 'h-screen overflow-hidden' : 'min-h-screen'}`}>
-      <FestivalAtmosphereOverlay slug={activeFestivalTheme?.slug || ''} />
+      <FestivalAtmosphereOverlay slug={userOverrodeFestival ? '' : (activeFestivalTheme?.slug || '')} />
       {/* Signature Theme Card Shimmer, Surface Tint & Button Glow Overrides across ALL Equipped Themes */}
       {themeColor && themeColor !== 'Emerald' && themeColor !== 'Custom' && (() => {
         const activeThemeObj = themes.find(t => t.name === themeColor) || themes[0];
@@ -3867,7 +3892,7 @@ const Layout = () => {
                             });
                             return;
                           }
-                          applyThemeColor(t.name);
+                          applyThemeColor(t.name, true);
                           setGamificationData(prev => prev ? { ...prev, currentTheme: t.name } : { currentTheme: t.name });
                           setShowThemeMenu(false);
                           

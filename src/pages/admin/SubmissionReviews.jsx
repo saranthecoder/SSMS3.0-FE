@@ -141,6 +141,12 @@ const SubmissionReviews = () => {
         Swal.fire('SaRu AI Grading Failed', lastError || 'Could not evaluate submissions. Please check your server/database connection.', 'error');
       } else if (failedCount > 0) {
         Swal.fire('Partially Completed', `SaRu AI graded ${successCount} out of ${pendingCount} submissions (${failedCount} failed: ${lastError}).`, 'warning');
+      } else if (successCount === 0 && pendingCount > 0) {
+        Swal.fire(
+          'No Non-Coding Submissions Graded',
+          `0 out of ${pendingCount} pending submissions were graded because coding submissions are evaluated by the Java/code compiler (not SaRu AI text review). Switch Render backend to Docker (Java 17) or re-evaluate failed coding submissions.`,
+          'info'
+        );
       } else {
         Swal.fire('Success', `SaRu AI Grading completed for ${successCount} out of ${pendingCount} submissions across ${totalSectors} sector(s) and notified students.`, 'success');
       }

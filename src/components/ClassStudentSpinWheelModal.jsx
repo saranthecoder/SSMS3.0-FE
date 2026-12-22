@@ -88,7 +88,7 @@ const ClassStudentSpinWheelModal = ({
     if (!isHost || !selectedBatchId || !isOpen) return;
     let active = true;
     axios
-      .get(`/clusters/batch/${selectedBatchId}`)
+      .get('/clusters', { params: { batchId: selectedBatchId } })
       .then((res) => {
         if (!active) return;
         const list = Array.isArray(res.data?.clusters) ? res.data.clusters : Array.isArray(res.data) ? res.data : [];
@@ -261,7 +261,7 @@ const ClassStudentSpinWheelModal = ({
       setIsLiveOpen(true);
       setWinner(null);
     } catch (err) {
-      Swal.fire('Unable to Launch', err.response?.data?.message || err.message, 'error');
+      Swal.fire({ title: 'Unable to Launch', text: err.response?.data?.message || err.message, icon: 'error', customClass: { container: '!z-[10050]' } });
     } finally {
       setActionLoading('');
     }
@@ -300,7 +300,7 @@ const ClassStudentSpinWheelModal = ({
       });
     } catch (err) {
       setActionLoading('');
-      Swal.fire('Cannot Spin', err.response?.data?.message || err.message, 'warning');
+      Swal.fire({ title: 'Cannot Spin', text: err.response?.data?.message || err.message, icon: 'warning', customClass: { container: '!z-[10050]' } });
     }
   };
 
@@ -321,7 +321,12 @@ const ClassStudentSpinWheelModal = ({
       icon: 'question',
       showCancelButton: true,
       confirmButtonColor: '#6366f1',
-      confirmButtonText: 'Yes, Reset All'
+      confirmButtonText: 'Yes, Reset All',
+      customClass: { container: '!z-[10050]' },
+      didOpen: () => {
+        const c = Swal.getContainer();
+        if (c) c.style.zIndex = '10050';
+      }
     });
     if (!confirm.isConfirmed) return;
 
@@ -343,7 +348,7 @@ const ClassStudentSpinWheelModal = ({
       setSelectedCount(0);
       setRecentWinners([]);
     } catch (err) {
-      Swal.fire('Reset Failed', err.response?.data?.message || err.message, 'error');
+      Swal.fire({ title: 'Reset Failed', text: err.response?.data?.message || err.message, icon: 'error', customClass: { container: '!z-[10050]' } });
     } finally {
       setActionLoading('');
     }
@@ -351,6 +356,23 @@ const ClassStudentSpinWheelModal = ({
 
   const handleCloseForEveryone = async () => {
     if (!isHost || actionLoading) return;
+    if (isLiveOpen) {
+      const confirm = await Swal.fire({
+        title: 'Close Live Spin Wheel?',
+        text: 'This will close the spin wheel overlay for all students in this batch.',
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonColor: '#e11d48',
+        confirmButtonText: 'Yes, Close Live',
+        cancelButtonText: 'Cancel',
+        customClass: { container: '!z-[10050]' },
+        didOpen: () => {
+          const c = Swal.getContainer();
+          if (c) c.style.zIndex = '10050';
+        }
+      });
+      if (!confirm.isConfirmed) return;
+    }
     try {
       setActionLoading('closing');
       if (selectedBatchId && isLiveOpen) {

@@ -4,7 +4,7 @@ import axios from 'axios';
 import Swal from 'sweetalert2';
 import ReactQuill from 'react-quill-new';
 import 'react-quill-new/dist/quill.snow.css';
-import { Loader2, RefreshCw, Upload, ExternalLink, Lock, Calendar, FileText as FileTextIcon, UploadCloud, Link as LinkIcon, AlignLeft, Download, CheckCircle, ChevronDown, ChevronUp, Clock, AlertTriangle, X, Award, Eye, Coins, Copy, Check } from 'lucide-react';
+import { Loader2, RefreshCw, Upload, ExternalLink, Lock, Calendar, FileText as FileTextIcon, UploadCloud, Link as LinkIcon, AlignLeft, Download, CheckCircle, ChevronDown, ChevronUp, Clock, AlertTriangle, X, Award, Eye, Coins, Copy, Check, Code2 } from 'lucide-react';
 import SkeletonLoader from '../../components/SkeletonLoader';
 import ClusterBadge from '../../components/ClusterBadge';
 import ClusterBWeeklyWorkloadSection from '../../components/ClusterBWeeklyWorkloadSection';
@@ -213,6 +213,26 @@ const MyTasks = () => {
     } finally {
       setLoading(false);
       setRefreshing(false);
+    }
+  };
+
+  const handleLaunchLocalIde = async (targetTaskId) => {
+    try {
+      const { data } = await axios.post('/code/ide-launch-token', {
+        taskId: targetTaskId,
+        returnOrigin: window.location.origin
+      });
+      if (!data?.launchUrl) throw new Error('Could not generate launch link.');
+      window.location.href = data.launchUrl;
+      Swal.fire({
+        icon: 'info',
+        title: 'Open SaRu IDE Local',
+        html: '<p class="text-xs text-slate-600">If your desktop app didn&apos;t open automatically, make sure <b>SaRu IDE</b> is installed on your laptop (Windows / macOS) with JDK 17+.</p>',
+        confirmButtonColor: '#10b981',
+        timer: 5000
+      });
+    } catch (err) {
+      Swal.fire('Local IDE Launch Failed', err.response?.data?.message || err.message, 'error');
     }
   };
 
@@ -1450,6 +1470,88 @@ const MyTasks = () => {
                 Refresh
               </button>
             )}
+
+            {/* SaRu IDE Desktop Direct Download Buttons (asks confirmation, then downloads latest GitHub Release!) */}
+            <div className="inline-flex items-center gap-1.5 ml-1 flex-wrap">
+              <button
+                type="button"
+                onClick={async () => {
+                  const confirm = await Swal.fire({
+                    icon: 'question',
+                    title: 'Download SaRu IDE for Windows?',
+                    html: '<p class="text-xs text-slate-600">Download the latest <b>SaRu IDE (.exe)</b> installer from GitHub Releases?</p>',
+                    showCancelButton: true,
+                    confirmButtonText: 'Download',
+                    cancelButtonText: 'Cancel',
+                    confirmButtonColor: '#10b981'
+                  });
+                  if (!confirm.isConfirmed) return;
+                  const envUrl = import.meta.env.VITE_SARU_IDE_WIN_URL;
+                  if (envUrl) { window.open(envUrl, '_blank', 'noopener,noreferrer'); return; }
+                  const fallback = 'https://github.com/saranthecoder/SaRu-IDE/releases/latest';
+                  try {
+                    const r = await fetch('https://api.github.com/repos/saranthecoder/SaRu-IDE/releases/latest');
+                    const rel = await r.json();
+                    const asset = (rel?.assets || []).find((a) => /\.exe$/i.test(a.name || ''));
+                    if (asset?.browser_download_url) {
+                      const a = document.createElement('a');
+                      a.href = asset.browser_download_url;
+                      a.download = asset.name;
+                      document.body.appendChild(a);
+                      a.click();
+                      a.remove();
+                      Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: `Downloading ${asset.name} (${rel.tag_name || 'latest'})`, showConfirmButton: false, timer: 3000 });
+                      return;
+                    }
+                  } catch {}
+                  window.open(fallback, '_blank', 'noopener,noreferrer');
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold transition-colors cursor-pointer"
+                title="Download latest SaRu IDE for Windows (.exe)"
+              >
+                <Download size={12} />
+                <span>IDE Win (.exe)</span>
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const confirm = await Swal.fire({
+                    icon: 'question',
+                    title: 'Download SaRu IDE for macOS?',
+                    html: '<p class="text-xs text-slate-600">Download the latest <b>SaRu IDE (.dmg)</b> installer from GitHub Releases?</p>',
+                    showCancelButton: true,
+                    confirmButtonText: 'Download',
+                    cancelButtonText: 'Cancel',
+                    confirmButtonColor: '#0284c7'
+                  });
+                  if (!confirm.isConfirmed) return;
+                  const envUrl = import.meta.env.VITE_SARU_IDE_MAC_URL;
+                  if (envUrl) { window.open(envUrl, '_blank', 'noopener,noreferrer'); return; }
+                  const fallback = 'https://github.com/saranthecoder/SaRu-IDE/releases/latest';
+                  try {
+                    const r = await fetch('https://api.github.com/repos/saranthecoder/SaRu-IDE/releases/latest');
+                    const rel = await r.json();
+                    const asset = (rel?.assets || []).find((a) => /\.dmg$/i.test(a.name || ''));
+                    if (asset?.browser_download_url) {
+                      const a = document.createElement('a');
+                      a.href = asset.browser_download_url;
+                      a.download = asset.name;
+                      document.body.appendChild(a);
+                      a.click();
+                      a.remove();
+                      Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: `Downloading ${asset.name} (${rel.tag_name || 'latest'})`, showConfirmButton: false, timer: 3000 });
+                      return;
+                    }
+                  } catch {}
+                  window.open(fallback, '_blank', 'noopener,noreferrer');
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-700 dark:text-sky-300 text-[11px] font-bold transition-colors cursor-pointer"
+                title="Download latest SaRu IDE for macOS (.dmg)"
+              >
+                <Download size={12} />
+                <span>IDE Mac (.dmg)</span>
+              </button>
+            </div>
           </div>
           <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mt-1">
             {incompleteTasks.length > 0
@@ -1792,13 +1894,23 @@ const MyTasks = () => {
                     </span>
                   </div>
                 ) : task.taskType === 'coding' ? (
-                  <button
-                    type="button"
-                    onClick={() => handleOpenCodingIde(task._id, { enterFullscreen: true })}
-                    className="bg-indigo-600 hover:bg-indigo-700 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white font-bold py-2 px-3.5 text-xs rounded-xl flex items-center gap-1.5 shadow-sm transition-colors whitespace-nowrap cursor-pointer shrink-0"
-                  >
-                    <ExternalLink size={13} /> {isResubmit ? 'Resubmit in IDE' : 'Solve in SaRu IDE'}
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleLaunchLocalIde(task._id)}
+                      title="Open in SRMS Code Studio (Local JDK, No Copy-Paste)"
+                      className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2 px-2.5 text-[11px] rounded-xl flex items-center gap-1 shadow-sm transition-colors whitespace-nowrap cursor-pointer shrink-0"
+                    >
+                      <Code2 size={12} /> Local IDE
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenCodingIde(task._id, { enterFullscreen: true })}
+                      className="bg-indigo-600 hover:bg-indigo-700 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white font-bold py-2 px-3 text-xs rounded-xl flex items-center gap-1.5 shadow-sm transition-colors whitespace-nowrap cursor-pointer shrink-0"
+                    >
+                      <ExternalLink size={13} /> {isResubmit ? 'Resubmit' : 'Web IDE'}
+                    </button>
+                  </div>
                 ) : (
                   <button
                     type="button"
