@@ -266,11 +266,21 @@ const MyTasks = () => {
     const handleTestClusterUpdated = () => {
       fetchTasks({ silent: true, forceRefresh: true });
     };
+    let lastFocusSyncAt = 0;
+    const handleWindowFocusSync = () => {
+      // Auto-refresh when student returns to browser from desktop SaRu IDE (throttled to 10s)
+      const now = Date.now();
+      if (now - lastFocusSyncAt < 10000) return;
+      lastFocusSyncAt = now;
+      fetchTasks({ silent: true, forceRefresh: true });
+    };
     window.addEventListener('storage', handleCodingSubmittedSync);
     window.addEventListener('ssms_test_cluster_updated', handleTestClusterUpdated);
+    window.addEventListener('focus', handleWindowFocusSync);
     return () => {
       window.removeEventListener('storage', handleCodingSubmittedSync);
       window.removeEventListener('ssms_test_cluster_updated', handleTestClusterUpdated);
+      window.removeEventListener('focus', handleWindowFocusSync);
     };
   }, []);
 
@@ -1479,7 +1489,7 @@ const MyTasks = () => {
                   const confirm = await Swal.fire({
                     icon: 'question',
                     title: 'Download SaRu IDE for Windows?',
-                    html: '<p class="text-xs text-slate-600">Download the latest <b>SaRu IDE (.exe)</b> installer from GitHub Releases?</p>',
+                    html: '<p class="text-xs text-slate-600 mb-2">Download the latest <b>SaRu IDE (.exe)</b> installer from GitHub Releases?</p><div style="text-align:left;font-size:11px;padding:8px 10px;border-radius:8px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;"><b>First-time install tip:</b> If Windows shows <i>"Unknown publisher"</i>, click <b>More info → Run anyway</b>.</div>',
                     showCancelButton: true,
                     confirmButtonText: 'Download',
                     cancelButtonText: 'Cancel',
@@ -1518,7 +1528,7 @@ const MyTasks = () => {
                   const confirm = await Swal.fire({
                     icon: 'question',
                     title: 'Download SaRu IDE for macOS?',
-                    html: '<p class="text-xs text-slate-600">Download the latest <b>SaRu IDE (.dmg)</b> installer from GitHub Releases?</p>',
+                    html: '<p class="text-xs text-slate-600 mb-2">Download the latest <b>SaRu IDE (.dmg)</b> installer from GitHub Releases?</p><div style="text-align:left;font-size:11px;padding:8px 10px;border-radius:8px;background:#eff6ff;border:1px solid #bfdbfe;color:#1e40af;"><b>If macOS says "damaged and can\'t be opened":</b><br/>Drag <b>SaRu IDE</b> to <b>Applications</b>, then run in Terminal:<br/><code style="display:block;margin-top:4px;padding:4px 6px;border-radius:4px;background:#dbeafe;user-select:all;">xattr -cr "/Applications/SaRu IDE.app"</code></div>',
                     showCancelButton: true,
                     confirmButtonText: 'Download',
                     cancelButtonText: 'Cancel',
