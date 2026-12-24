@@ -746,7 +746,7 @@ const BarcodeCheckIn = () => {
     if (grouped.pending.length === 0) return undefined;
     const timer = setInterval(() => {
       loadDeposits(true);
-    }, 3000);
+    }, 2000);
     return () => clearInterval(timer);
   }, [grouped.pending.length, loadDeposits]);
 
