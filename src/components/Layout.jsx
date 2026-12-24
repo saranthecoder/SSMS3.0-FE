@@ -6,7 +6,7 @@ import {
   LayoutDashboard, Users, BookOpen, FileText, CheckCircle,
   LogOut, Menu, X, User as UserIcon, Sun, Moon, Clock, Gamepad2, MessageCircle, Bell, BellOff, Code, Trophy, Calendar, Monitor,
   Briefcase, ChevronDown, ChevronRight, Palette, Network, ShieldCheck, ShieldAlert, Activity, Lock, UserCheck, ArrowLeftRight,
-  AlertTriangle, Share2, Building2, BarChart3, Volume2, Play, RotateCcw, Layers, Scale, ClipboardCheck, Landmark, Wrench, Smartphone, Maximize2, Loader2, Sliders, Star, RefreshCw, Disc3
+  AlertTriangle, Share2, Building2, BarChart3, Volume2, Play, RotateCcw, Layers, Scale, ClipboardCheck, Landmark, Wrench, Smartphone, ScanLine, Maximize2, Loader2, Sliders, Star, RefreshCw, Disc3
 } from 'lucide-react';
 import Swal from 'sweetalert2';
 import { soundManager, SOUND_PRESETS, NOTIFICATION_EVENT_TYPES } from '../utils/soundManager';
@@ -3005,6 +3005,7 @@ const Layout = () => {
         { name: 'Classroom Attendance', path: '/classroom-attendance', icon: <Users size={20} /> },
         { name: 'Check-In Permissions', path: '/checkin-permissions', icon: <ShieldCheck size={20} /> },
         { name: 'Mobile Collection', path: '/mobile-collection', icon: <Smartphone size={20} /> },
+        { name: 'Barcode Check-In', path: '/barcode-checkin', icon: <ScanLine size={20} /> },
         { name: 'Focus Mode Monitor', path: '/focus-mode', icon: <Maximize2 size={20} /> },
         { name: 'Class Spin Wheel', path: '#class-spin-wheel', icon: <Disc3 size={20} />, onClick: () => setClassWheelOpen(true) },
         { name: 'Attendance Tracker', path: '/attendance-tracker', icon: <Clock size={20} /> },
@@ -3067,6 +3068,7 @@ const Layout = () => {
         { name: 'Classroom Attendance', path: '/classroom-attendance', icon: <Users size={20} /> },
         { name: 'Check-In Permissions', path: '/checkin-permissions', icon: <ShieldCheck size={20} /> },
         { name: 'Mobile Collection', path: '/mobile-collection', icon: <Smartphone size={20} /> },
+        { name: 'Barcode Check-In', path: '/barcode-checkin', icon: <ScanLine size={20} /> },
         { name: 'Focus Mode Monitor', path: '/focus-mode', icon: <Maximize2 size={20} /> },
         { name: 'Class Spin Wheel', path: '#class-spin-wheel', icon: <Disc3 size={20} />, onClick: () => setClassWheelOpen(true) },
         { name: 'Attendance Tracker', path: '/attendance-tracker', icon: <Clock size={20} /> },

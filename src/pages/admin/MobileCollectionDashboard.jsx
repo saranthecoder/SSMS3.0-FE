@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { useOutletContext } from 'react-router-dom';
+import { useOutletContext, Link } from 'react-router-dom';
 import axios from 'axios';
 import QRCode from 'qrcode';
 import Swal from 'sweetalert2';
@@ -460,34 +460,12 @@ const MobileCollectionDashboard = () => {
           });
         }
       } else {
-        if (hasKioskEnrollment) {
-          const { data } = await axios.post(`/mobile-deposit/lock/${student.studentId}`, {
-            pin: STAFF_ACTION_PIN
-          });
-          await fetchLiveDashboard(true);
-          Swal.fire({
-            toast: true,
-            position: 'top-end',
-            icon: 'success',
-            title: data?.message || 'Deposit Confirmed, Phone Locked & Check-In Active',
-            showConfirmButton: false,
-            timer: 2600
-          });
-        } else if (rec?._id) {
-          const { data } = await axios.post('/mobile-collection/confirm-deposit', {
-            recordId: rec._id,
-            pin: STAFF_ACTION_PIN
-          });
-          await fetchLiveDashboard(true);
-          Swal.fire({
-            toast: true,
-            position: 'top-end',
-            icon: 'success',
-            title: data?.resumedTimerCount > 0 ? 'Phone Locked & Check-In Timer Resumed' : 'Deposit Confirmed & Check-In Unlocked',
-            showConfirmButton: false,
-            timer: 2600
-          });
-        }
+        Swal.fire({
+          icon: 'info',
+          title: 'Scan ID Card to Lock',
+          text: 'Manual locking is disabled. Have the student scan their ID card barcode on the Barcode Scanner page to lock their mobile and auto-start Check-In.',
+          confirmButtonText: 'OK'
+        });
       }
     } catch (err) {
       Swal.fire(
@@ -503,6 +481,15 @@ const MobileCollectionDashboard = () => {
 
   const runSequentialLockOrUnlock = async ({ action, targets }) => {
     const isLock = action === 'lock';
+    if (isLock) {
+      Swal.fire({
+        icon: 'info',
+        title: 'Scan ID Cards to Lock',
+        text: 'Manual bulk locking is disabled. Students lock their own phones and start Check-In by scanning their ID card barcode (or Classroom QR if no app).',
+        confirmButtonText: 'OK'
+      });
+      return;
+    }
     const initialStatuses = {};
     targets.forEach((s) => { initialStatuses[String(s.studentId)] = 'pending'; });
 
@@ -1231,12 +1218,8 @@ const MobileCollectionDashboard = () => {
       kiosk?.emergencyUnlockUntil &&
       new Date(kiosk.emergencyUnlockUntil).getTime() > Date.now()
     );
-    // Lock option appears ONLY after student clicks Deposit or Re-Deposit (awaiting_deposit),
-    // or if an already-deposited phone was temporarily unlocked via 1h Emergency PIN.
-    return Boolean(
-      s.status === 'awaiting_deposit' ||
-      (s.status === 'deposited' && isEmergencyUnlockedNow)
-    );
+    // Manual mentor lock is disabled: phones lock ONLY when the student scans their ID card barcode (or auto-confirm via QR).
+    return false;
   }, [kioskByStudentMap]);
 
   const {
@@ -1357,6 +1340,14 @@ const MobileCollectionDashboard = () => {
             {activeTab === 'history' ? 'Live View' : 'History & Logs'}
           </button>
 
+          <Link
+            to="/barcode-checkin"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-500 text-xs font-extrabold shadow-sm transition-colors"
+          >
+            <QrCode size={13} />
+            Barcode Scanner
+          </Link>
+
           <button
             type="button"
             onClick={handleExportCsv}
@@ -1423,18 +1414,18 @@ const MobileCollectionDashboard = () => {
         </div>
 
         <div
-          onClick={() => { setActiveTab('live'); setStatusFilter('awaiting_deposit'); }}
+          onClick={() => { setActiveTab('live'); setStatusFilter('released_for_break'); }}
           className={`glass-panel rounded-xl px-3.5 py-2.5 border cursor-pointer transition-all hover:-translate-y-0.5 ${
-            statusFilter === 'awaiting_deposit' && activeTab === 'live' ? 'ring-2 ring-amber-500 border-amber-400/40' : 'border-slate-200/70 dark:border-white/10'
+            statusFilter === 'released_for_break' && activeTab === 'live' ? 'ring-2 ring-amber-500 border-amber-400/40' : 'border-slate-200/70 dark:border-white/10'
           }`}
         >
           <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-amber-600 dark:text-amber-400">
-            <span>Awaiting Deposit</span>
-            <Clock size={14} />
+            <span>Released (Break)</span>
+            <Utensils size={14} />
           </div>
           <div className="flex items-baseline justify-between gap-2 mt-1">
-            <p className="text-xl sm:text-2xl font-black text-amber-600 dark:text-amber-300 leading-none">{counts.awaitingDeposit}</p>
-            <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">At bench</p>
+            <p className="text-xl sm:text-2xl font-black text-amber-600 dark:text-amber-300 leading-none">{counts.releasedForBreak || 0}</p>
+            <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">On Hold</p>
           </div>
         </div>
 
@@ -1769,7 +1760,6 @@ const MobileCollectionDashboard = () => {
                 {[
                   { id: 'all', label: `All (${counts.totalStudents})` },
                   { id: 'deposited', label: `Deposited (${counts.deposited})` },
-                  { id: 'awaiting_deposit', label: `Awaiting (${counts.awaitingDeposit})` },
                   { id: 'released_for_break', label: `Released (${counts.releasedForBreak || 0})`, highlight: (counts.releasedForBreak || 0) > 0 },
                   { id: 'not_brought', label: `Not Brought (${counts.notBrought})` },
                   { id: 'not_scanned', label: `Not Scanned (${counts.notScanned})` }

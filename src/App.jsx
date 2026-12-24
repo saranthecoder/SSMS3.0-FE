@@ -134,6 +134,7 @@ const BulkTaskAllocator = lazyWithRetry(() => import('./pages/admin/BulkTaskAllo
 const AdminQuizzes = lazyWithRetry(() => import('./pages/admin/AdminQuizzes'));
 const SRBankPage = lazyWithRetry(() => import('./pages/SRBankPage'));
 const MobileCollectionDashboard = lazyWithRetry(() => import('./pages/admin/MobileCollectionDashboard'));
+const BarcodeCheckIn = lazyWithRetry(() => import('./pages/admin/BarcodeCheckIn'));
 const FocusModeMonitor = lazyWithRetry(() => import('./pages/admin/FocusModeMonitor'));
 
 // Student Pages
@@ -248,6 +249,9 @@ function App() {
             } />
             <Route path="mobile-collection" element={
               <ProtectedRoute allowedRoles={['admin', 'mentor']}><MobileCollectionDashboard /></ProtectedRoute>
+            } />
+            <Route path="barcode-checkin" element={
+              <ProtectedRoute allowedRoles={['admin', 'mentor']}><BarcodeCheckIn /></ProtectedRoute>
             } />
             <Route path="focus-mode" element={
               <ProtectedRoute allowedRoles={['admin', 'mentor']}><FocusModeMonitor /></ProtectedRoute>
