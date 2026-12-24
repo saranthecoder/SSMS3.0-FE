@@ -23,24 +23,42 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 
-const playScanBeep = () => {
+const playTone = (notes = []) => {
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return;
     const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.value = 1050;
-    gain.gain.value = 0.08;
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    setTimeout(() => {
-      try { osc.stop(); ctx.close(); } catch {}
-    }, 90);
+    let offset = 0;
+    notes.forEach(({ freq, dur = 0.08, type = 'sine', gainVal = 0.11, gap = 0.02 }) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(gainVal, ctx.currentTime + offset);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + offset + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(ctx.currentTime + offset);
+      osc.stop(ctx.currentTime + offset + dur + 0.01);
+      offset += dur + gap;
+    });
+    setTimeout(() => { try { ctx.close(); } catch {} }, Math.round((offset + 0.2) * 1000));
   } catch {}
 };
+
+// Crisp retail barcode scanner beep on raw capture
+const playScanBeep = () => playTone([{ freq: 1280, dur: 0.07, type: 'square', gainVal: 0.06 }]);
+// Bright ascending chime on successful lock / check-in
+const playSuccessChime = () => playTone([
+  { freq: 880, dur: 0.09, type: 'sine', gainVal: 0.12, gap: 0.015 },
+  { freq: 1175, dur: 0.11, type: 'sine', gainVal: 0.12, gap: 0.015 },
+  { freq: 1568, dur: 0.18, type: 'sine', gainVal: 0.12, gap: 0.0 }
+]);
+// Short low buzz on unlinked / error scan
+const playErrorBuzz = () => playTone([
+  { freq: 240, dur: 0.12, type: 'sawtooth', gainVal: 0.06, gap: 0.03 },
+  { freq: 185, dur: 0.15, type: 'sawtooth', gainVal: 0.06, gap: 0.0 }
+]);
 
 const BarcodeCheckIn = () => {
   const { selectedBatchId, batchesList, socket } = useAuth();
@@ -57,14 +75,31 @@ const BarcodeCheckIn = () => {
   const [videoDevices, setVideoDevices] = useState([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState('');
   const [camZoom, setCamZoom] = useState(2);
+  const [camMirror, setCamMirror] = useState(true);
   const [linkRoll, setLinkRoll] = useState('');
   const [linking, setLinking] = useState(false);
   const [batchStudents, setBatchStudents] = useState([]);
   const [studentQuery, setStudentQuery] = useState('');
+  const [manualLinkBarcode, setManualLinkBarcode] = useState('');
+  const [manualLinkRoll, setManualLinkRoll] = useState('');
   const [qrFallbackDataUrl, setQrFallbackDataUrl] = useState('');
   const [releasingAll, setReleasingAll] = useState(false);
   const [showLinkedModal, setShowLinkedModal] = useState(false);
+  const [successOverlay, setSuccessOverlay] = useState(null); // { title, name, roll, subtitle, tone }
+  const overlayTimerRef = useRef(null);
   const inputRef = useRef(null);
+
+  const showSuccessPopup = useCallback(({ title, name = '', roll = '', subtitle = '', tone = 'emerald' }) => {
+    if (overlayTimerRef.current) clearTimeout(overlayTimerRef.current);
+    setSuccessOverlay({ title, name, roll, subtitle, tone, id: Date.now() });
+    overlayTimerRef.current = setTimeout(() => {
+      setSuccessOverlay(null);
+    }, 2600);
+  }, []);
+
+  useEffect(() => () => {
+    if (overlayTimerRef.current) clearTimeout(overlayTimerRef.current);
+  }, []);
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
   const streamRef = useRef(null);
@@ -76,11 +111,15 @@ const BarcodeCheckIn = () => {
 
   useEffect(() => { camZoomRef.current = camZoom; }, [camZoom]);
 
-  const focusScanner = useCallback(() => {
+  const focusScanner = useCallback((evt) => {
+    // Never steal focus when clicking/typing inside another input, form, button, select, or modal!
+    if (evt?.target?.closest?.('input, textarea, select, button, form, a, [data-no-refocus]')) {
+      return;
+    }
     setTimeout(() => {
-      if (inputRef.current && document.activeElement?.tagName !== 'SELECT') {
-        inputRef.current.focus();
-      }
+      const tag = document.activeElement?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (inputRef.current) inputRef.current.focus();
     }, 60);
   }, []);
 
@@ -122,6 +161,14 @@ const BarcodeCheckIn = () => {
           prev.map((item) => {
             if (String(item.student?._id) !== String(payload.studentId)) return item;
             if (payload.depositStatus === 'DEPOSITED' && payload.action === 'LOCKED_CONFIRMED') {
+              playSuccessChime();
+              showSuccessPopup({
+                title: 'PHONE LOCKED • CHECK-IN ACTIVE',
+                name: item.student?.name || 'Student',
+                roll: item.student?.rollNumber || '',
+                subtitle: 'Mobile confirmed locked & On-Site timer started!',
+                tone: 'emerald'
+              });
               return {
                 ...item,
                 status: 'LOCKED_ACTIVE',
@@ -182,6 +229,43 @@ const BarcodeCheckIn = () => {
       };
       setLastResult(entry);
       setRecentScans((prev) => [entry, ...prev].slice(0, 20));
+      if (data?.status === 'LOCKED_ACTIVE') {
+        playSuccessChime();
+        showSuccessPopup({
+          title: 'CHECK-IN ACTIVE',
+          name: data.student?.name || 'Student',
+          roll: data.student?.rollNumber || code,
+          subtitle: data.message || 'Phone locked & On-Site timer running!',
+          tone: 'emerald'
+        });
+      } else if (data?.status === 'PENDING_LOCK') {
+        playSuccessChime();
+        showSuccessPopup({
+          title: 'ID SCANNED — LOCK SENT',
+          name: data.student?.name || 'Student',
+          roll: data.student?.rollNumber || code,
+          subtitle: 'Waiting for phone lock confirmation to start timer…',
+          tone: 'amber'
+        });
+      } else if (data?.status === 'WFH_EXEMPT') {
+        playSuccessChime();
+        showSuccessPopup({
+          title: 'WFH TODAY',
+          name: data.student?.name || 'Student',
+          roll: data.student?.rollNumber || code,
+          subtitle: 'No mobile lock needed — WFH check-in unaffected.',
+          tone: 'sky'
+        });
+      } else if (data?.status === 'QR_FALLBACK_REQUIRED') {
+        playScanBeep();
+        showSuccessPopup({
+          title: 'SCAN CLASSROOM QR',
+          name: data.student?.name || 'Student',
+          roll: data.student?.rollNumber || code,
+          subtitle: 'No app enrolled — scan QR to auto-confirm & start Check-In.',
+          tone: 'amber'
+        });
+      }
       if (data?.status === 'QR_FALLBACK_REQUIRED' && data?.qr?.scanUrl) {
         QRCode.toDataURL(data.qr.scanUrl, { width: 220, margin: 1 })
           .then((url) => setQrFallbackDataUrl(url))
@@ -202,6 +286,7 @@ const BarcodeCheckIn = () => {
       };
       setLastResult(entry);
       setRecentScans((prev) => [entry, ...prev].slice(0, 20));
+      playErrorBuzz();
     } finally {
       scanningRef.current = false;
       setScanning(false);
@@ -474,6 +559,41 @@ const BarcodeCheckIn = () => {
     } catch {}
   };
 
+  const handleManualLinkSubmit = async (e) => {
+    e.preventDefault();
+    const bc = manualLinkBarcode.trim();
+    const roll = manualLinkRoll.trim();
+    if (!bc || !roll || linking) return;
+    setLinking(true);
+    try {
+      const { data } = await axios.post('/mobile-deposit/link-barcode', {
+        barcode: bc,
+        rollNumber: roll,
+        batchId: batchId && batchId !== 'all' ? batchId : undefined
+      });
+      setManualLinkBarcode('');
+      setManualLinkRoll('');
+      await loadBatchStudents();
+      loadDeposits(true);
+      setLastResult({
+        id: `${Date.now()}-${bc}`,
+        barcode: bc,
+        at: new Date().toLocaleTimeString(),
+        ...data
+      });
+    } catch (err) {
+      setLastResult({
+        id: `${Date.now()}-${bc}`,
+        barcode: bc,
+        at: new Date().toLocaleTimeString(),
+        status: 'ERROR',
+        message: err?.response?.data?.message || 'Could not link barcode. Check Roll Number.'
+      });
+    } finally {
+      setLinking(false);
+    }
+  };
+
   const filteredLinkCandidates = useMemo(() => {
     const q = studentQuery.trim().toLowerCase();
     if (!q) return batchStudents.slice(0, 8);
@@ -507,6 +627,43 @@ const BarcodeCheckIn = () => {
       };
       setLastResult(entry);
       setRecentScans((prev) => [entry, ...prev].slice(0, 20));
+      if (data?.status === 'LOCKED_ACTIVE') {
+        playSuccessChime();
+        showSuccessPopup({
+          title: 'CHECK-IN ACTIVE',
+          name: data.student?.name || 'Student',
+          roll: data.student?.rollNumber || code,
+          subtitle: data.message || 'Phone locked & On-Site timer running!',
+          tone: 'emerald'
+        });
+      } else if (data?.status === 'PENDING_LOCK') {
+        playSuccessChime();
+        showSuccessPopup({
+          title: 'ID SCANNED — LOCK SENT',
+          name: data.student?.name || 'Student',
+          roll: data.student?.rollNumber || code,
+          subtitle: 'Waiting for phone lock confirmation to start timer…',
+          tone: 'amber'
+        });
+      } else if (data?.status === 'WFH_EXEMPT') {
+        playSuccessChime();
+        showSuccessPopup({
+          title: 'WFH TODAY',
+          name: data.student?.name || 'Student',
+          roll: data.student?.rollNumber || code,
+          subtitle: 'No mobile lock needed — WFH check-in unaffected.',
+          tone: 'sky'
+        });
+      } else if (data?.status === 'QR_FALLBACK_REQUIRED') {
+        playScanBeep();
+        showSuccessPopup({
+          title: 'SCAN CLASSROOM QR',
+          name: data.student?.name || 'Student',
+          roll: data.student?.rollNumber || code,
+          subtitle: 'No app enrolled — scan QR to auto-confirm & start Check-In.',
+          tone: 'amber'
+        });
+      }
       if (data?.status === 'QR_FALLBACK_REQUIRED' && data?.qr?.scanUrl) {
         QRCode.toDataURL(data.qr.scanUrl, { width: 220, margin: 1 })
           .then((url) => setQrFallbackDataUrl(url))
@@ -551,7 +708,7 @@ const BarcodeCheckIn = () => {
     for (const row of deposits) {
       const st = row?.depositStatus || 'NOT_DEPOSITED';
       const isLocked = Boolean(row?.isKioskLocked);
-      if (st === 'DEPOSITED' && isLocked) locked.push(row);
+      if ((st === 'DEPOSITED' || st === 'PENDING_LOCK') && isLocked) locked.push(row);
       else if (st === 'PENDING_LOCK') pending.push(row);
       else if (st === 'RELEASED' || st === 'PENDING_RELEASE' || st === 'EMERGENCY_UNLOCKED' || (st === 'DEPOSITED' && !isLocked)) {
         pausedOrBreak.push(row);
@@ -559,6 +716,39 @@ const BarcodeCheckIn = () => {
     }
     return { locked, pending, pausedOrBreak };
   }, [deposits]);
+
+  // Self-heal when Socket.IO is offline/on a different cluster node:
+  // poll every 3s while any student is in WAITING PHONE LOCK, and fire success chime/popup on transition!
+  const prevPendingIdsRef = useRef(new Set());
+  useEffect(() => {
+    const prevSet = prevPendingIdsRef.current;
+    const lockedNow = grouped.locked;
+    for (const row of lockedNow) {
+      const s = row?.studentId && typeof row.studentId === 'object' ? row.studentId : row || {};
+      const sid = String(s._id || row.studentId || '');
+      if (sid && prevSet.has(sid)) {
+        playSuccessChime();
+        showSuccessPopup({
+          title: 'PHONE LOCKED • CHECK-IN ACTIVE',
+          name: s.name || 'Student',
+          roll: s.rollNumber || '',
+          subtitle: 'Mobile confirmed locked & On-Site timer started!',
+          tone: 'emerald'
+        });
+      }
+    }
+    prevPendingIdsRef.current = new Set(
+      grouped.pending.map((row) => String((row?.studentId && row.studentId._id) || row?.studentId || ''))
+    );
+  }, [grouped.locked, grouped.pending, showSuccessPopup]);
+
+  useEffect(() => {
+    if (grouped.pending.length === 0) return undefined;
+    const timer = setInterval(() => {
+      loadDeposits(true);
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [grouped.pending.length, loadDeposits]);
 
   const statusCardClass = (status) => {
     if (status === 'LOCKED_ACTIVE') return 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300';
@@ -574,6 +764,36 @@ const BarcodeCheckIn = () => {
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 p-4 md:p-6 space-y-5" onClick={focusScanner}>
+      {/* On-Screen Scan Success Overlay */}
+      {successOverlay && (
+        <div className="pointer-events-none fixed inset-x-0 top-16 z-50 flex justify-center px-4">
+          <div
+            className={`max-w-lg w-full rounded-2xl border-2 px-6 py-5 shadow-2xl backdrop-blur-md text-center animate-bounce ${
+              successOverlay.tone === 'emerald'
+                ? 'bg-emerald-950/95 border-emerald-400 text-emerald-100 shadow-emerald-500/30'
+                : successOverlay.tone === 'sky'
+                  ? 'bg-sky-950/95 border-sky-400 text-sky-100 shadow-sky-500/30'
+                  : 'bg-amber-950/95 border-amber-400 text-amber-100 shadow-amber-500/30'
+            }`}
+            style={{ animationIterationCount: 1, animationDuration: '0.45s' }}
+          >
+            <div className="flex items-center justify-center gap-2 text-xs font-black uppercase tracking-widest mb-1.5">
+              <CheckCircle2 className="w-5 h-5" />
+              <span>{successOverlay.title}</span>
+            </div>
+            {successOverlay.name && (
+              <div className="text-2xl font-black text-white leading-tight">{successOverlay.name}</div>
+            )}
+            {successOverlay.roll && (
+              <div className="text-sm font-mono font-bold opacity-90 mt-0.5">{successOverlay.roll}</div>
+            )}
+            {successOverlay.subtitle && (
+              <div className="text-xs opacity-90 mt-2">{successOverlay.subtitle}</div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Top Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
@@ -699,6 +919,15 @@ const BarcodeCheckIn = () => {
                       {z}x
                     </button>
                   ))}
+                  <button
+                    type="button"
+                    onClick={() => setCamMirror((m) => !m)}
+                    className={`ml-1 px-2 py-0.5 rounded-md transition-colors ${
+                      camMirror ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    Flip
+                  </button>
                 </div>
                 {videoDevices.length > 1 && (
                   <select
@@ -723,7 +952,7 @@ const BarcodeCheckIn = () => {
               <video
                 ref={videoRef}
                 className="w-full h-full object-cover transition-transform duration-150"
-                style={{ transform: `scale(${camZoom})` }}
+                style={{ transform: `scaleX(${camMirror ? -1 : 1}) scale(${camZoom})` }}
                 muted
                 playsInline
                 autoPlay
@@ -941,6 +1170,31 @@ const BarcodeCheckIn = () => {
               <button type="button" onClick={() => setShowLinkedModal(false)} className="p-1 rounded hover:bg-slate-800">
                 <X className="w-4 h-4" />
               </button>
+            </div>
+            <div className="p-4 border-b border-slate-800 bg-slate-950/60" data-no-refocus="true">
+              <form onSubmit={handleManualLinkSubmit} className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={manualLinkBarcode}
+                  onChange={(e) => setManualLinkBarcode(e.target.value)}
+                  placeholder="ID Card Barcode (e.g. 06102003)"
+                  className="flex-1 min-w-[140px] px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={manualLinkRoll}
+                  onChange={(e) => setManualLinkRoll(e.target.value)}
+                  placeholder="Roll No (e.g. 24HR1A3086)"
+                  className="flex-1 min-w-[140px] px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={linking || !manualLinkBarcode.trim() || !manualLinkRoll.trim()}
+                  className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-extrabold"
+                >
+                  {linking ? 'Linking…' : 'Link ID'}
+                </button>
+              </form>
             </div>
             <div className="p-4 overflow-y-auto space-y-2 flex-1">
               {linkedStudents.length === 0 ? (
