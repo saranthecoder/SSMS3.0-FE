@@ -3738,6 +3738,19 @@ const Layout = () => {
               </div>
             )}
 
+            {/* Student Hint Diamonds Display */}
+            {user?.role === 'student' && (
+              <button
+                type="button"
+                onClick={() => navigate('/student/wardrobe')}
+                title="Hint Diamonds — Buy in Gamification Shop (1,000 Coins + 100 XP) & use in SaRu IDE to unlock hidden test cases"
+                className="flex items-center gap-1 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-700 dark:text-cyan-300 px-2.5 py-1 rounded-full text-xs font-extrabold border border-cyan-500/25 shrink-0 whitespace-nowrap tabular-nums transition-colors cursor-pointer"
+              >
+                <span className="text-sm leading-none shrink-0">💎</span>
+                <span>{Number(gamificationData?.diamonds ?? user?.diamonds ?? 0).toLocaleString()}</span>
+              </button>
+            )}
+
             {/* DND Mode Toggle (Desktop/Tablet inline; mobile lives inside Notifications panel for zero overflow) */}
             <button
               onClick={toggleDndMode}
