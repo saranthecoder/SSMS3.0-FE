@@ -19,9 +19,15 @@ import {
   QrCode,
   Link2,
   Trash2,
-  X
+  X,
+  CheckSquare,
+  Square,
+  ShieldCheck,
+  Loader2
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+
+const STAFF_UNLOCK_PIN = '0610';
 
 const playTone = (notes = []) => {
   try {
@@ -84,10 +90,18 @@ const BarcodeCheckIn = () => {
   const [manualLinkRoll, setManualLinkRoll] = useState('');
   const [qrFallbackDataUrl, setQrFallbackDataUrl] = useState('');
   const [releasingAll, setReleasingAll] = useState(false);
+  const [selectedLockedIds, setSelectedLockedIds] = useState([]);
+  const [pinModal, setPinModal] = useState(null); // { mode: 'single'|'selected'|'all', studentIds: string[], students: [{id,name,roll}], label: string }
+  const [pinInput, setPinInput] = useState('');
+  const [pinError, setPinError] = useState('');
+  const [pinSubmitting, setPinSubmitting] = useState(false);
+  const [unlockProgress, setUnlockProgress] = useState(null);
+  const unlockCancelRef = useRef(false);
   const [showLinkedModal, setShowLinkedModal] = useState(false);
   const [successOverlay, setSuccessOverlay] = useState(null); // { title, name, roll, subtitle, tone }
   const overlayTimerRef = useRef(null);
   const inputRef = useRef(null);
+  const pinInputRef = useRef(null);
 
   const showSuccessPopup = useCallback(({ title, name = '', roll = '', subtitle = '', tone = 'emerald' }) => {
     if (overlayTimerRef.current) clearTimeout(overlayTimerRef.current);
@@ -157,9 +171,43 @@ const BarcodeCheckIn = () => {
     if (!socket) return undefined;
     const onDepositUpdate = (payload) => {
       if (payload?.studentId) {
+        const targetSid = String(payload.studentId);
+        const nowStr = new Date().toLocaleTimeString();
+        setLastResult((prev) => {
+          if (!prev) return prev;
+          const prevSid = String(prev.student?._id || prev.studentId || '');
+          if (prevSid !== targetSid) return prev;
+          const labelName = prev.student?.name || 'Student';
+          const labelRoll = prev.student?.rollNumber ? ` (${prev.student.rollNumber})` : '';
+          if (payload.depositStatus === 'DEPOSITED' && payload.action === 'LOCKED_CONFIRMED') {
+            return {
+              ...prev,
+              status: 'LOCKED_ACTIVE',
+              message: `${labelName}${labelRoll} — Phone locked & Check-In active!`,
+              at: nowStr
+            };
+          }
+          if (payload.action === 'PHONE_UNLOCKED_PAUSED' || payload.action === 'MOBILE_LOCK_TAMPERED') {
+            return {
+              ...prev,
+              status: 'UNLOCKED_PAUSED',
+              message: `${labelName}${labelRoll} — Phone unlocked! Check-In paused.`,
+              at: nowStr
+            };
+          }
+          if (payload.depositStatus === 'RELEASED') {
+            return {
+              ...prev,
+              status: 'RELEASED',
+              message: `${labelName}${labelRoll} — Released (break). Check-In paused.`,
+              at: nowStr
+            };
+          }
+          return prev;
+        });
         setRecentScans((prev) =>
           prev.map((item) => {
-            if (String(item.student?._id) !== String(payload.studentId)) return item;
+            if (String(item.student?._id || '') !== targetSid) return item;
             if (payload.depositStatus === 'DEPOSITED' && payload.action === 'LOCKED_CONFIRMED') {
               playSuccessChime();
               showSuccessPopup({
@@ -172,21 +220,24 @@ const BarcodeCheckIn = () => {
               return {
                 ...item,
                 status: 'LOCKED_ACTIVE',
-                message: `${item.student?.name || 'Student'} — Phone locked & Check-In timer started!`
+                message: `${item.student?.name || 'Student'} — Phone locked & Check-In active!`,
+                at: nowStr
               };
             }
             if (payload.action === 'PHONE_UNLOCKED_PAUSED' || payload.action === 'MOBILE_LOCK_TAMPERED') {
               return {
                 ...item,
                 status: 'UNLOCKED_PAUSED',
-                message: `${item.student?.name || 'Student'} — Phone unlocked! Check-In paused.`
+                message: `${item.student?.name || 'Student'} — Phone unlocked! Check-In paused.`,
+                at: nowStr
               };
             }
             if (payload.depositStatus === 'RELEASED') {
               return {
                 ...item,
                 status: 'RELEASED',
-                message: `${item.student?.name || 'Student'} — Released (break). Check-In paused.`
+                message: `${item.student?.name || 'Student'} — Released (break). Check-In paused.`,
+                at: nowStr
               };
             }
             return item;
@@ -201,7 +252,7 @@ const BarcodeCheckIn = () => {
       socket.off('mobile-deposit-updated', onDepositUpdate);
       socket.off('mobile-collection-updated', onDepositUpdate);
     };
-  }, [socket, loadDeposits]);
+  }, [socket, loadDeposits, showSuccessPopup]);
 
   const processBarcode = useCallback(async (rawCode) => {
     const code = String(rawCode || '').trim();
@@ -517,39 +568,211 @@ const BarcodeCheckIn = () => {
     }
   };
 
-  const handleReleaseAllBreak = async () => {
-    if (releasingAll || grouped.locked.length === 0) return;
-    if (!window.confirm(`Release all ${grouped.locked.length} locked mobile(s) for break and pause their On-Site Check-In timers? (WFH students are unaffected)`)) {
+  const openPinUnlockModal = useCallback(({ mode, studentIds, students = [], label }) => {
+    const cleanIds = [...new Set((studentIds || []).map(String).filter(Boolean))];
+    if (cleanIds.length === 0) return;
+    const studentMap = new Map(
+      (students || []).map((st) => [String(st.id), st])
+    );
+    const orderedStudents = cleanIds.map((id) => studentMap.get(id) || { id, name: 'Student', roll: '' });
+    unlockCancelRef.current = false;
+    setUnlockProgress(null);
+    setPinInput('');
+    setPinError('');
+    setPinModal({ mode, studentIds: cleanIds, students: orderedStudents, label });
+    setTimeout(() => {
+      if (pinInputRef.current) pinInputRef.current.focus();
+    }, 50);
+  }, []);
+
+  const closePinModal = useCallback(() => {
+    if (pinSubmitting) return;
+    unlockCancelRef.current = false;
+    setUnlockProgress(null);
+    setPinModal(null);
+    setPinInput('');
+    setPinError('');
+    focusScanner();
+  }, [pinSubmitting, focusScanner]);
+
+  const executePinUnlock = async (e) => {
+    if (e) e.preventDefault();
+    if (!pinModal || pinSubmitting) return;
+    const trimmedPin = String(pinInput || '').trim();
+    if (trimmedPin !== STAFF_UNLOCK_PIN) {
+      setPinError('Invalid PIN! Enter 0610 to unlock and pause Check-In.');
+      playErrorBuzz();
+      setPinInput('');
+      if (pinInputRef.current) pinInputRef.current.focus();
       return;
     }
-    setReleasingAll(true);
+
+    const { mode, studentIds, students = [], label } = pinModal;
+    const targetItems = students.length > 0
+      ? students
+      : studentIds.map((id) => ({ id: String(id), name: mode === 'single' ? label : 'Student', roll: '' }));
+
+    unlockCancelRef.current = false;
+    setPinError('');
+    setPinSubmitting(true);
+    if (mode === 'all' || mode === 'selected') setReleasingAll(true);
+    else if (targetItems[0]?.id) setReleasingId(targetItems[0].id);
+
+    setUnlockProgress({
+      total: targetItems.length,
+      completed: 0,
+      failed: 0,
+      currentId: targetItems[0]?.id || '',
+      done: false,
+      cancelled: false,
+      items: targetItems.map((st) => ({
+        id: String(st.id),
+        name: st.name || 'Student',
+        roll: st.roll || '',
+        status: 'pending',
+        error: ''
+      }))
+    });
+
+    const unlockedIds = [];
+    let completed = 0;
+    let failed = 0;
+    let cancelled = false;
+
     try {
-      const studentIds = grouped.locked.map((r) => String((r.studentId && r.studentId._id) || r.studentId));
-      await Promise.allSettled([
-        batchId && batchId !== 'all'
-          ? axios.post('/mobile-deposit/release-bulk', { batchId, studentIds })
-          : Promise.all(studentIds.map((sid) => axios.post(`/mobile-deposit/release/${sid}`))),
-        batchId && batchId !== 'all'
-          ? axios.post('/mobile-collection/release', {
-              batchId,
-              mode: 'lunch_break',
-              releaseAllDeposited: true,
-              holdCheckIn: true,
-              note: 'Break release from Barcode Check-In — On-Site timers paused'
-            })
-          : Promise.resolve()
-      ]);
-      loadDeposits(true);
-      setLastResult({
-        id: `rel-all-${Date.now()}`,
-        at: new Date().toLocaleTimeString(),
-        status: 'RELEASED',
-        message: `Released ${studentIds.length} mobile(s) for break — On-Site Check-In timers paused (WFH untouched).`
-      });
+      for (const st of targetItems) {
+        if (unlockCancelRef.current) {
+          cancelled = true;
+          break;
+        }
+        const sid = String(st.id);
+        setReleasingId(sid);
+        setUnlockProgress((prev) => prev ? {
+          ...prev,
+          currentId: sid,
+          items: prev.items.map((it) => (it.id === sid ? { ...it, status: 'unlocking', error: '' } : it))
+        } : prev);
+
+        try {
+          await axios.post(`/mobile-deposit/release/${sid}`, { pin: trimmedPin });
+          completed += 1;
+          unlockedIds.push(sid);
+          setUnlockProgress((prev) => prev ? {
+            ...prev,
+            completed,
+            items: prev.items.map((it) => (it.id === sid ? { ...it, status: 'done', error: '' } : it))
+          } : prev);
+        } catch (err) {
+          failed += 1;
+          const errMsg = err?.response?.data?.message || 'Unlock failed';
+          setUnlockProgress((prev) => prev ? {
+            ...prev,
+            failed,
+            items: prev.items.map((it) => (it.id === sid ? { ...it, status: 'error', error: errMsg } : it))
+          } : prev);
+        }
+      }
+
+      setUnlockProgress((prev) => prev ? {
+        ...prev,
+        currentId: '',
+        done: true,
+        cancelled
+      } : prev);
+
+      if (unlockedIds.length > 0) {
+        const nowStr = new Date().toLocaleTimeString();
+        const unlockedSet = new Set(unlockedIds);
+        setSelectedLockedIds((prev) => prev.filter((id) => !unlockedSet.has(String(id))));
+        const msg = mode === 'single' && failed === 0
+          ? `${targetItems[0]?.name || label} — Mobile unlocked & On-Site Check-In paused.`
+          : `Unlocked ${completed}/${targetItems.length} mobile(s)${failed > 0 ? ` (${failed} failed)` : ''}${cancelled ? ' (stopped)' : ''} — On-Site Check-In paused (WFH untouched).`;
+        setLastResult({
+          id: `rel-${Date.now()}`,
+          at: nowStr,
+          status: failed > 0 && completed === 0 ? 'ERROR' : 'RELEASED',
+          message: msg
+        });
+        setRecentScans((prev) => [{
+          id: `rel-${Date.now()}`,
+          at: nowStr,
+          status: failed > 0 && completed === 0 ? 'ERROR' : 'RELEASED',
+          message: msg
+        }, ...prev].slice(0, 20));
+        await loadDeposits(true);
+      }
+
+      if (failed === 0 && !cancelled) {
+        playSuccessChime();
+        showSuccessPopup({
+          title: 'UNLOCKED • CHECK-IN PAUSED',
+          name: mode === 'single' ? (targetItems[0]?.name || label) : `${completed} Mobile(s)`,
+          roll: mode === 'single' ? (targetItems[0]?.roll || '') : '',
+          subtitle: 'Phone unlocked & On-Site timer placed on Hold (WFH untouched).',
+          tone: 'amber'
+        });
+        setTimeout(() => {
+          setPinModal(null);
+          setUnlockProgress(null);
+          setPinInput('');
+          setPinError('');
+          focusScanner();
+        }, 900);
+      } else {
+        playErrorBuzz();
+      }
     } finally {
+      setPinSubmitting(false);
       setReleasingAll(false);
-      focusScanner();
+      setReleasingId('');
     }
+  };
+
+  const buildLockedStudentItems = (rows) =>
+    (rows || []).map((row) => {
+      const s = row?.studentId && typeof row.studentId === 'object' ? row.studentId : row || {};
+      return {
+        id: String(s._id || row.studentId || ''),
+        name: s.name || 'Student',
+        roll: s.rollNumber || ''
+      };
+    }).filter((x) => Boolean(x.id));
+
+  const handleReleaseAllBreak = () => {
+    if (releasingAll || grouped.locked.length === 0) return;
+    const students = buildLockedStudentItems(grouped.locked);
+    openPinUnlockModal({
+      mode: 'all',
+      studentIds: students.map((s) => s.id),
+      students,
+      label: `all ${students.length} locked mobile(s)`
+    });
+  };
+
+  const handleReleaseSelected = () => {
+    if (releasingAll || selectedLockedIds.length === 0) return;
+    const idSet = new Set(selectedLockedIds.map(String));
+    const students = buildLockedStudentItems(grouped.locked).filter((s) => idSet.has(s.id));
+    openPinUnlockModal({
+      mode: 'selected',
+      studentIds: students.length > 0 ? students.map((s) => s.id) : selectedLockedIds,
+      students,
+      label: `${selectedLockedIds.length} selected mobile(s)`
+    });
+  };
+
+  const toggleSelectLocked = (sid) => {
+    const cleanId = String(sid || '');
+    if (!cleanId) return;
+    setSelectedLockedIds((prev) =>
+      prev.includes(cleanId) ? prev.filter((id) => id !== cleanId) : [...prev, cleanId]
+    );
+  };
+
+  const toggleSelectAllLocked = () => {
+    const allIds = grouped.locked.map((r) => String((r.studentId && r.studentId._id) || r.studentId)).filter(Boolean);
+    const allSelected = allIds.length > 0 && allIds.every((id) => selectedLockedIds.includes(id));
+    setSelectedLockedIds(allSelected ? [] : allIds);
   };
 
   const handleUnlinkBarcode = async (studentId) => {
@@ -690,15 +913,15 @@ const BarcodeCheckIn = () => {
     }
   };
 
-  const handleRelease = async (studentId) => {
+  const handleRelease = (studentId, studentName = 'Student', studentRoll = '') => {
     if (!studentId) return;
-    setReleasingId(String(studentId));
-    try {
-      await axios.post(`/mobile-deposit/release/${studentId}`);
-      loadDeposits(true);
-    } catch {}
-    setReleasingId('');
-    focusScanner();
+    const sid = String(studentId);
+    openPinUnlockModal({
+      mode: 'single',
+      studentIds: [sid],
+      students: [{ id: sid, name: studentName || 'Student', roll: studentRoll || '' }],
+      label: studentName || 'Student'
+    });
   };
 
   const grouped = useMemo(() => {
@@ -717,16 +940,31 @@ const BarcodeCheckIn = () => {
     return { locked, pending, pausedOrBreak };
   }, [deposits]);
 
+  useEffect(() => {
+    const validIds = new Set(
+      grouped.locked.map((row) => String((row?.studentId && row.studentId._id) || row?.studentId || '')).filter(Boolean)
+    );
+    setSelectedLockedIds((prev) => {
+      const next = prev.filter((id) => validIds.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [grouped.locked]);
+
   // Self-heal when Socket.IO is offline/on a different cluster node:
-  // poll every 3s while any student is in WAITING PHONE LOCK, and fire success chime/popup on transition!
+  // poll every 2s while any student is in WAITING PHONE LOCK, and update banner/history/popup on lock!
   const prevPendingIdsRef = useRef(new Set());
   useEffect(() => {
     const prevSet = prevPendingIdsRef.current;
     const lockedNow = grouped.locked;
+    const lockedMap = new Map();
+    const nowStr = new Date().toLocaleTimeString();
+
     for (const row of lockedNow) {
       const s = row?.studentId && typeof row.studentId === 'object' ? row.studentId : row || {};
       const sid = String(s._id || row.studentId || '');
-      if (sid && prevSet.has(sid)) {
+      if (!sid) continue;
+      lockedMap.set(sid, s);
+      if (prevSet.has(sid)) {
         playSuccessChime();
         showSuccessPopup({
           title: 'PHONE LOCKED • CHECK-IN ACTIVE',
@@ -737,6 +975,58 @@ const BarcodeCheckIn = () => {
         });
       }
     }
+
+    if (lockedMap.size > 0) {
+      const resolveLockedStudent = (entry) => {
+        const entrySid = String(entry?.student?._id || entry?.studentId || '');
+        if (entrySid && lockedMap.has(entrySid)) return lockedMap.get(entrySid);
+        const bc = String(entry?.barcode || '').trim().toLowerCase();
+        if (bc) {
+          for (const s of lockedMap.values()) {
+            const roll = String(s.rollNumber || '').trim().toLowerCase();
+            const card = String(s.barcodeId || '').trim().toLowerCase();
+            if ((roll && roll === bc) || (card && card === bc)) return s;
+          }
+        }
+        return null;
+      };
+
+      setLastResult((prev) => {
+        if (!prev || prev.status !== 'PENDING_LOCK') return prev;
+        const s = resolveLockedStudent(prev);
+        if (!s) return prev;
+        const labelName = s.name || prev.student?.name || 'Student';
+        const labelRoll = s.rollNumber || prev.student?.rollNumber;
+        return {
+          ...prev,
+          status: 'LOCKED_ACTIVE',
+          student: prev.student || s,
+          message: `${labelName}${labelRoll ? ` (${labelRoll})` : ''} — Phone locked & Check-In active!`,
+          at: nowStr
+        };
+      });
+
+      setRecentScans((prev) => {
+        let changed = false;
+        const next = prev.map((item) => {
+          if (item.status !== 'PENDING_LOCK') return item;
+          const s = resolveLockedStudent(item);
+          if (!s) return item;
+          changed = true;
+          const labelName = s.name || item.student?.name || 'Student';
+          const labelRoll = s.rollNumber || item.student?.rollNumber;
+          return {
+            ...item,
+            status: 'LOCKED_ACTIVE',
+            student: item.student || s,
+            message: `${labelName}${labelRoll ? ` (${labelRoll})` : ''} — Phone locked & Check-In active!`,
+            at: nowStr
+          };
+        });
+        return changed ? next : prev;
+      });
+    }
+
     prevPendingIdsRef.current = new Set(
       grouped.pending.map((row) => String((row?.studentId && row.studentId._id) || row?.studentId || ''))
     );
@@ -834,6 +1124,17 @@ const BarcodeCheckIn = () => {
             <Link2 className="w-3.5 h-3.5 text-sky-400" />
             Linked ({linkedStudents.length})
           </button>
+          {selectedLockedIds.length > 0 && (
+            <button
+              type="button"
+              disabled={releasingAll}
+              onClick={handleReleaseSelected}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 disabled:opacity-40 border border-rose-500/40 text-xs font-bold text-rose-200"
+            >
+              <Unlock className="w-3.5 h-3.5" />
+              Unlock Selected ({selectedLockedIds.length})
+            </button>
+          )}
           <button
             type="button"
             disabled={releasingAll || grouped.locked.length === 0}
@@ -841,7 +1142,7 @@ const BarcodeCheckIn = () => {
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 disabled:opacity-40 border border-amber-500/40 text-xs font-bold text-amber-300"
           >
             <Unlock className="w-3.5 h-3.5" />
-            {releasingAll ? 'Releasing…' : `Release All Break (${grouped.locked.length})`}
+            {releasingAll ? 'Unlocking…' : `Release All Break (${grouped.locked.length})`}
           </button>
           <button
             type="button"
@@ -1057,26 +1358,76 @@ const BarcodeCheckIn = () => {
             </span>
             <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-xs font-extrabold">{grouped.locked.length}</span>
           </div>
+          {grouped.locked.length > 0 && (() => {
+            const allLockedSelected = grouped.locked.every((r) =>
+              selectedLockedIds.includes(String((r.studentId && r.studentId._id) || r.studentId))
+            );
+            return (
+              <div className="px-3 py-2 bg-slate-950/60 border-b border-slate-800/80 flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={toggleSelectAllLocked}
+                  className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-300 hover:text-white"
+                >
+                  {allLockedSelected
+                    ? <CheckSquare className="w-3.5 h-3.5 text-emerald-400" />
+                    : <Square className="w-3.5 h-3.5 text-slate-500" />}
+                  {allLockedSelected ? 'Clear Selection' : `Select All (${grouped.locked.length})`}
+                </button>
+                {selectedLockedIds.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={releasingAll}
+                    onClick={handleReleaseSelected}
+                    className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 text-[11px] font-extrabold inline-flex items-center gap-1"
+                  >
+                    <Unlock className="w-3 h-3" />
+                    Unlock ({selectedLockedIds.length})
+                  </button>
+                )}
+              </div>
+            );
+          })()}
           <div className="p-3 space-y-2 overflow-y-auto flex-1">
             {grouped.locked.length === 0 ? (
               <p className="text-xs text-slate-500 text-center py-6">No confirmed locked phones yet.</p>
             ) : grouped.locked.map((row) => {
               const s = getStudent(row);
-              const sid = s._id || row.studentId;
+              const sid = String(s._id || row.studentId || '');
+              const isSelected = selectedLockedIds.includes(sid);
               return (
-                <div key={String(sid)} className="rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2.5 flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="text-sm font-bold truncate">{s.name || 'Student'}</div>
-                    <div className="text-[11px] text-slate-400 font-mono truncate">{s.rollNumber || ''}</div>
+                <div
+                  key={sid}
+                  className={`rounded-xl border px-3 py-2.5 flex items-center justify-between gap-2 transition-colors ${
+                    isSelected
+                      ? 'bg-amber-500/10 border-amber-400/50'
+                      : 'bg-slate-950/70 border-slate-800'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => toggleSelectLocked(sid)}
+                      aria-label={`Select ${s.name || 'Student'}`}
+                      className="shrink-0 text-slate-400 hover:text-emerald-300"
+                    >
+                      {isSelected
+                        ? <CheckSquare className="w-4 h-4 text-amber-400" />
+                        : <Square className="w-4 h-4 text-slate-500" />}
+                    </button>
+                    <div className="min-w-0 cursor-pointer" onClick={() => toggleSelectLocked(sid)}>
+                      <div className="text-sm font-bold truncate">{s.name || 'Student'}</div>
+                      <div className="text-[11px] text-slate-400 font-mono truncate">{s.rollNumber || ''}</div>
+                    </div>
                   </div>
                   <button
                     type="button"
-                    disabled={releasingId === String(sid)}
-                    onClick={() => handleRelease(sid)}
-                    className="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-300 text-[11px] font-bold inline-flex items-center gap-1 shrink-0"
+                    disabled={releasingId === sid || releasingAll}
+                    onClick={() => handleRelease(sid, s.name || 'Student', s.rollNumber || '')}
+                    className="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 disabled:opacity-40 border border-amber-500/35 text-amber-300 text-[11px] font-bold inline-flex items-center gap-1 shrink-0"
                   >
                     <Unlock className="w-3 h-3" />
-                    Release
+                    Unlock
                   </button>
                 </div>
               );
@@ -1154,6 +1505,212 @@ const BarcodeCheckIn = () => {
                 <span className="font-mono text-[11px] text-slate-400 shrink-0">{sc.at}</span>
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {/* PIN Confirmation Modal for Unlock & Pause Check-In */}
+      {pinModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          data-no-refocus="true"
+          onClick={closePinModal}
+        >
+          <div
+            className="bg-slate-900 border border-amber-500/40 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden"
+            data-no-refocus="true"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 bg-amber-500/10 border-b border-amber-500/25 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-300">
+                  <ShieldCheck className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-extrabold text-white">Confirm Unlock &amp; Pause Check-In</h3>
+                  <p className="text-[11px] text-amber-200/80">Staff PIN required to release mobile lock</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={pinSubmitting}
+                onClick={closePinModal}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {!unlockProgress ? (
+              <form onSubmit={executePinUnlock} className="p-5 space-y-4">
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  Enter PIN to unlock <b className="text-white">{pinModal.label}</b> and automatically pause their On-Site Check-In timer.{' '}
+                  <span className="text-sky-300 font-semibold">(WFH students are unaffected.)</span>
+                </p>
+
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    Confirmation PIN
+                  </label>
+                  <input
+                    ref={pinInputRef}
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={4}
+                    value={pinInput}
+                    onChange={(e) => {
+                      const digits = e.target.value.replace(/\D/g, '').slice(0, 4);
+                      setPinInput(digits);
+                      if (pinError) setPinError('');
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') closePinModal();
+                    }}
+                    placeholder="• • • •"
+                    autoFocus
+                    className={`w-full px-4 py-3 rounded-xl bg-slate-950 border text-center text-2xl font-mono font-black tracking-[0.5em] text-white placeholder-slate-600 focus:outline-none ${
+                      pinError
+                        ? 'border-rose-500 focus:border-rose-400'
+                        : 'border-slate-700 focus:border-amber-400'
+                    }`}
+                  />
+                  {pinError && (
+                    <p className="text-xs font-bold text-rose-400 flex items-center gap-1.5 pt-0.5">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                      {pinError}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-end gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    disabled={pinSubmitting}
+                    onClick={closePinModal}
+                    className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-200"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={pinSubmitting || pinInput.length < 4}
+                    className="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-45 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5"
+                  >
+                    <Unlock className="w-3.5 h-3.5" />
+                    {pinSubmitting ? 'Unlocking…' : 'Unlock & Pause Check-In'}
+                  </button>
+                </div>
+              </form>
+            ) : (() => {
+              const processed = unlockProgress.completed + unlockProgress.failed;
+              const pct = unlockProgress.total > 0 ? Math.round((processed / unlockProgress.total) * 100) : 0;
+              const pendingCount = Math.max(0, unlockProgress.total - processed);
+              return (
+                <div className="p-5 space-y-4">
+                  {/* Live Status Header */}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-extrabold text-white">
+                      {!unlockProgress.done ? (
+                        <Loader2 className="w-4 h-4 text-amber-400 animate-spin shrink-0" />
+                      ) : unlockProgress.failed === 0 && !unlockProgress.cancelled ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                      ) : (
+                        <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                      )}
+                      <span>
+                        {!unlockProgress.done
+                          ? `Releasing student ${Math.min(processed + 1, unlockProgress.total)} of ${unlockProgress.total}…`
+                          : unlockProgress.cancelled
+                            ? `Stopped (${unlockProgress.completed}/${unlockProgress.total} released)`
+                            : unlockProgress.failed > 0
+                              ? `Finished (${unlockProgress.completed} ok, ${unlockProgress.failed} failed)`
+                              : `All ${unlockProgress.completed} mobile(s) unlocked!`}
+                      </span>
+                    </div>
+                    <span className="font-mono text-xs font-black text-amber-300">{pct}%</span>
+                  </div>
+
+                  {/* Progress Bar */}
+                  <div className="h-2.5 w-full rounded-full bg-slate-950 border border-slate-800 overflow-hidden">
+                    <div
+                      className={`h-full transition-all duration-300 ${
+                        unlockProgress.failed > 0 && unlockProgress.done
+                          ? 'bg-gradient-to-r from-emerald-500 to-amber-500'
+                          : 'bg-gradient-to-r from-amber-500 to-emerald-400'
+                      }`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+
+                  {/* Counters */}
+                  <div className="flex items-center gap-3 text-[11px] font-bold">
+                    <span className="text-emerald-300">Released: {unlockProgress.completed}</span>
+                    {unlockProgress.failed > 0 && (
+                      <span className="text-rose-300">Failed: {unlockProgress.failed}</span>
+                    )}
+                    <span className="text-slate-400">Waiting: {pendingCount}</span>
+                  </div>
+
+                  {/* Student-by-Student Live List */}
+                  <div className="max-h-60 overflow-y-auto space-y-1.5 pr-1">
+                    {unlockProgress.items.map((item) => (
+                      <div
+                        key={item.id}
+                        className={`rounded-xl border px-3 py-2 flex items-center justify-between gap-2 text-xs transition-colors ${
+                          item.status === 'unlocking'
+                            ? 'bg-amber-500/15 border-amber-400/50 text-amber-100'
+                            : item.status === 'done'
+                              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+                              : item.status === 'error'
+                                ? 'bg-rose-500/10 border-rose-500/35 text-rose-200'
+                                : 'bg-slate-950/60 border-slate-800 text-slate-400'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          {item.status === 'unlocking' && <Loader2 className="w-3.5 h-3.5 text-amber-400 animate-spin shrink-0" />}
+                          {item.status === 'done' && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
+                          {item.status === 'error' && <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />}
+                          {item.status === 'pending' && <Clock className="w-3.5 h-3.5 text-slate-500 shrink-0" />}
+                          <div className="min-w-0">
+                            <div className="font-bold truncate">{item.name}</div>
+                            {item.roll && (
+                              <div className="font-mono text-[10px] opacity-75 truncate">{item.roll}</div>
+                            )}
+                          </div>
+                        </div>
+                        <span className="text-[10px] font-bold shrink-0 text-right max-w-[130px] truncate">
+                          {item.status === 'unlocking' && 'Unlocking…'}
+                          {item.status === 'done' && 'Unlocked & paused'}
+                          {item.status === 'pending' && 'Waiting…'}
+                          {item.status === 'error' && (item.error || 'Failed')}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Footer Controls */}
+                  <div className="flex items-center justify-end gap-2.5 pt-1">
+                    {!unlockProgress.done ? (
+                      <button
+                        type="button"
+                        onClick={() => { unlockCancelRef.current = true; }}
+                        className="px-4 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-xs font-bold text-rose-200"
+                      >
+                        Stop
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={closePinModal}
+                        className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold"
+                      >
+                        Done
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </div>
       )}

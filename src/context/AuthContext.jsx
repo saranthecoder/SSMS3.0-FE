@@ -56,7 +56,23 @@ const PRODUCTION_BOOTSTRAP_BACKUPS = [
   'https://ssms3-0-be-pve7.onrender.com',
   'https://ssms3-0-be-ys4o.onrender.com',
   'https://ssms3-0-be-soa2.onrender.com',
-  'https://ssms3-0-be-49vd.onrender.com'
+  'https://ssms3-0-be-49vd.onrender.com',
+  'https://ssms3-0-be-8b1e.onrender.com',
+  'https://ssms3-0-be-mvcp.onrender.com',
+  'https://ssms3-0-be-b3zo.onrender.com',
+  'https://ssms3-0-be-vxin.onrender.com',
+  'https://ssms3-0-be-2bkw.onrender.com',
+  'https://ssms3-0-be-05i4.onrender.com',
+  'https://ssms3-0-be-5sct.onrender.com',
+  'https://ssms3-0-be-ho88.onrender.com',
+  'https://ssms3-0-be-94g3.onrender.com',
+  'https://ssms3-0-be-jzjo.onrender.com',
+  'https://ssms3-0-be-f96a.onrender.com',
+  'https://ssms3-0-be-llcc.onrender.com',
+  'https://ssms3-0-be-goyj.onrender.com',
+  'https://ssms3-0-be-14np.onrender.com',
+  'https://ssms3-0-be-oxs5.onrender.com',
+  'https://ssms3-0-be-tuax.onrender.com'
 ];
 
 const getConfiguredEnvBackupUrls = () => {
