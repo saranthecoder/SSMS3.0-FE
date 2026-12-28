@@ -97,6 +97,11 @@ const BarcodeCheckIn = () => {
   const [pinSubmitting, setPinSubmitting] = useState(false);
   const [unlockProgress, setUnlockProgress] = useState(null);
   const unlockCancelRef = useRef(false);
+  const [scanQueueCount, setScanQueueCount] = useState(0);
+  const [retryingId, setRetryingId] = useState('');
+  const [retryingAll, setRetryingAll] = useState(false);
+  const [exceptionId, setExceptionId] = useState('');
+  const [tickNow, setTickNow] = useState(() => Date.now());
   const [showLinkedModal, setShowLinkedModal] = useState(false);
   const [successOverlay, setSuccessOverlay] = useState(null); // { title, name, roll, subtitle, tone }
   const overlayTimerRef = useRef(null);
@@ -121,7 +126,10 @@ const BarcodeCheckIn = () => {
   const controlsRef = useRef(null);
   const camZoomRef = useRef(1.5);
   const lastCamCodeRef = useRef({ code: '', at: 0 });
-  const scanningRef = useRef(false);
+  const loadDepositsInFlightRef = useRef(false);
+  const scanQueueRef = useRef([]);
+  const queueWorkersRef = useRef(0);
+  const recentCodeMapRef = useRef(new Map());
 
   useEffect(() => { camZoomRef.current = camZoom; }, [camZoom]);
 
@@ -138,6 +146,8 @@ const BarcodeCheckIn = () => {
   }, []);
 
   const loadDeposits = useCallback(async (silent = false) => {
+    if (silent && loadDepositsInFlightRef.current) return;
+    loadDepositsInFlightRef.current = true;
     try {
       if (!silent) setLoading(true);
       const params = batchId && batchId !== 'all' ? { batchId } : {};
@@ -149,6 +159,7 @@ const BarcodeCheckIn = () => {
     } catch {
       if (!silent) setDeposits([]);
     } finally {
+      loadDepositsInFlightRef.current = false;
       if (!silent) setLoading(false);
     }
   }, [batchId]);
@@ -254,23 +265,20 @@ const BarcodeCheckIn = () => {
     };
   }, [socket, loadDeposits, showSuccessPopup]);
 
-  const processBarcode = useCallback(async (rawCode) => {
-    const code = String(rawCode || '').trim();
-    if (!code || scanningRef.current) return;
-    scanningRef.current = true;
-    setBarcode('');
-    setScanning(true);
+  const executeSingleScan = useCallback(async ({ code, retry = false }) => {
+    const startAt = new Date().toLocaleTimeString();
     setLastResult({
-      id: `scanning-${Date.now()}`,
+      id: `scanning-${Date.now()}-${code}`,
       barcode: code,
-      at: new Date().toLocaleTimeString(),
+      at: startAt,
       status: 'PENDING_LOCK',
-      message: `Detected "${code}" — processing…`
+      message: `${retry ? 'Retrying lock for' : 'Detected'} "${code}" — processing…`
     });
     try {
       const { data } = await axios.post('/mobile-deposit/barcode-scan', {
         barcode: code,
-        batchId: batchId && batchId !== 'all' ? batchId : undefined
+        batchId: batchId && batchId !== 'all' ? batchId : undefined,
+        retry: retry || undefined
       });
       const entry = {
         id: `${Date.now()}-${code}`,
@@ -279,11 +287,11 @@ const BarcodeCheckIn = () => {
         ...data
       };
       setLastResult(entry);
-      setRecentScans((prev) => [entry, ...prev].slice(0, 20));
+      setRecentScans((prev) => [entry, ...prev].slice(0, 25));
       if (data?.status === 'LOCKED_ACTIVE') {
         playSuccessChime();
         showSuccessPopup({
-          title: 'CHECK-IN ACTIVE',
+          title: data.isException ? 'EXCEPTION ACTIVE' : 'CHECK-IN ACTIVE',
           name: data.student?.name || 'Student',
           roll: data.student?.rollNumber || code,
           subtitle: data.message || 'Phone locked & On-Site timer running!',
@@ -292,7 +300,7 @@ const BarcodeCheckIn = () => {
       } else if (data?.status === 'PENDING_LOCK') {
         playSuccessChime();
         showSuccessPopup({
-          title: 'ID SCANNED — LOCK SENT',
+          title: retry ? 'LOCK RETRIED' : 'ID SCANNED — LOCK SENT',
           name: data.student?.name || 'Student',
           roll: data.student?.rollNumber || code,
           subtitle: 'Waiting for phone lock confirmation to start timer…',
@@ -310,10 +318,10 @@ const BarcodeCheckIn = () => {
       } else if (data?.status === 'QR_FALLBACK_REQUIRED') {
         playScanBeep();
         showSuccessPopup({
-          title: 'SCAN CLASSROOM QR',
+          title: 'NO APP • AWAITING EXCEPTION',
           name: data.student?.name || 'Student',
           roll: data.student?.rollNumber || code,
-          subtitle: 'No app enrolled — scan QR to auto-confirm & start Check-In.',
+          subtitle: 'Click "Accept Exception" to start Check-In (or scan Classroom QR).',
           tone: 'amber'
         });
       }
@@ -336,14 +344,107 @@ const BarcodeCheckIn = () => {
         message: resData.message || 'Scan failed. Please try again.'
       };
       setLastResult(entry);
-      setRecentScans((prev) => [entry, ...prev].slice(0, 20));
+      setRecentScans((prev) => [entry, ...prev].slice(0, 25));
       playErrorBuzz();
+    }
+  }, [batchId, loadDeposits, showSuccessPopup]);
+
+  const drainScanQueue = useCallback(() => {
+    const MAX_CONCURRENT = 3;
+    while (queueWorkersRef.current < MAX_CONCURRENT && scanQueueRef.current.length > 0) {
+      const next = scanQueueRef.current.shift();
+      queueWorkersRef.current += 1;
+      setScanQueueCount(scanQueueRef.current.length + queueWorkersRef.current);
+      setScanning(true);
+
+      executeSingleScan(next).finally(() => {
+        queueWorkersRef.current = Math.max(0, queueWorkersRef.current - 1);
+        const remaining = scanQueueRef.current.length + queueWorkersRef.current;
+        setScanQueueCount(remaining);
+        if (scanQueueRef.current.length > 0) {
+          drainScanQueue();
+        } else if (queueWorkersRef.current === 0) {
+          setScanning(false);
+          focusScanner();
+        }
+      });
+    }
+  }, [executeSingleScan, focusScanner]);
+
+  const processBarcode = useCallback(async (rawCode, opts = {}) => {
+    const code = String(rawCode || '').trim();
+    if (!code) return;
+    const isRetry = Boolean(opts?.retry);
+    const now = Date.now();
+    const key = code.toLowerCase();
+    const prevAt = recentCodeMapRef.current.get(key) || 0;
+    if (!isRetry && now - prevAt < 2500) return;
+    recentCodeMapRef.current.set(key, now);
+    if (!isRetry) setBarcode('');
+    scanQueueRef.current.push({ code, retry: isRetry });
+    setScanQueueCount(scanQueueRef.current.length + queueWorkersRef.current);
+    drainScanQueue();
+  }, [drainScanQueue]);
+
+  const handleRetryLock = async (row) => {
+    const s = row?.studentId && typeof row.studentId === 'object' ? row.studentId : row || {};
+    const sid = String(s._id || row.studentId || '');
+    const code = String(row.barcodeId || s.barcodeId || s.rollNumber || row.rollNumber || s.email || '').trim();
+    if (!sid || !code) return;
+    setRetryingId(sid);
+    try {
+      await executeSingleScan({ code, retry: true });
     } finally {
-      scanningRef.current = false;
-      setScanning(false);
+      setRetryingId('');
       focusScanner();
     }
-  }, [batchId, loadDeposits, focusScanner]);
+  };
+
+  const handleAcceptException = async (studentObj) => {
+    const sid = String(studentObj?._id || studentObj?.studentId || studentObj?.id || '');
+    if (!sid || exceptionId === sid) return;
+    setExceptionId(sid);
+    try {
+      const { data } = await axios.post('/mobile-deposit/exception-checkin', {
+        studentId: sid,
+        batchId: batchId && batchId !== 'all' ? batchId : undefined,
+        reason: 'Phone cannot run app — Mentor approved exception'
+      });
+      const nowStr = new Date().toLocaleTimeString();
+      const entry = {
+        id: `exc-${Date.now()}-${sid}`,
+        at: nowStr,
+        status: data?.status || 'LOCKED_ACTIVE',
+        isException: true,
+        student: data?.student || { _id: sid, name: studentObj?.name || 'Student', rollNumber: studentObj?.rollNumber || '' },
+        message: data?.message || `${studentObj?.name || 'Student'} — Exception approved & Check-In started!`
+      };
+      setLastResult(entry);
+      setRecentScans((prev) => [entry, ...prev].slice(0, 25));
+      setQrFallbackDataUrl('');
+      playSuccessChime();
+      showSuccessPopup({
+        title: 'EXCEPTION APPROVED • CHECK-IN STARTED',
+        name: entry.student?.name || 'Student',
+        roll: entry.student?.rollNumber || '',
+        subtitle: 'On-Site Check-In timer started automatically!',
+        tone: 'emerald'
+      });
+      await loadDeposits(true);
+    } catch (err) {
+      const errMsg = err?.response?.data?.message || 'Unable to approve exception.';
+      setLastResult({
+        id: `exc-err-${Date.now()}`,
+        at: new Date().toLocaleTimeString(),
+        status: 'ERROR',
+        message: errMsg
+      });
+      playErrorBuzz();
+    } finally {
+      setExceptionId('');
+      focusScanner();
+    }
+  };
 
   const stopCamera = useCallback(() => {
     if (scanLoopRef.current) {
@@ -849,13 +950,13 @@ const BarcodeCheckIn = () => {
         ...data
       };
       setLastResult(entry);
-      setRecentScans((prev) => [entry, ...prev].slice(0, 20));
+      setRecentScans((prev) => [entry, ...prev].slice(0, 25));
       if (data?.status === 'LOCKED_ACTIVE') {
         playSuccessChime();
         showSuccessPopup({
           title: 'CHECK-IN ACTIVE',
           name: data.student?.name || 'Student',
-          roll: data.student?.rollNumber || code,
+          roll: data.student?.rollNumber || unlinkedCode,
           subtitle: data.message || 'Phone locked & On-Site timer running!',
           tone: 'emerald'
         });
@@ -864,7 +965,7 @@ const BarcodeCheckIn = () => {
         showSuccessPopup({
           title: 'ID SCANNED — LOCK SENT',
           name: data.student?.name || 'Student',
-          roll: data.student?.rollNumber || code,
+          roll: data.student?.rollNumber || unlinkedCode,
           subtitle: 'Waiting for phone lock confirmation to start timer…',
           tone: 'amber'
         });
@@ -873,17 +974,17 @@ const BarcodeCheckIn = () => {
         showSuccessPopup({
           title: 'WFH TODAY',
           name: data.student?.name || 'Student',
-          roll: data.student?.rollNumber || code,
+          roll: data.student?.rollNumber || unlinkedCode,
           subtitle: 'No mobile lock needed — WFH check-in unaffected.',
           tone: 'sky'
         });
       } else if (data?.status === 'QR_FALLBACK_REQUIRED') {
         playScanBeep();
         showSuccessPopup({
-          title: 'SCAN CLASSROOM QR',
+          title: 'NO APP • AWAITING EXCEPTION',
           name: data.student?.name || 'Student',
-          roll: data.student?.rollNumber || code,
-          subtitle: 'No app enrolled — scan QR to auto-confirm & start Check-In.',
+          roll: data.student?.rollNumber || unlinkedCode,
+          subtitle: 'Click "Accept Exception" to start Check-In (or scan Classroom QR).',
           tone: 'amber'
         });
       }
@@ -1032,12 +1133,37 @@ const BarcodeCheckIn = () => {
     );
   }, [grouped.locked, grouped.pending, showSuccessPopup]);
 
+  const handleRetryAllPending = async () => {
+    if (retryingAll) return;
+    const enrolledPending = grouped.pending.filter(
+      (r) => r?.deviceEnrollmentStatus && r.deviceEnrollmentStatus !== 'NOT_ENROLLED' && r?.lastTamperReason !== 'NO_APP_AWAITING_EXCEPTION'
+    );
+    if (enrolledPending.length === 0) return;
+    setRetryingAll(true);
+    try {
+      for (const row of enrolledPending) {
+        const s = getStudent(row);
+        const code = String(row.barcodeId || s.barcodeId || s.rollNumber || row.rollNumber || s.email || '').trim();
+        if (code) await executeSingleScan({ code, retry: true });
+      }
+    } finally {
+      setRetryingAll(false);
+      focusScanner();
+    }
+  };
+
   useEffect(() => {
     if (grouped.pending.length === 0) return undefined;
-    const timer = setInterval(() => {
+    const pollTimer = setInterval(() => {
       loadDeposits(true);
     }, 2000);
-    return () => clearInterval(timer);
+    const tickTimer = setInterval(() => {
+      setTickNow(Date.now());
+    }, 1000);
+    return () => {
+      clearInterval(pollTimer);
+      clearInterval(tickTimer);
+    };
   }, [grouped.pending.length, loadDeposits]);
 
   const statusCardClass = (status) => {
@@ -1157,8 +1283,14 @@ const BarcodeCheckIn = () => {
 
       {/* Scanner Input Box */}
       <form onSubmit={handleScanSubmit} className="rounded-2xl bg-slate-900 border border-emerald-500/30 p-5 shadow-xl">
-        <label className="block text-xs font-bold uppercase tracking-wider text-emerald-400 mb-2">
-          Ready to Scan Student ID Card Barcode (USB Scanner / Roll Number + Enter)
+        <label className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold uppercase tracking-wider text-emerald-400 mb-2">
+          <span>Ready to Scan Student ID Card Barcode (USB Scanner / Roll Number + Enter)</span>
+          {scanQueueCount > 0 && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-300 text-[11px] font-extrabold normal-case">
+              <Loader2 className="w-3 h-3 animate-spin" />
+              Queue: {scanQueueCount} scanning…
+            </span>
+          )}
         </label>
         <div className="flex flex-col sm:flex-row gap-3">
           <input
@@ -1281,28 +1413,42 @@ const BarcodeCheckIn = () => {
               <span className="text-[11px] font-mono opacity-80 shrink-0">{lastResult.at}</span>
             </div>
 
-            {lastResult.status === 'QR_FALLBACK_REQUIRED' && lastResult.qr?.scanUrl && (
-              <div className="pt-2 border-t border-amber-500/25 flex flex-wrap items-center gap-4">
-                {qrFallbackDataUrl && (
-                  <img
-                    src={qrFallbackDataUrl}
-                    alt="Classroom QR"
-                    className="w-36 h-36 rounded-xl bg-white p-1.5 border border-amber-400/50"
-                  />
-                )}
-                <div className="text-xs text-amber-100 space-y-1 max-w-sm">
-                  <div className="font-extrabold flex items-center gap-1.5 text-amber-300">
-                    <QrCode className="w-4 h-4" />
-                    No App Installed — Scan This QR
-                  </div>
-                  <p className="text-slate-300">
-                    Ask <b>{lastResult.student?.name}</b> to scan this QR with their phone camera and submit.
-                    Deposit &amp; On-Site Check-In will <b>auto-confirm &amp; start automatically</b> (no mentor click needed).
-                  </p>
-                  {lastResult.qr.sessionCode && (
-                    <div className="font-mono text-[11px] text-amber-300">Code: {lastResult.qr.sessionCode}</div>
+            {lastResult.status === 'QR_FALLBACK_REQUIRED' && (
+              <div className="pt-2 border-t border-amber-500/25 flex flex-wrap items-center justify-between gap-4">
+                <div className="flex flex-wrap items-center gap-4">
+                  {qrFallbackDataUrl && lastResult.qr?.scanUrl && (
+                    <img
+                      src={qrFallbackDataUrl}
+                      alt="Classroom QR"
+                      className="w-32 h-32 rounded-xl bg-white p-1.5 border border-amber-400/50"
+                    />
                   )}
+                  <div className="text-xs text-amber-100 space-y-1 max-w-sm">
+                    <div className="font-extrabold flex items-center gap-1.5 text-amber-300">
+                      <QrCode className="w-4 h-4" />
+                      No App Installed — Exception or QR
+                    </div>
+                    <p className="text-slate-300">
+                      <b>{lastResult.student?.name}</b> has been added to <b>Waiting Phone Lock</b>. Click <b>Accept Exception</b> to start their On-Site Check-In directly, or have them scan the Classroom QR.
+                    </p>
+                    {lastResult.qr?.sessionCode && (
+                      <div className="font-mono text-[11px] text-amber-300">Code: {lastResult.qr.sessionCode}</div>
+                    )}
+                  </div>
                 </div>
+                {lastResult.student?._id && (
+                  <button
+                    type="button"
+                    disabled={exceptionId === String(lastResult.student._id)}
+                    onClick={() => handleAcceptException(lastResult.student)}
+                    className="px-4 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0 shadow-lg"
+                  >
+                    {exceptionId === String(lastResult.student._id)
+                      ? <Loader2 className="w-4 h-4 animate-spin" />
+                      : <ShieldCheck className="w-4 h-4" />}
+                    Accept Exception &amp; Start Check-In
+                  </button>
+                )}
               </div>
             )}
 
@@ -1416,7 +1562,14 @@ const BarcodeCheckIn = () => {
                         : <Square className="w-4 h-4 text-slate-500" />}
                     </button>
                     <div className="min-w-0 cursor-pointer" onClick={() => toggleSelectLocked(sid)}>
-                      <div className="text-sm font-bold truncate">{s.name || 'Student'}</div>
+                      <div className="text-sm font-bold truncate flex items-center gap-1.5">
+                        <span className="truncate">{s.name || 'Student'}</span>
+                        {row.lockMode === 'MENTOR_EXCEPTION' && (
+                          <span className="px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/40 text-sky-300 text-[9px] font-black uppercase tracking-wider shrink-0">
+                            Exception
+                          </span>
+                        )}
+                      </div>
                       <div className="text-[11px] text-slate-400 font-mono truncate">{s.rollNumber || ''}</div>
                     </div>
                   </div>
@@ -1435,25 +1588,92 @@ const BarcodeCheckIn = () => {
           </div>
         </div>
 
-        {/* Column 2: Waiting for Phone Lock Confirmation */}
+        {/* Column 2: Waiting for Phone Lock Confirmation / Exception Approval */}
         <div className="rounded-2xl bg-slate-900 border border-amber-500/25 overflow-hidden flex flex-col max-h-[460px]">
-          <div className="px-4 py-3 bg-amber-500/10 border-b border-amber-500/20 flex items-center justify-between">
+          <div className="px-4 py-3 bg-amber-500/10 border-b border-amber-500/20 flex items-center justify-between gap-2">
             <span className="font-extrabold text-xs uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
               <Smartphone className="w-3.5 h-3.5" /> Waiting Phone Lock
             </span>
-            <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-xs font-extrabold">{grouped.pending.length}</span>
+            <div className="flex items-center gap-1.5">
+              {grouped.pending.filter((r) => r?.deviceEnrollmentStatus && r.deviceEnrollmentStatus !== 'NOT_ENROLLED' && r?.lastTamperReason !== 'NO_APP_AWAITING_EXCEPTION').length >= 2 && (
+                <button
+                  type="button"
+                  disabled={retryingAll}
+                  onClick={handleRetryAllPending}
+                  className="px-2 py-0.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 disabled:opacity-50 border border-amber-400/40 text-amber-200 text-[10px] font-bold inline-flex items-center gap-1"
+                >
+                  <RefreshCw className={`w-3 h-3 ${retryingAll ? 'animate-spin' : ''}`} />
+                  Retry All
+                </button>
+              )}
+              <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-xs font-extrabold">{grouped.pending.length}</span>
+            </div>
           </div>
           <div className="p-3 space-y-2 overflow-y-auto flex-1">
             {grouped.pending.length === 0 ? (
               <p className="text-xs text-slate-500 text-center py-6">No phones waiting for lock ACK.</p>
             ) : grouped.pending.map((row) => {
               const s = getStudent(row);
-              const sid = s._id || row.studentId;
+              const sid = String(s._id || row.studentId || '');
+              const isNoApp = !row.deviceEnrollmentStatus || row.deviceEnrollmentStatus === 'NOT_ENROLLED' || row.lastTamperReason === 'NO_APP_AWAITING_EXCEPTION';
+              const sinceMs = row.pendingSince ? new Date(row.pendingSince).getTime() : (row.lastSync ? new Date(row.lastSync).getTime() : 0);
+              const waitSec = sinceMs > 0 ? Math.max(0, Math.floor((tickNow - sinceMs) / 1000)) : 0;
+              const isSlow = !isNoApp && waitSec >= 15;
               return (
-                <div key={String(sid)} className="rounded-xl bg-slate-950/70 border border-amber-500/20 px-3 py-2.5 flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="text-sm font-bold truncate">{s.name || 'Student'}</div>
-                    <div className="text-[11px] text-amber-300/80 font-mono truncate">{s.rollNumber || ''} • awaiting lock…</div>
+                <div
+                  key={sid}
+                  className={`rounded-xl border px-3 py-2.5 space-y-2 ${
+                    isNoApp
+                      ? 'bg-sky-950/35 border-sky-500/35'
+                      : isSlow
+                        ? 'bg-rose-950/30 border-rose-500/35'
+                        : 'bg-slate-950/70 border-amber-500/20'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold truncate flex items-center gap-1.5">
+                        <span className="truncate">{s.name || 'Student'}</span>
+                        {isNoApp && (
+                          <span className="px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/40 text-sky-300 text-[9px] font-black uppercase tracking-wider shrink-0">
+                            No App
+                          </span>
+                        )}
+                      </div>
+                      <div className={`text-[11px] font-mono truncate ${isNoApp ? 'text-sky-300/90' : isSlow ? 'text-rose-300' : 'text-amber-300/80'}`}>
+                        {s.rollNumber || ''} • {isNoApp
+                          ? 'awaiting exception approval'
+                          : `${isSlow ? 'slow lock' : 'awaiting lock…'}${sinceMs > 0 ? ` (${waitSec}s)` : ''}`}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {!isNoApp && (
+                      <button
+                        type="button"
+                        disabled={retryingId === sid || retryingAll}
+                        onClick={() => handleRetryLock(row)}
+                        className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-50 ${
+                          isSlow
+                            ? 'bg-amber-500/25 hover:bg-amber-500/35 border-amber-400/50 text-amber-200'
+                            : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200'
+                        }`}
+                      >
+                        <RefreshCw className={`w-3 h-3 ${retryingId === sid ? 'animate-spin' : ''}`} />
+                        Retry Lock
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={exceptionId === sid}
+                      onClick={() => handleAcceptException({ _id: sid, name: s.name, rollNumber: s.rollNumber })}
+                      className="px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 disabled:opacity-50 border border-sky-400/45 text-sky-200 text-[11px] font-extrabold inline-flex items-center gap-1"
+                    >
+                      {exceptionId === sid
+                        ? <Loader2 className="w-3 h-3 animate-spin" />
+                        : <ShieldCheck className="w-3 h-3" />}
+                      Accept Exception
+                    </button>
                   </div>
                 </div>
               );

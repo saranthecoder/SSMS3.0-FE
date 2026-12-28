@@ -1305,6 +1305,9 @@ const StudentDashboard = () => {
                 : (checkInAccess?.accessType || (isSundayWfhOnly ? 'wfh' : currentAccessType));
               const showMobileHold = !isSundayWfhOnly && (sessionOnHold || checkInAccess?.mobileCollection?.checkInOnHold) && displayMode !== 'wfh';
               const showMobileBlock = !isSundayWfhOnly && Boolean(checkInAccess?.mobileCollection?.checkInBlocked);
+              // Manual Check-In & Check-Out are disabled for On-Site students (automated via ID card barcode scan / Mentor lock).
+              // WFH, Sunday Special, and Festival Special check-in logic remains strictly untouched!
+              const isManualAllowed = isSundayWfhOnly || displayMode === 'wfh';
               return (
                 <div className={`relative z-10 flex items-center justify-between mt-auto pt-3 border-t ${
                   themeColor === 'Emerald' ? 'border-emerald-400/30' : 'border-primary-400/30'
@@ -1324,26 +1327,37 @@ const StudentDashboard = () => {
                   </div>
                   <div>
                     {sessionActive ? (
-                      <button 
-                        onClick={() => endSession()} 
-                        disabled={isCheckingIn}
-                        className={`bg-rose-500 hover:bg-rose-600 text-white px-8 py-3 rounded-xl text-base font-black transition-all shadow-lg shadow-rose-500/40 flex items-center gap-2 cursor-pointer ${isCheckingIn ? 'opacity-70 cursor-not-allowed' : 'hover:shadow-xl hover:-translate-y-1 active:translate-y-0.5'}`}
-                      >
-                        {isCheckingIn ? <Loader2 size={16} className="animate-spin" /> : <Square size={16} fill="currentColor" />} 
-                        Check Out
-                      </button>
+                      isManualAllowed ? (
+                        <button 
+                          onClick={() => endSession()} 
+                          disabled={isCheckingIn}
+                          className={`bg-rose-500 hover:bg-rose-600 text-white px-8 py-3 rounded-xl text-base font-black transition-all shadow-lg shadow-rose-500/40 flex items-center gap-2 cursor-pointer ${isCheckingIn ? 'opacity-70 cursor-not-allowed' : 'hover:shadow-xl hover:-translate-y-1 active:translate-y-0.5'}`}
+                        >
+                          {isCheckingIn ? <Loader2 size={16} className="animate-spin" /> : <Square size={16} fill="currentColor" />} 
+                          Check Out
+                        </button>
+                      ) : (
+                        <button
+                          disabled
+                          title="On-Site Check-Out is automatic when your mobile is unlocked at the Mentor Desk"
+                          className="bg-white/20 text-white/90 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold flex items-center gap-2 border border-white/25 cursor-not-allowed shadow-inner"
+                        >
+                          <Lock size={14} className="text-emerald-200 shrink-0" />
+                          Auto Check-In Active
+                        </button>
+                      )
                     ) : showMobileHold ? (
                       <div className="flex flex-col items-end">
                         <span className="text-[11px] font-bold text-amber-200 mb-1.5 max-w-[260px] text-right">
-                          {sessionHoldReason || checkInAccess?.mobileCollection?.checkInHoldReason || 'Mobile released — timer stopped until mobile is submitted & confirmed again.'}
+                          {sessionHoldReason || checkInAccess?.mobileCollection?.checkInHoldReason || 'Mobile unlocked — Check-In paused until you scan your ID card at the desk.'}
                         </span>
-                        <Link
-                          to="/student/mobile-collection"
-                          className="bg-amber-400 hover:bg-amber-300 text-slate-950 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-black flex items-center gap-2 shadow-lg transition-all"
+                        <button
+                          disabled
+                          className="bg-amber-400/25 text-amber-100 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-black flex items-center gap-2 border border-amber-300/40 cursor-not-allowed shadow-inner"
                         >
                           <Smartphone size={15} />
-                          Check-In On Hold • Submit Mobile to Resume
-                        </Link>
+                          Paused • Scan ID Card to Resume
+                        </button>
                       </div>
                     ) : checkInAccess?.tempAccess?.active && checkInAccess?.tempAccess?.withoutCheckIn ? (
                       <div className="flex flex-col items-end">
@@ -1366,6 +1380,20 @@ const StudentDashboard = () => {
                         >
                           <Calendar size={16} /> 
                           On Leave
+                        </button>
+                      </div>
+                    ) : !isManualAllowed ? (
+                      <div className="flex flex-col items-end">
+                        <span className="text-[11px] font-bold text-white/80 mb-1 max-w-[260px] text-right">
+                          Manual Check-In / Check-Out disabled for On-Site.
+                        </span>
+                        <button
+                          disabled
+                          title="Scan your ID card barcode at the Mentor Desk to start Check-In automatically"
+                          className="bg-white/20 text-white/85 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-black flex items-center gap-2 border border-white/25 cursor-not-allowed shadow-inner"
+                        >
+                          <Lock size={14} className="shrink-0" />
+                          Auto via ID Card Scan
                         </button>
                       </div>
                     ) : !checkInAccess.hasAccess ? (

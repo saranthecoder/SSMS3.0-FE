@@ -103,6 +103,8 @@ const GamificationShop = () => {
   const [claimingQuestId, setClaimingQuestId] = useState('');
   const [claimingAllQuests, setClaimingAllQuests] = useState(false);
   const [buyingTicket, setBuyingTicket] = useState(false);
+  const [buyingDiamond, setBuyingDiamond] = useState(false);
+  const [diamondQty, setDiamondQty] = useState(1);
   const [achievements, setAchievements] = useState(null);
   const [achStatusFilter, setAchStatusFilter] = useState('all');
   const [achRarityFilter, setAchRarityFilter] = useState('all');
@@ -493,6 +495,82 @@ const GamificationShop = () => {
     }
   };
 
+  const handleBuyDiamond = async (qtyOverride = diamondQty) => {
+    const qty = Math.min(10, Math.max(1, Number(qtyOverride) || 1));
+    const isUserAdmin = authUser?.role === 'admin' || authUser?.role === 'mentor';
+    if (!isUserAdmin && gamificationData?.isBankFrozen) {
+      Swal.fire({
+        icon: 'warning',
+        title: 'SR Bank Account Frozen',
+        text: gamificationData?.bankFrozenReason
+          ? `Your bank account is frozen (${gamificationData.bankFrozenReason}). You cannot buy Diamonds until unfrozen.`
+          : 'Your SR Bank account is frozen by your Mentor/Admin. You cannot spend coins until unfrozen.',
+        confirmButtonColor: '#0284c7'
+      });
+      return;
+    }
+
+    const coinCost = (gamificationData?.diamondPriceCoins || 1000) * qty;
+    const xpCost = (gamificationData?.diamondPriceXP || 100) * qty;
+    const currentCoins = Number(userCoins ?? gamificationData?.coins ?? 0);
+    const currentXP = Number(gamificationData?.points ?? 0);
+
+    if (currentCoins < coinCost) {
+      Swal.fire({
+        icon: 'warning',
+        title: 'Insufficient Coins',
+        text: `You need ${coinCost.toLocaleString()} Coins (have ${currentCoins.toLocaleString()}).`,
+        confirmButtonColor: '#0ea5e9'
+      });
+      return;
+    }
+    if (currentXP < xpCost) {
+      Swal.fire({
+        icon: 'warning',
+        title: 'Insufficient XP',
+        text: `You need ${xpCost.toLocaleString()} XP (have ${currentXP.toLocaleString()}).`,
+        confirmButtonColor: '#0ea5e9'
+      });
+      return;
+    }
+
+    const confirm = await Swal.fire({
+      title: `Buy ${qty} Hint Diamond${qty > 1 ? 's' : ''}?`,
+      html: `
+        <div style="font-size:13px;line-height:1.6;">
+          <p>Spend <b style="color:#f59e0b;">${coinCost.toLocaleString()} Coins</b> + <b style="color:#38bdf8;">${xpCost.toLocaleString()} XP</b></p>
+          <p style="margin-top:6px;font-size:12px;color:#64748b;">After XP deduction, your <b>Level &amp; League</b> will recalculate automatically.</p>
+          <p style="margin-top:6px;font-size:12px;color:#0ea5e9;">Use <b>1 💎</b> in SaRu IDE to reveal 1 hidden test case (after passing ≥ 25% of hidden cases).</p>
+        </div>
+      `,
+      icon: 'question',
+      showCancelButton: true,
+      confirmButtonColor: '#0ea5e9',
+      confirmButtonText: `Buy ${qty} 💎`
+    });
+    if (!confirm.isConfirmed) return;
+
+    try {
+      setBuyingDiamond(true);
+      const { data } = await axios.post('/gamification/buy-diamond', { quantity: qty });
+      const levelNote = data?.levelChanged || data?.leagueChanged
+        ? ` Level: ${data.level} (${data.league})`
+        : '';
+      Swal.fire({
+        icon: 'success',
+        title: `💎 +${qty} Diamond${qty > 1 ? 's' : ''} Added!`,
+        text: `You now have ${data.diamonds} Diamond${data.diamonds === 1 ? '' : 's'}.${levelNote}`,
+        timer: 2600,
+        showConfirmButton: false
+      });
+      if (fetchCounts) await fetchCounts();
+    } catch (err) {
+      Swal.fire({ icon: 'error', title: 'Purchase Failed', text: err.response?.data?.message || 'Could not buy Diamond.' });
+    } finally {
+      setBuyingDiamond(false);
+    }
+  };
+
   const handleBuyChest = async (chestType, cost) => {
     const isUserAdmin = authUser?.role === 'admin' || authUser?.role === 'mentor';
     if (!isUserAdmin && gamificationData?.isBankFrozen) {
@@ -659,6 +737,67 @@ const GamificationShop = () => {
       {/* Tab Content */}
       {activeTab === 'shop' && (
         <div className="space-y-4">
+          {/* Hint Diamonds Card — Buy with 1,000 Coins + 100 XP, use in SaRu IDE */}
+          {authUser?.role !== 'admin' && authUser?.role !== 'mentor' && (() => {
+            const dCoins = gamificationData?.diamondPriceCoins || 1000;
+            const dXP = gamificationData?.diamondPriceXP || 100;
+            const ownedDiamonds = Number(gamificationData?.diamonds || 0);
+            const curCoins = Number(userCoins ?? gamificationData?.coins ?? 0);
+            const curXP = Number(gamificationData?.points ?? 0);
+            const totalCoinCost = dCoins * diamondQty;
+            const totalXPCost = dXP * diamondQty;
+            const canAfford = curCoins >= totalCoinCost && curXP >= totalXPCost && !gamificationData?.isBankFrozen;
+            return (
+              <div className="relative overflow-hidden rounded-2xl border border-cyan-400/40 bg-gradient-to-r from-slate-900 via-sky-950/90 to-indigo-950/90 p-5 text-white shadow-lg shadow-cyan-500/15">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                  <div className="flex items-start gap-3.5">
+                    <div className="w-12 h-12 rounded-2xl bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center text-2xl shrink-0">
+                      💎
+                    </div>
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-base font-extrabold text-white">Hint Diamonds</h3>
+                        <span className="px-2.5 py-0.5 rounded-full text-xs font-black bg-cyan-500/25 border border-cyan-400/50 text-cyan-200">
+                          Owned: {ownedDiamonds} 💎
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-300 mt-1">
+                        Price: <b className="text-amber-300">{dCoins.toLocaleString()} Coins</b> + <b className="text-sky-300">{dXP.toLocaleString()} XP</b> each. Use <b>1 💎</b> in <b>SaRu IDE</b> to reveal 1 hidden test case after passing ≥ 25% of hidden tests.
+                      </p>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Note: Deducting XP recalculates your Level &amp; League automatically. Submit unlocks at ≥ 50% hidden tests passed.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <div className="inline-flex rounded-xl bg-slate-950/70 border border-slate-700 p-0.5">
+                      {[1, 2, 5].map((q) => (
+                        <button
+                          key={q}
+                          type="button"
+                          onClick={() => setDiamondQty(q)}
+                          className={`px-2.5 py-1.5 rounded-lg text-xs font-extrabold transition-colors cursor-pointer ${
+                            diamondQty === q ? 'bg-cyan-500 text-slate-950' : 'text-slate-300 hover:text-white'
+                          }`}
+                        >
+                          {q}x
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={buyingDiamond || !canAfford}
+                      onClick={() => handleBuyDiamond(diamondQty)}
+                      className="px-4 py-2 rounded-xl bg-gradient-to-r from-cyan-400 to-sky-500 hover:from-cyan-300 hover:to-sky-400 disabled:opacity-45 text-slate-950 text-xs font-black shadow-lg shadow-cyan-500/25 cursor-pointer inline-flex items-center gap-1.5"
+                    >
+                      {buyingDiamond ? 'Buying…' : `Buy ${diamondQty} 💎 (${totalCoinCost.toLocaleString()} + ${totalXPCost} XP)`}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
           {/* Category Pills */}
           <div className="flex flex-wrap gap-2">
             {CATEGORIES.map(cat => (

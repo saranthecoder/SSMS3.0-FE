@@ -12,6 +12,7 @@ const LeaveRequests = () => {
   const [leaves, setLeaves] = useState([]);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState({ id: null, status: null });
+  const [bulkApproving, setBulkApproving] = useState(false);
 
   // Filter States
   const [searchTerm, setSearchTerm] = useState('');
@@ -95,6 +96,73 @@ const LeaveRequests = () => {
     return matchesSearch && matchesBatch && matchesStatus;
   });
 
+  const pendingLeaves = filteredLeaves.filter((l) => l.status === 'pending');
+
+  const handleApproveAll = async () => {
+    if (bulkApproving || pendingLeaves.length === 0) return;
+
+    const confirm = await Swal.fire({
+      title: `Approve All (${pendingLeaves.length}) Leave Requests?`,
+      html: `<p style="font-size:13px;color:#64748b;margin-bottom:8px;">This will approve all <b>${pendingLeaves.length}</b> currently visible pending request(s).</p>`,
+      input: 'textarea',
+      inputLabel: 'Shared Response Message (Optional)',
+      inputPlaceholder: 'Type an optional approval note for all students...',
+      showCancelButton: true,
+      confirmButtonText: `Approve All (${pendingLeaves.length})`,
+      confirmButtonColor: '#10b981',
+      cancelButtonText: 'Cancel'
+    });
+
+    if (!confirm.isConfirmed) return;
+
+    const adminResponse = confirm.value || '';
+    const targets = [...pendingLeaves];
+    setBulkApproving(true);
+
+    let approved = 0;
+    let failed = 0;
+
+    Swal.fire({
+      title: `Approving 0 / ${targets.length}…`,
+      html: '<div style="height:8px;width:100%;background:#e2e8f0;border-radius:999px;overflow:hidden;margin-top:8px;"><div id="bulk-leave-bar" style="height:100%;width:0%;background:#10b981;transition:width .2s;"></div></div>',
+      allowOutsideClick: false,
+      allowEscapeKey: false,
+      showConfirmButton: false
+    });
+
+    try {
+      for (let i = 0; i < targets.length; i += 1) {
+        const leave = targets[i];
+        try {
+          await axios.put(`/leaves/${leave._id}/status`, {
+            status: 'approved',
+            adminResponse
+          });
+          approved += 1;
+        } catch {
+          failed += 1;
+        }
+        const done = approved + failed;
+        const pct = Math.round((done / targets.length) * 100);
+        const titleEl = Swal.getTitle();
+        const barEl = document.getElementById('bulk-leave-bar');
+        if (titleEl) titleEl.textContent = `Approving ${done} / ${targets.length}…`;
+        if (barEl) barEl.style.width = `${pct}%`;
+      }
+
+      await fetchData();
+      Swal.fire({
+        icon: failed === 0 ? 'success' : 'warning',
+        title: failed === 0 ? 'All Approved!' : 'Bulk Approval Complete',
+        text: failed === 0
+          ? `Successfully approved ${approved} leave request(s).`
+          : `Approved ${approved} request(s), ${failed} failed.`
+      });
+    } finally {
+      setBulkApproving(false);
+    }
+  };
+
   if (loading) return <SkeletonLoader type="table" />;
 
   return (
@@ -107,6 +175,17 @@ const LeaveRequests = () => {
           </h1>
           <p className="text-sm text-slate-500 mt-1">Manage and approve student leave requests</p>
         </div>
+        {pendingLeaves.length > 0 && (
+          <button
+            type="button"
+            onClick={handleApproveAll}
+            disabled={bulkApproving}
+            className="bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 disabled:opacity-60 text-white font-bold py-2.5 px-5 rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/30 transition-all hover:-translate-y-0.5 cursor-pointer text-sm shrink-0"
+          >
+            {bulkApproving ? <Loader2 size={16} className="animate-spin" /> : <CheckCircle size={16} />}
+            Approve All ({pendingLeaves.length})
+          </button>
+        )}
       </div>
 
       {/* Filter Bar */}
