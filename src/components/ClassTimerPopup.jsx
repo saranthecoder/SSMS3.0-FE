@@ -141,6 +141,7 @@ const ClassTimerPopup = ({ user, socket }) => {
   const stoppedDismissRef = useRef(null);
   const timerRef = useRef(null);
   const mutedRef = useRef(false);
+  const lastRenderedSecRef = useRef(-1);
 
   timerRef.current = timer;
   mutedRef.current = muted;
@@ -340,8 +341,7 @@ const ClassTimerPopup = ({ user, socket }) => {
       const { data } = await axios.get('/class-timer/active', {
         _skipOutagePopup: true,
         _forceRefresh: true,
-        params: { _ts: tStart },
-        headers: { 'Cache-Control': 'no-cache' }
+        params: { _ts: tStart }
       });
       const tEnd = Date.now();
       if (typeof data?.serverNow === 'number') {
@@ -360,8 +360,21 @@ const ClassTimerPopup = ({ user, socket }) => {
   useEffect(() => {
     if (!isStudent) return undefined;
     loadActiveTimer();
-    const poll = setInterval(loadActiveTimer, 20000);
-    return () => clearInterval(poll);
+    const poll = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      loadActiveTimer();
+    }, 15000);
+    const onVisible = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        setNowMs(Date.now());
+        loadActiveTimer();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(poll);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [isStudent, loadActiveTimer]);
 
   // Socket.IO live timer sync
@@ -405,59 +418,84 @@ const ClassTimerPopup = ({ user, socket }) => {
       }
     };
 
+    const onReconnect = () => {
+      loadActiveTimer();
+    };
+
+    socket.on('connect', onReconnect);
     socket.on('class-timer:updated', onUpdated);
     socket.on('class-timer:stopped', onStopped);
     socket.on('class-timer:completed', onCompleted);
     return () => {
+      socket.off('connect', onReconnect);
       socket.off('class-timer:updated', onUpdated);
       socket.off('class-timer:stopped', onStopped);
       socket.off('class-timer:completed', onCompleted);
     };
-  }, [isStudent, socket, applyIncomingTimer, finishAndAutoHide]);
+  }, [isStudent, socket, applyIncomingTimer, finishAndAutoHide, loadActiveTimer]);
 
-  // High-precision 200ms tick + exact voice & SFX milestone announcer
+  // Optimized adaptive tick: 250ms only inside final 12s (for crisp 10..1 + Time Up voice),
+  // 1000ms otherwise; only triggers React re-render when the displayed integer second changes!
   useEffect(() => {
     if (!timer || timer.status !== 'running') return undefined;
 
-    const tick = setInterval(() => {
-      const now = Date.now();
-      setNowMs(now);
+    let cancelled = false;
+    let timeoutId = null;
 
+    const runStep = () => {
+      if (cancelled) return;
+      const now = Date.now();
       const cur = timerRef.current;
       if (!cur || cur.status !== 'running') return;
 
       const remMs = getRemainingMs(cur, now);
       const remSec = Math.max(0, Math.ceil(remMs / 1000));
 
-      if (announcedRef.current.timerId !== cur._id) return;
-      const firedSet = announcedRef.current.secs;
+      if (remSec !== lastRenderedSecRef.current) {
+        lastRenderedSecRef.current = remSec;
+        if (typeof document === 'undefined' || !document.hidden) {
+          setNowMs(now);
+        }
+      }
 
-      // Fire exact milestone matching current second
-      for (const m of TIMER_MILESTONES) {
-        if (m.sec === 0) continue;
-        if (remSec <= m.sec && remSec >= Math.max(1, m.sec - 1) && !firedSet.has(m.sec)) {
-          firedSet.add(m.sec);
-          if (!m.fast || remSec === m.sec) {
-            setLastAnnouncement(m.label);
-            clearTimeout(announcementClearRef.current);
-            announcementClearRef.current = setTimeout(() => setLastAnnouncement(''), m.fast ? 950 : 2800);
-            if (!mutedRef.current) {
-              announceTimerMilestone(m, {
-                voiceEnabled: cur.voiceEnabled !== false,
-                soundEnabled: cur.soundEnabled !== false
-              });
+      if (announcedRef.current.timerId === cur._id) {
+        const firedSet = announcedRef.current.secs;
+        for (const m of TIMER_MILESTONES) {
+          if (m.sec === 0) continue;
+          if (remSec <= m.sec && remSec >= Math.max(1, m.sec - 1) && !firedSet.has(m.sec)) {
+            firedSet.add(m.sec);
+            if (!m.fast || remSec === m.sec) {
+              setLastAnnouncement(m.label);
+              clearTimeout(announcementClearRef.current);
+              announcementClearRef.current = setTimeout(() => setLastAnnouncement(''), m.fast ? 950 : 2800);
+              if (!mutedRef.current) {
+                announceTimerMilestone(m, {
+                  voiceEnabled: cur.voiceEnabled !== false,
+                  soundEnabled: cur.soundEnabled !== false
+                });
+              }
             }
           }
         }
       }
 
       if (remMs <= 0) {
-        clearInterval(tick);
         finishAndAutoHide(cur);
+        return;
       }
-    }, 200);
 
-    return () => clearInterval(tick);
+      // Align cleanly to next tick boundary (fast inside final 12s, calm 1s otherwise)
+      const nextDelay = remSec <= 12 ? 220 : Math.max(250, (remMs % 1000) || 1000);
+      timeoutId = setTimeout(runStep, nextDelay);
+    };
+
+    lastRenderedSecRef.current = -1;
+    runStep();
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timeoutId);
+    };
   }, [timer?._id, timer?.status, finishAndAutoHide]);
 
   // Drag handlers (mouse + touch via Pointer Events)

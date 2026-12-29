@@ -137,8 +137,7 @@ const ClassTimer = () => {
       const tStart = Date.now();
       const { data } = await axios.get('/class-timer/manage', {
         _forceRefresh: true,
-        params: { _ts: tStart },
-        headers: { 'Cache-Control': 'no-cache' }
+        params: { _ts: tStart }
       });
       const tEnd = Date.now();
       if (typeof data?.serverNow === 'number') {
@@ -174,10 +173,13 @@ const ClassTimer = () => {
         loadTimers(true);
       }
     };
+    const onReconnect = () => loadTimers(true);
+    socket.on('connect', onReconnect);
     socket.on('class-timer:updated', onEvent);
     socket.on('class-timer:stopped', onEvent);
     socket.on('class-timer:completed', onEvent);
     return () => {
+      socket.off('connect', onReconnect);
       socket.off('class-timer:updated', onEvent);
       socket.off('class-timer:stopped', onEvent);
       socket.off('class-timer:completed', onEvent);
@@ -193,12 +195,18 @@ const ClassTimer = () => {
     [timers]
   );
 
-  // Smooth tick for live countdown cards; flips completed timers immediately without re-counting!
+  // Smooth 1s-aligned tick for live countdown cards; pauses repaints when tab is hidden
   useEffect(() => {
     if (activeTimers.length === 0) return undefined;
+    let lastSecKey = '';
     const id = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       const now = Date.now();
-      setNowMs(now);
+      const secKey = activeTimers.map((t) => `${t._id}:${Math.ceil(getRemainingMs(t, now) / 1000)}`).join('|');
+      if (secKey !== lastSecKey) {
+        lastSecKey = secKey;
+        setNowMs(now);
+      }
       const expiredIds = activeTimers
         .filter((t) => t.status === 'running' && getRemainingMs(t, now) <= 0)
         .map((t) => t._id);
@@ -213,7 +221,7 @@ const ClassTimer = () => {
         );
         setTimeout(() => loadTimers(true), 800);
       }
-    }, 250);
+    }, 350);
     return () => clearInterval(id);
   }, [activeTimers, loadTimers]);
 
