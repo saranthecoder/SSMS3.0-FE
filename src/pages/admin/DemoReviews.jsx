@@ -13,9 +13,29 @@ import {
   ChevronDown,
   ChevronUp,
   Loader2,
-  Users
+  Users,
+  Clock
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+
+const formatCountdown = (ms) => {
+  const totalSec = Math.max(0, Math.floor(Number(ms || 0) / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+};
+
+const withLocalDeadline = (s) => {
+  if (s.status !== 'open') return s;
+  const now = Date.now();
+  const baseRemaining =
+    typeof s.remainingMs === 'number'
+      ? Math.max(0, s.remainingMs)
+      : s.expiresAt
+        ? Math.max(0, new Date(s.expiresAt).getTime() - now)
+        : Math.max(0, new Date(s.createdAt).getTime() + 10 * 60 * 1000 - now);
+  return { ...s, _localDeadlineMs: now + baseRemaining };
+};
 
 const StarRow = ({ rating = 0, size = 14 }) => (
   <span className="inline-flex items-center gap-0.5">
@@ -46,6 +66,7 @@ const DemoReviews = () => {
   const [deletingId, setDeletingId] = useState('');
   const [expandedId, setExpandedId] = useState('');
   const [toast, setToast] = useState(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const notify = (text, ok = true) => {
     setToast({ text, ok, id: Date.now() });
@@ -76,7 +97,8 @@ const DemoReviews = () => {
       if (!silent) setLoading(true);
       const params = batchId && batchId !== 'all' ? { batchId } : {};
       const { data } = await axios.get('/demo-reviews/mentor', { params });
-      setSessions(Array.isArray(data?.sessions) ? data.sessions : []);
+      const list = Array.isArray(data?.sessions) ? data.sessions : [];
+      setSessions(list.map(withLocalDeadline));
     } catch {
       if (!silent) setSessions([]);
     } finally {
@@ -121,6 +143,30 @@ const DemoReviews = () => {
 
   const openSessions = useMemo(() => sessions.filter((s) => s.status === 'open'), [sessions]);
   const closedSessions = useMemo(() => sessions.filter((s) => s.status !== 'open'), [sessions]);
+
+  // 1-second tick for live 10-min countdown; auto-refreshes when an open session expires
+  useEffect(() => {
+    if (openSessions.length === 0) return undefined;
+    let triggered = false;
+    const timer = setInterval(() => {
+      const now = Date.now();
+      setNowMs(now);
+      const anyExpired = openSessions.some((s) => {
+        const deadline =
+          typeof s._localDeadlineMs === 'number'
+            ? s._localDeadlineMs
+            : s.expiresAt
+              ? new Date(s.expiresAt).getTime()
+              : new Date(s.createdAt).getTime() + 10 * 60 * 1000;
+        return deadline <= now;
+      });
+      if (anyExpired && !triggered) {
+        triggered = true;
+        loadSessions(true);
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [openSessions, loadSessions]);
 
   const handleLaunchReview = async (e) => {
     e.preventDefault();
@@ -181,6 +227,14 @@ const DemoReviews = () => {
     const isOpen = s.status === 'open';
     const isExpanded = expandedId === s._id || isOpen;
     const dist = s.distribution || { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+    const deadlineMs =
+      typeof s._localDeadlineMs === 'number'
+        ? s._localDeadlineMs
+        : s.expiresAt
+          ? new Date(s.expiresAt).getTime()
+          : new Date(s.createdAt).getTime() + 10 * 60 * 1000;
+    const remainingMs = isOpen ? Math.max(0, deadlineMs - nowMs) : 0;
+    const isUrgent = isOpen && remainingMs > 0 && remainingMs <= 2 * 60 * 1000;
     return (
       <div
         key={s._id}
@@ -194,9 +248,20 @@ const DemoReviews = () => {
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               {isOpen ? (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500/20 border border-rose-400/40 text-rose-300 text-[10px] font-black uppercase animate-pulse">
-                  <Radio size={10} /> Live
-                </span>
+                <>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500/20 border border-rose-400/40 text-rose-300 text-[10px] font-black uppercase animate-pulse">
+                    <Radio size={10} /> Live
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-mono font-black ${
+                      isUrgent
+                        ? 'bg-rose-500/20 border-rose-400/55 text-rose-300 animate-pulse'
+                        : 'bg-amber-500/15 border-amber-400/40 text-amber-300'
+                    }`}
+                  >
+                    <Clock size={10} /> {formatCountdown(remainingMs)} left
+                  </span>
+                </>
               ) : (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-slate-300 text-[10px] font-bold uppercase">
                   <Lock size={10} /> Closed
@@ -389,9 +454,14 @@ const DemoReviews = () => {
           <h2 className="text-sm font-extrabold text-amber-300 uppercase tracking-wider">
             Send Student Demo for Class Review
           </h2>
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 text-[10px] font-black uppercase">
-            <ShieldCheck size={11} /> 100% Anonymous
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/35 text-amber-300 text-[10px] font-black uppercase">
+              <Clock size={11} /> 10-Min Live Window
+            </span>
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 text-[10px] font-black uppercase">
+              <ShieldCheck size={11} /> 100% Anonymous
+            </span>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">

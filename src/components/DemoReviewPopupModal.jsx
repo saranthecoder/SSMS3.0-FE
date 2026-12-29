@@ -1,6 +1,35 @@
 import { useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
-import { Star, ShieldCheck, Send, X, CheckCircle2, Loader2, MessageSquareText } from 'lucide-react';
+import { Star, ShieldCheck, Send, X, CheckCircle2, Loader2, MessageSquareText, Clock } from 'lucide-react';
+
+const formatCountdown = (ms) => {
+  const totalSec = Math.max(0, Math.floor(Number(ms || 0) / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+};
+
+const getRemainingMs = (session, nowMs) => {
+  if (!session) return 0;
+  if (typeof session._localDeadlineMs === 'number') {
+    return Math.max(0, session._localDeadlineMs - nowMs);
+  }
+  if (session.expiresAt) {
+    return Math.max(0, new Date(session.expiresAt).getTime() - nowMs);
+  }
+  return 0;
+};
+
+const withLocalDeadline = (session) => {
+  const now = Date.now();
+  const baseRemaining =
+    typeof session.remainingMs === 'number'
+      ? Math.max(0, session.remainingMs)
+      : session.expiresAt
+        ? Math.max(0, new Date(session.expiresAt).getTime() - now)
+        : 10 * 60 * 1000;
+  return { ...session, _localDeadlineMs: now + baseRemaining };
+};
 
 const RATING_LABELS = {
   1: 'Needs Work',
@@ -63,6 +92,7 @@ const DemoReviewPopupModal = ({ user, socket }) => {
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [doneMsg, setDoneMsg] = useState('');
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const isStudent = user?.role === 'student';
 
@@ -71,7 +101,13 @@ const DemoReviewPopupModal = ({ user, socket }) => {
     try {
       const { data } = await axios.get('/demo-reviews/active', { _skipOutagePopup: true });
       const list = Array.isArray(data?.sessions) ? data.sessions : [];
-      setSessions(list.filter((s) => !s.alreadySubmitted));
+      const now = Date.now();
+      setSessions(
+        list
+          .filter((s) => !s.alreadySubmitted)
+          .map(withLocalDeadline)
+          .filter((s) => getRemainingMs(s, now) > 0)
+      );
     } catch {}
   }, [isStudent]);
 
@@ -80,17 +116,41 @@ const DemoReviewPopupModal = ({ user, socket }) => {
     loadActive();
   }, [isStudent, loadActive]);
 
+  // 1-second countdown tick while any session is in queue; auto-drop expired ones
   useEffect(() => {
-    if (!isStudent || !socket) return undefined;
+    if (!isStudent || sessions.length === 0) return undefined;
+    const timer = setInterval(() => {
+      const now = Date.now();
+      setNowMs(now);
+      setSessions((prev) => prev.filter((s) => getRemainingMs(s, now) > 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isStudent, sessions.length]);
+
+  useEffect(() => {
+    if (!isStudent) return undefined;
+    const onSubmittedElsewhere = (e) => {
+      const sid = e?.detail?.sessionId;
+      if (!sid) return;
+      setSessions((prev) => prev.filter((s) => s._id !== sid));
+    };
+    window.addEventListener('ssms-demo-review-submitted', onSubmittedElsewhere);
+
+    if (!socket) {
+      return () => {
+        window.removeEventListener('ssms-demo-review-submitted', onSubmittedElsewhere);
+      };
+    }
     const onOpened = (payload) => {
       if (!payload?._id) return;
       if (String(payload.presenterId) === String(user?._id)) return;
+      const item = withLocalDeadline(payload);
       setDismissedIds((prev) => {
         const next = new Set(prev);
-        next.delete(payload._id);
+        next.delete(item._id);
         return next;
       });
-      setSessions((prev) => (prev.some((s) => s._id === payload._id) ? prev : [payload, ...prev]));
+      setSessions((prev) => (prev.some((s) => s._id === item._id) ? prev : [item, ...prev]));
       setDoneMsg('');
       setErrorMsg('');
     };
@@ -101,6 +161,7 @@ const DemoReviewPopupModal = ({ user, socket }) => {
     socket.on('demo-review:opened', onOpened);
     socket.on('demo-review:closed', onClosed);
     return () => {
+      window.removeEventListener('ssms-demo-review-submitted', onSubmittedElsewhere);
       socket.off('demo-review:opened', onOpened);
       socket.off('demo-review:closed', onClosed);
     };
@@ -140,6 +201,9 @@ const DemoReviewPopupModal = ({ user, socket }) => {
         rating,
         suggestion: suggestion.trim()
       });
+      window.dispatchEvent(
+        new CustomEvent('ssms-demo-review-submitted', { detail: { sessionId: current._id } })
+      );
       setDoneMsg('Thank you! Your anonymous review was sent directly to the presenter.');
       setTimeout(() => {
         setSessions((prev) => prev.filter((s) => s._id !== current._id));
@@ -151,6 +215,11 @@ const DemoReviewPopupModal = ({ user, socket }) => {
       }, 1400);
     } catch (err) {
       setErrorMsg(err?.response?.data?.message || 'Unable to submit review. Please try again.');
+      if (err?.response?.status === 410) {
+        setTimeout(() => {
+          setSessions((prev) => prev.filter((s) => s._id !== current._id));
+        }, 1200);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -159,6 +228,9 @@ const DemoReviewPopupModal = ({ user, socket }) => {
   const handleDismiss = () => {
     setDismissedIds((prev) => new Set(prev).add(current._id));
   };
+
+  const remainingMs = getRemainingMs(current, nowMs);
+  const isUrgent = remainingMs > 0 && remainingMs <= 2 * 60 * 1000;
 
   return (
     <div className="fixed inset-0 z-[9995] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto">
@@ -174,14 +246,27 @@ const DemoReviewPopupModal = ({ user, socket }) => {
               <p className="text-[11px] text-amber-200/80 truncate">{current.topic}</p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={handleDismiss}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
-            title="Review later"
-          >
-            <X size={16} />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <span
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-mono font-black ${
+                isUrgent
+                  ? 'bg-rose-500/20 border-rose-400/55 text-rose-300 animate-pulse'
+                  : 'bg-amber-500/15 border-amber-400/40 text-amber-300'
+              }`}
+              title="10-minute review window remaining"
+            >
+              <Clock size={11} />
+              {formatCountdown(remainingMs)}
+            </span>
+            <button
+              type="button"
+              onClick={handleDismiss}
+              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+              title="Review later from your dashboard (within 10 min)"
+            >
+              <X size={16} />
+            </button>
+          </div>
         </div>
 
         <div className="p-5 space-y-3.5">

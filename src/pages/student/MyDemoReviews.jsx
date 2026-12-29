@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
 import { Star, ShieldCheck, MessageSquareText, RefreshCw, Loader2, Award } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import LiveDemoReviewWidget from '../../components/LiveDemoReviewWidget';
 
 const StarRow = ({ rating = 0, size = 14 }) => (
   <span className="inline-flex items-center gap-0.5">
@@ -16,7 +17,7 @@ const StarRow = ({ rating = 0, size = 14 }) => (
 );
 
 const MyDemoReviews = () => {
-  const { socket } = useAuth();
+  const { user, socket } = useAuth();
   const [summary, setSummary] = useState({
     totalDemos: 0,
     totalReviews: 0,
@@ -79,6 +80,9 @@ const MyDemoReviews = () => {
           Refresh
         </button>
       </div>
+
+      {/* Live 10-Min Demo Review Component (check & rate active demos) */}
+      <LiveDemoReviewWidget user={user} socket={socket} />
 
       {/* KPI Summary Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
