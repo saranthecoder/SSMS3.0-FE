@@ -6,7 +6,7 @@ import {
   LayoutDashboard, Users, BookOpen, FileText, CheckCircle,
   LogOut, Menu, X, User as UserIcon, Sun, Moon, Clock, Gamepad2, MessageCircle, Bell, BellOff, Code, Trophy, Calendar, Monitor,
   Briefcase, ChevronDown, ChevronRight, Palette, Network, ShieldCheck, ShieldAlert, Activity, Lock, UserCheck, ArrowLeftRight,
-  AlertTriangle, Share2, Building2, BarChart3, Volume2, Play, RotateCcw, Layers, Scale, ClipboardCheck, Landmark, Wrench, Smartphone, ScanLine, Maximize2, Loader2, Sliders, Star, RefreshCw, Disc3
+  AlertTriangle, Share2, Building2, BarChart3, Volume2, Play, RotateCcw, Layers, Scale, ClipboardCheck, Landmark, Wrench, Smartphone, ScanLine, Maximize2, Loader2, Sliders, Star, RefreshCw, Disc3, Timer
 } from 'lucide-react';
 import Swal from 'sweetalert2';
 import { soundManager, SOUND_PRESETS, NOTIFICATION_EVENT_TYPES } from '../utils/soundManager';
@@ -40,6 +40,7 @@ import { isSundayIST } from '../utils/taskFormatter';
 import DoubleCoinsCelebration from './DoubleCoinsCelebration';
 import ClassStudentSpinWheelModal from './ClassStudentSpinWheelModal';
 import DemoReviewPopupModal from './DemoReviewPopupModal';
+import ClassTimerPopup from './ClassTimerPopup';
 import NewYearBadge from './newyear/NewYearBadge';
 import NewYearAmbientBackdrop from './newyear/NewYearAmbientBackdrop';
 import { useNewYearTheme } from './newyear/NewYearThemeContext';
@@ -3016,6 +3017,7 @@ const Layout = () => {
         { name: 'Focus Mode Monitor', path: '/focus-mode', icon: <Maximize2 size={20} /> },
         { name: 'Class Spin Wheel', path: '#class-spin-wheel', icon: <Disc3 size={20} />, onClick: () => setClassWheelOpen(true) },
         { name: 'Demo Reviews', path: '/demo-reviews', icon: <Star size={20} /> },
+        { name: 'Class Timer', path: '/class-timer', icon: <Timer size={20} /> },
         { name: 'Attendance Tracker', path: '/attendance-tracker', icon: <Clock size={20} /> },
         { name: 'Performance Reports', path: '/performance-reports', icon: <BarChart3 size={20} /> },
         { name: 'Cluster Applications', path: '/cluster-applications', icon: <Layers size={20} />, badge: getBadge('clusterRequests', clusterRequestsCount) },
@@ -3080,6 +3082,7 @@ const Layout = () => {
         { name: 'Focus Mode Monitor', path: '/focus-mode', icon: <Maximize2 size={20} /> },
         { name: 'Class Spin Wheel', path: '#class-spin-wheel', icon: <Disc3 size={20} />, onClick: () => setClassWheelOpen(true) },
         { name: 'Demo Reviews', path: '/demo-reviews', icon: <Star size={20} /> },
+        { name: 'Class Timer', path: '/class-timer', icon: <Timer size={20} /> },
         { name: 'Attendance Tracker', path: '/attendance-tracker', icon: <Clock size={20} /> },
         { name: 'Performance Reports', path: '/performance-reports', icon: <BarChart3 size={20} /> },
         { name: 'Cluster Applications', path: '/cluster-applications', icon: <Layers size={20} />, badge: getBadge('clusterRequests', clusterRequestsCount) },
@@ -5092,6 +5095,11 @@ const Layout = () => {
       {/* Live Anonymous Demo Peer Review Popup for Students */}
       {user?.role === 'student' && (
         <DemoReviewPopupModal user={user} socket={socket} />
+      )}
+
+      {/* Live Broadcast Classroom Timer Popup (Draggable + Resizable + Voice/SFX) */}
+      {user?.role === 'student' && (
+        <ClassTimerPopup user={user} socket={socket} />
       )}
     </div>
   );

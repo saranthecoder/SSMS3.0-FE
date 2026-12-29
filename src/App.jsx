@@ -142,6 +142,7 @@ const MobileCollectionDashboard = lazyWithRetry(() => import('./pages/admin/Mobi
 const BarcodeCheckIn = lazyWithRetry(() => import('./pages/admin/BarcodeCheckIn'));
 const FocusModeMonitor = lazyWithRetry(() => import('./pages/admin/FocusModeMonitor'));
 const DemoReviews = lazyWithRetry(() => import('./pages/admin/DemoReviews'));
+const ClassTimer = lazyWithRetry(() => import('./pages/admin/ClassTimer'));
 
 // Student Pages
 const StudentDashboard = lazyWithRetry(() => import('./pages/student/StudentDashboard'));
@@ -271,6 +272,9 @@ function App() {
             } />
             <Route path="demo-reviews" element={
               <ProtectedRoute allowedRoles={['admin', 'mentor']}><DemoReviews /></ProtectedRoute>
+            } />
+            <Route path="class-timer" element={
+              <ProtectedRoute allowedRoles={['admin', 'mentor']}><ClassTimer /></ProtectedRoute>
             } />
             <Route path="activity-logs" element={
               <ProtectedRoute allowedRoles={['admin', 'mentor']}><ActivityLogs /></ProtectedRoute>

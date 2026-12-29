@@ -1,0 +1,710 @@
+import { useState, useEffect, useCallback, useRef } from 'react';
+import axios from 'axios';
+import {
+  Timer,
+  Volume2,
+  VolumeX,
+  GripHorizontal,
+  Minimize2,
+  Maximize2,
+  X,
+  Pause,
+  AlertTriangle
+} from 'lucide-react';
+import {
+  TIMER_MILESTONES,
+  TIMER_START_EVENT,
+  announceTimerMilestone,
+  unlockTimerAudio,
+  formatTimerClock
+} from '../utils/timerVoiceAnnouncer';
+
+const POS_STORAGE_KEY = 'ssms_class_timer_pos_v1';
+const WIDTH_STORAGE_KEY = 'ssms_class_timer_width_v1';
+
+const MIN_WIDTH = 210;
+const MAX_WIDTH = 620;
+const DEFAULT_WIDTH = 310;
+
+const SIZE_PRESETS = [
+  { label: 'S', width: 230, title: 'Small size' },
+  { label: 'M', width: 320, title: 'Medium size' },
+  { label: 'L', width: 450, title: 'Large size' }
+];
+
+const clamp = (val, min, max) => Math.max(min, Math.min(max, val));
+
+const loadSavedPos = () => {
+  try {
+    const raw = localStorage.getItem(POS_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (Number.isFinite(parsed?.x) && Number.isFinite(parsed?.y)) {
+      return { x: parsed.x, y: parsed.y };
+    }
+  } catch {}
+  return null;
+};
+
+const loadSavedWidth = () => {
+  try {
+    const n = Number(localStorage.getItem(WIDTH_STORAGE_KEY));
+    if (Number.isFinite(n)) return clamp(n, MIN_WIDTH, MAX_WIDTH);
+  } catch {}
+  return DEFAULT_WIDTH;
+};
+
+const withLocalDeadline = (t) => {
+  if (!t) return null;
+  const now = Date.now();
+  const remMs =
+    t.status === 'running'
+      ? Math.max(0, typeof t.remainingMs === 'number' ? t.remainingMs : (t.endsAt ? new Date(t.endsAt).getTime() - now : 0))
+      : t.status === 'paused'
+        ? Math.max(0, Number(t.remainingMsWhenPaused ?? t.remainingMs) || 0)
+        : 0;
+  return {
+    ...t,
+    _localDeadlineMs: t.status === 'running' ? now + remMs : null,
+    _frozenRemainingMs: remMs
+  };
+};
+
+const getRemainingMs = (timer, nowMs) => {
+  if (!timer) return 0;
+  if (timer.status === 'running' && typeof timer._localDeadlineMs === 'number') {
+    return Math.max(0, timer._localDeadlineMs - nowMs);
+  }
+  if (timer.status === 'paused') {
+    return Math.max(0, Number(timer._frozenRemainingMs) || 0);
+  }
+  return 0;
+};
+
+/**
+ * Floating draggable & resizable on-screen Classroom Timer Popup.
+ * Controlled live by Admin/Mentor via Socket.IO + REST sync.
+ * Announces milestones with Voice + SFX: 5m, 4m, 3m, 2m, 1m, 30s, 10s, 9..1, STOP!
+ */
+const ClassTimerPopup = ({ user, socket }) => {
+  const [timer, setTimer] = useState(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [muted, setMuted] = useState(false);
+  const [audioUnlocked, setAudioUnlocked] = useState(false);
+  const [minimized, setMinimized] = useState(false);
+  const [stoppedOverlay, setStoppedOverlay] = useState(false);
+  const [lastAnnouncement, setLastAnnouncement] = useState('');
+  const [width, setWidth] = useState(loadSavedWidth);
+  const [pos, setPos] = useState(() => {
+    const saved = loadSavedPos();
+    if (saved) return saved;
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    return { x: Math.max(16, vw - DEFAULT_WIDTH - 24), y: 84 };
+  });
+
+  const announcedRef = useRef({ timerId: '', secs: new Set(), startedIds: new Set() });
+  const dragRef = useRef(null);
+  const resizeRef = useRef(null);
+  const cardRef = useRef(null);
+  const announcementClearRef = useRef(null);
+  const stoppedDismissRef = useRef(null);
+  const timerRef = useRef(null);
+  const mutedRef = useRef(false);
+
+  timerRef.current = timer;
+  mutedRef.current = muted;
+
+  const isStudent = user?.role === 'student';
+
+  // Clamp position inside viewport safely
+  const clampPosToViewport = useCallback((nextPos, curWidth) => {
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 720;
+    const cardH = cardRef.current?.offsetHeight || 190;
+    return {
+      x: clamp(nextPos.x, 8, Math.max(8, vw - Math.min(curWidth, vw - 16) - 8)),
+      y: clamp(nextPos.y, 8, Math.max(8, vh - Math.min(cardH, vh - 16) - 8))
+    };
+  }, []);
+
+  // Automatically unlock Web Audio API on first interaction anywhere
+  useEffect(() => {
+    const unlock = () => {
+      if (unlockTimerAudio()) {
+        setAudioUnlocked(true);
+      }
+    };
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('keydown', unlock, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, []);
+
+  // Keep popup inside viewport on window resize
+  useEffect(() => {
+    const onResize = () => {
+      setPos((p) => clampPosToViewport(p, width));
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [clampPosToViewport, width]);
+
+  const applyIncomingTimer = useCallback((raw, { isLiveLaunch = false } = {}) => {
+    if (!raw || !raw._id) return;
+    const next = withLocalDeadline(raw);
+    const remMs = getRemainingMs(next, Date.now());
+    const remSec = Math.ceil(remMs / 1000);
+
+    // If new timer OR extended past previously fired milestones, reset announced set smartly
+    const prevState = announcedRef.current;
+    const isBrandNewTimer = prevState.timerId !== next._id;
+    if (isBrandNewTimer) {
+      const prePassed = new Set();
+      // Do NOT spam milestones that already passed before student opened this timer
+      for (const m of TIMER_MILESTONES) {
+        if (m.sec > remSec + 1 && next.status === 'running') {
+          prePassed.add(m.sec);
+        }
+      }
+      announcedRef.current = {
+        timerId: next._id,
+        secs: prePassed,
+        startedIds: prevState.startedIds || new Set()
+      };
+      setMuted(false); // Always unmute cleanly for a brand-new admin timer
+      setMinimized(false);
+
+      // Announce "SaRu Timer Started" once for freshly launched running timers
+      const totalMs = Math.max(0, (Number(next.durationSeconds) || 0) * 1000);
+      const elapsedSinceStartMs = totalMs > 0 ? totalMs - remMs : 99999;
+      const isJustStarted = isLiveLaunch || elapsedSinceStartMs <= 8000;
+      if (
+        next.status === 'running' &&
+        isJustStarted &&
+        !announcedRef.current.startedIds.has(next._id)
+      ) {
+        announcedRef.current.startedIds.add(next._id);
+        setLastAnnouncement(TIMER_START_EVENT.label);
+        clearTimeout(announcementClearRef.current);
+        announcementClearRef.current = setTimeout(() => setLastAnnouncement(''), 3200);
+        announceTimerMilestone(TIMER_START_EVENT, {
+          voiceEnabled: next.voiceEnabled !== false,
+          soundEnabled: next.soundEnabled !== false
+        });
+      }
+    } else {
+      // Remove any milestones that are now back in the future (e.g., admin added +5 min!)
+      for (const firedSec of Array.from(prevState.secs)) {
+        if (firedSec < remSec - 1) {
+          prevState.secs.delete(firedSec);
+        }
+      }
+    }
+
+    clearTimeout(stoppedDismissRef.current);
+    setStoppedOverlay(false);
+    setTimer(next);
+    setNowMs(Date.now());
+  }, []);
+
+  const loadActiveTimer = useCallback(async () => {
+    if (!isStudent) return;
+    try {
+      const { data } = await axios.get('/class-timer/active', { _skipOutagePopup: true });
+      const list = Array.isArray(data?.timers) ? data.timers : [];
+      if (list.length > 0) {
+        applyIncomingTimer(list[0]);
+      } else {
+        setTimer((prev) => (prev && prev.status === 'completed' ? prev : null));
+      }
+    } catch {}
+  }, [isStudent, applyIncomingTimer]);
+
+  useEffect(() => {
+    if (!isStudent) return undefined;
+    loadActiveTimer();
+    const poll = setInterval(loadActiveTimer, 45000);
+    return () => clearInterval(poll);
+  }, [isStudent, loadActiveTimer]);
+
+  // Socket.IO live timer sync
+  useEffect(() => {
+    if (!isStudent || !socket) return undefined;
+
+    const onUpdated = (payload) => {
+      if (!payload?._id) return;
+      if (payload.status === 'stopped') {
+        clearTimeout(stoppedDismissRef.current);
+        setStoppedOverlay(false);
+        setTimer((prev) => (prev?._id === payload._id ? null : prev));
+        return;
+      }
+      applyIncomingTimer(payload, { isLiveLaunch: payload.status === 'running' && announcedRef.current.timerId !== payload._id });
+    };
+
+    const onStopped = (payload) => {
+      if (!payload?._id) return;
+      clearTimeout(stoppedDismissRef.current);
+      setStoppedOverlay(false);
+      setTimer((prev) => (prev?._id === payload._id ? null : prev));
+    };
+
+    const onCompleted = (payload) => {
+      if (!payload?._id) return;
+      const cur = timerRef.current;
+      if (cur && cur._id === payload._id) {
+        // Trigger STOP milestone if not yet spoken locally
+        if (!announcedRef.current.secs.has(0)) {
+          announcedRef.current.secs.add(0);
+          const stopM = TIMER_MILESTONES.find((m) => m.sec === 0);
+          setLastAnnouncement(stopM.label);
+          if (!mutedRef.current) {
+            announceTimerMilestone(stopM, {
+              voiceEnabled: cur.voiceEnabled !== false,
+              soundEnabled: cur.soundEnabled !== false
+            });
+          }
+        }
+        setTimer({ ...cur, status: 'completed', _frozenRemainingMs: 0, _localDeadlineMs: null });
+        setStoppedOverlay(true);
+        setMinimized(false);
+        clearTimeout(stoppedDismissRef.current);
+        stoppedDismissRef.current = setTimeout(() => {
+          setStoppedOverlay(false);
+          setTimer((prev) => (prev?._id === cur._id ? null : prev));
+        }, 2800);
+      }
+    };
+
+    socket.on('class-timer:updated', onUpdated);
+    socket.on('class-timer:stopped', onStopped);
+    socket.on('class-timer:completed', onCompleted);
+    return () => {
+      socket.off('class-timer:updated', onUpdated);
+      socket.off('class-timer:stopped', onStopped);
+      socket.off('class-timer:completed', onCompleted);
+    };
+  }, [isStudent, socket, applyIncomingTimer]);
+
+  // High-precision 200ms tick + exact voice & SFX milestone announcer
+  useEffect(() => {
+    if (!timer || timer.status !== 'running') return undefined;
+
+    const tick = setInterval(() => {
+      const now = Date.now();
+      setNowMs(now);
+
+      const cur = timerRef.current;
+      if (!cur || cur.status !== 'running') return;
+
+      const remMs = getRemainingMs(cur, now);
+      const remSec = Math.max(0, Math.ceil(remMs / 1000));
+
+      if (announcedRef.current.timerId !== cur._id) return;
+      const firedSet = announcedRef.current.secs;
+
+      // Fire exact milestone matching current second
+      for (const m of TIMER_MILESTONES) {
+        if (m.sec === 0) continue; // handled below when remMs <= 0
+        if (remSec <= m.sec && remSec >= Math.max(1, m.sec - 1) && !firedSet.has(m.sec)) {
+          firedSet.add(m.sec);
+          // For fast 9..1 ticks require exact second so voice never lags; for >=10s allow 1s jitter grace
+          if (!m.fast || remSec === m.sec) {
+            setLastAnnouncement(m.label);
+            clearTimeout(announcementClearRef.current);
+            announcementClearRef.current = setTimeout(() => setLastAnnouncement(''), m.fast ? 950 : 2800);
+            if (!mutedRef.current) {
+              announceTimerMilestone(m, {
+                voiceEnabled: cur.voiceEnabled !== false,
+                soundEnabled: cur.soundEnabled !== false
+              });
+            }
+          }
+        }
+      }
+
+      // Timer reached ZERO → announce "Time up!" and auto-disappear
+      if (remMs <= 0) {
+        clearInterval(tick);
+        if (!firedSet.has(0)) {
+          firedSet.add(0);
+          const endM = TIMER_MILESTONES.find((m) => m.sec === 0);
+          setLastAnnouncement(endM.label);
+          if (!mutedRef.current) {
+            announceTimerMilestone(endM, {
+              voiceEnabled: cur.voiceEnabled !== false,
+              soundEnabled: cur.soundEnabled !== false
+            });
+          }
+        }
+        setTimer((prev) =>
+          prev && prev._id === cur._id
+            ? { ...prev, status: 'completed', _frozenRemainingMs: 0, _localDeadlineMs: null }
+            : prev
+        );
+        setStoppedOverlay(true);
+        setMinimized(false);
+        clearTimeout(stoppedDismissRef.current);
+        stoppedDismissRef.current = setTimeout(() => {
+          setStoppedOverlay(false);
+          setTimer((prev) => (prev?._id === cur._id ? null : prev));
+        }, 2800);
+      }
+    }, 200);
+
+    return () => {
+      clearInterval(tick);
+      clearTimeout(announcementClearRef.current);
+    };
+  }, [timer?._id, timer?.status]);
+
+  // Drag handlers (mouse + touch via Pointer Events)
+  const onDragStart = (e) => {
+    if (e.button && e.button !== 0) return;
+    if (e.target.closest('button')) return;
+    e.preventDefault();
+    dragRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      originX: pos.x,
+      originY: pos.y
+    };
+    const onMove = (ev) => {
+      if (!dragRef.current) return;
+      const dx = ev.clientX - dragRef.current.startX;
+      const dy = ev.clientY - dragRef.current.startY;
+      setPos(clampPosToViewport({ x: dragRef.current.originX + dx, y: dragRef.current.originY + dy }, width));
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      if (dragRef.current) {
+        dragRef.current = null;
+        setPos((latest) => {
+          try { localStorage.setItem(POS_STORAGE_KEY, JSON.stringify(latest)); } catch {}
+          return latest;
+        });
+      }
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  // Resize handle (bottom-right corner)
+  const onResizeStart = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    resizeRef.current = {
+      startX: e.clientX,
+      startWidth: width
+    };
+    const onMove = (ev) => {
+      if (!resizeRef.current) return;
+      const nextW = clamp(resizeRef.current.startWidth + (ev.clientX - resizeRef.current.startX), MIN_WIDTH, MAX_WIDTH);
+      setWidth(nextW);
+      setPos((p) => clampPosToViewport(p, nextW));
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      if (resizeRef.current) {
+        resizeRef.current = null;
+        setWidth((latestW) => {
+          try { localStorage.setItem(WIDTH_STORAGE_KEY, String(Math.round(latestW))); } catch {}
+          return latestW;
+        });
+      }
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const applySizePreset = (nextW) => {
+    const clamped = clamp(nextW, MIN_WIDTH, MAX_WIDTH);
+    setWidth(clamped);
+    setPos((p) => {
+      const nextP = clampPosToViewport(p, clamped);
+      try {
+        localStorage.setItem(WIDTH_STORAGE_KEY, String(clamped));
+        localStorage.setItem(POS_STORAGE_KEY, JSON.stringify(nextP));
+      } catch {}
+      return nextP;
+    });
+  };
+
+  if (!isStudent || !timer) return null;
+
+  const remainingMs = getRemainingMs(timer, nowMs);
+  const remainingSec = Math.max(0, Math.ceil(remainingMs / 1000));
+  const totalMs = Math.max(1000, (Number(timer.durationSeconds) || 1) * 1000);
+  const progressPct = clamp(remainingMs / totalMs, 0, 1);
+
+  const isCompleted = timer.status === 'completed' || stoppedOverlay;
+  const isPaused = timer.status === 'paused';
+  const isFinalTen = !isCompleted && !isPaused && remainingSec > 0 && remainingSec <= 10;
+  const isFinalMin = !isCompleted && !isPaused && remainingSec > 10 && remainingSec <= 60;
+  const isFiveMin = !isCompleted && !isPaused && remainingSec > 60 && remainingSec <= 300;
+
+  // Color theme by urgency
+  const theme = isCompleted
+    ? {
+        border: 'border-rose-400 shadow-[0_0_45px_rgba(244,63,94,0.65)]',
+        ring: '#fb7185',
+        clock: 'text-rose-300',
+        pill: 'bg-rose-500/25 border-rose-400 text-rose-200'
+      }
+    : isFinalTen
+      ? {
+          border: 'border-rose-500/90 shadow-[0_0_38px_rgba(244,63,94,0.5)]',
+          ring: '#f43f5e',
+          clock: 'text-rose-300',
+          pill: 'bg-rose-500/25 border-rose-400/60 text-rose-200'
+        }
+      : isFinalMin
+        ? {
+            border: 'border-orange-400/80 shadow-[0_0_30px_rgba(251,146,60,0.4)]',
+            ring: '#fb923c',
+            clock: 'text-orange-300',
+            pill: 'bg-orange-500/20 border-orange-400/50 text-orange-200'
+          }
+        : isFiveMin
+          ? {
+              border: 'border-amber-400/70 shadow-[0_0_26px_rgba(251,191,36,0.3)]',
+              ring: '#fbbf24',
+              clock: 'text-amber-300',
+              pill: 'bg-amber-500/20 border-amber-400/45 text-amber-200'
+            }
+          : isPaused
+            ? {
+                border: 'border-indigo-400/65 shadow-[0_0_24px_rgba(129,140,248,0.3)]',
+                ring: '#818cf8',
+                clock: 'text-indigo-200',
+                pill: 'bg-indigo-500/20 border-indigo-400/45 text-indigo-200'
+              }
+            : {
+                border: 'border-emerald-400/60 shadow-[0_18px_45px_rgba(0,0,0,0.65)]',
+                ring: '#34d399',
+                clock: 'text-emerald-200',
+                pill: 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200'
+              };
+
+  // Proportional sizing based on user-adjusted width
+  const scale = width / DEFAULT_WIDTH;
+  const clockFontPx = Math.round(clamp(44 * scale, 28, 92));
+  const titleFontPx = Math.round(clamp(12 * scale, 10, 18));
+  const radius = 54;
+  const circumference = 2 * Math.PI * radius;
+  const strokeOffset = circumference * (1 - progressPct);
+
+  // Minimized pill view (still draggable!)
+  if (minimized && !isCompleted) {
+    return (
+      <div
+        ref={cardRef}
+        onPointerDown={onDragStart}
+        style={{ left: `${pos.x}px`, top: `${pos.y}px` }}
+        className={`fixed z-[9990] select-none touch-none cursor-grab active:cursor-grabbing rounded-full bg-slate-950/95 backdrop-blur-xl border-2 px-3.5 py-2 flex items-center gap-2.5 text-white ${theme.border}`}
+      >
+        <Timer size={15} className={theme.clock} />
+        <span className={`font-mono font-black text-base tabular-nums ${theme.clock}`}>
+          {formatTimerClock(remainingMs)}
+        </span>
+        {isPaused && <span className="text-[10px] font-black uppercase text-indigo-300">Paused</span>}
+        <button
+          type="button"
+          onClick={() => setMinimized(false)}
+          className="p-1 rounded-full bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+          title="Expand timer"
+        >
+          <Maximize2 size={12} />
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      ref={cardRef}
+      style={{ left: `${pos.x}px`, top: `${pos.y}px`, width: `${width}px` }}
+      className={`fixed z-[9990] select-none rounded-3xl bg-slate-950/92 backdrop-blur-2xl border-2 overflow-hidden text-white transition-shadow ${theme.border} ${
+        isFinalTen || isCompleted ? 'animate-pulse' : ''
+      }`}
+    >
+      {/* Draggable Header Bar */}
+      <div
+        onPointerDown={onDragStart}
+        className="px-3 py-2 bg-white/6 border-b border-white/10 flex items-center justify-between gap-1.5 cursor-grab active:cursor-grabbing touch-none"
+        title="Drag to move timer anywhere on screen"
+      >
+        <div className="flex items-center gap-1.5 min-w-0">
+          <GripHorizontal size={14} className="text-slate-400 shrink-0" />
+          <span
+            style={{ fontSize: `${titleFontPx}px` }}
+            className="font-black tracking-tight truncate text-white"
+          >
+            {timer.title || 'Class Timer'}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          {/* Quick Size Presets */}
+          <div className="hidden sm:flex items-center bg-black/40 rounded-lg p-0.5 border border-white/10">
+            {SIZE_PRESETS.map((p) => {
+              const active = Math.abs(width - p.width) < 35;
+              return (
+                <button
+                  key={p.label}
+                  type="button"
+                  onClick={() => applySizePreset(p.width)}
+                  title={p.title}
+                  className={`px-1.5 py-0.5 rounded text-[9px] font-black cursor-pointer transition-colors ${
+                    active ? 'bg-amber-400 text-slate-950' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {p.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              unlockTimerAudio();
+              setAudioUnlocked(true);
+              setMuted((m) => !m);
+            }}
+            className="p-1 rounded-lg bg-white/8 hover:bg-white/15 text-slate-200 cursor-pointer"
+            title={muted ? 'Unmute voice & sound' : 'Mute voice & sound'}
+          >
+            {muted ? <VolumeX size={13} className="text-rose-400" /> : <Volume2 size={13} className="text-emerald-400" />}
+          </button>
+
+          {!isCompleted ? (
+            <button
+              type="button"
+              onClick={() => setMinimized(true)}
+              className="p-1 rounded-lg bg-white/8 hover:bg-white/15 text-slate-300 cursor-pointer"
+              title="Minimize to pill"
+            >
+              <Minimize2 size={13} />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setStoppedOverlay(false);
+                setTimer(null);
+              }}
+              className="p-1 rounded-lg bg-rose-500/25 hover:bg-rose-500/40 text-rose-200 cursor-pointer"
+              title="Dismiss"
+            >
+              <X size={13} />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Main Countdown Body */}
+      <div className="p-4 flex flex-col items-center justify-center relative">
+        {/* Status / Announcement Pill */}
+        {(lastAnnouncement || isPaused || isCompleted) && (
+          <div
+            className={`mb-2 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[10px] font-black uppercase tracking-wider ${theme.pill}`}
+          >
+            {isPaused && <Pause size={10} />}
+            {isCompleted && <AlertTriangle size={10} />}
+            {isCompleted ? 'TIME UP!' : isPaused ? 'PAUSED BY ADMIN' : lastAnnouncement}
+          </div>
+        )}
+
+        {/* SVG Progress Ring + Clock */}
+        <div
+          className="relative flex items-center justify-center"
+          style={{
+            width: `${Math.round(clamp(width * 0.62, 130, 320))}px`,
+            height: `${Math.round(clamp(width * 0.62, 130, 320))}px`
+          }}
+        >
+          <svg className="w-full h-full -rotate-90" viewBox="0 0 128 128">
+            <circle
+              cx="64"
+              cy="64"
+              r={radius}
+              fill="none"
+              stroke="rgba(255,255,255,0.08)"
+              strokeWidth="8"
+            />
+            <circle
+              cx="64"
+              cy="64"
+              r={radius}
+              fill="none"
+              stroke={theme.ring}
+              strokeWidth="8"
+              strokeLinecap="round"
+              strokeDasharray={circumference}
+              strokeDashoffset={strokeOffset}
+              style={{ transition: 'stroke-dashoffset 0.2s linear, stroke 0.25s ease' }}
+            />
+          </svg>
+          <div className="absolute inset-0 flex flex-col items-center justify-center">
+            <span
+              style={{ fontSize: `${clockFontPx}px`, lineHeight: 1 }}
+              className={`font-mono font-black tabular-nums tracking-tight ${theme.clock}`}
+            >
+              {isCompleted ? '00:00' : formatTimerClock(remainingMs)}
+            </span>
+            {isCompleted && (
+              <span className="mt-1 text-[11px] font-black uppercase tracking-widest text-rose-300">
+                TIME UP!
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Enable Audio Hint if not yet interacted */}
+        {!audioUnlocked && !muted && (timer.voiceEnabled || timer.soundEnabled) && !isCompleted && (
+          <button
+            type="button"
+            onClick={() => {
+              unlockTimerAudio();
+              setAudioUnlocked(true);
+            }}
+            className="mt-2 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-amber-200 text-[10px] font-bold cursor-pointer"
+          >
+            <Volume2 size={11} /> Tap to enable voice &amp; sound
+          </button>
+        )}
+
+        {isCompleted && (
+          <button
+            type="button"
+            onClick={() => {
+              setStoppedOverlay(false);
+              setTimer(null);
+            }}
+            className="mt-3 px-4 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black cursor-pointer"
+          >
+            Close Timer
+          </button>
+        )}
+
+        {/* Bottom-Right Resize Grip Handle */}
+        <div
+          onPointerDown={onResizeStart}
+          title="Drag corner to resize timer"
+          className="absolute bottom-1 right-1 w-5 h-5 flex items-end justify-end p-1 cursor-nwse-resize touch-none text-slate-500 hover:text-amber-300"
+        >
+          <svg width="11" height="11" viewBox="0 0 11 11" fill="none">
+            <path d="M10 1L1 10M10 5L5 10M10 9L9 10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+          </svg>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default ClassTimerPopup;
