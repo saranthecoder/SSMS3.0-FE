@@ -37,6 +37,43 @@ const withLocalDeadline = (s) => {
   return { ...s, _localDeadlineMs: now + baseRemaining };
 };
 
+const buildDistribution = (reviews = [], field = 'rating') => {
+  const dist = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+  let count = 0;
+  for (const r of reviews) {
+    const val = Math.round(Number(r?.[field]) || 0);
+    if (val >= 1 && val <= 5) {
+      dist[val] += 1;
+      count += 1;
+    }
+  }
+  return { dist, count };
+};
+
+const DistributionCard = ({ title, avg, dist, count, barClass, textClass, borderClass }) => (
+  <div className={`rounded-xl bg-slate-900/90 border ${borderClass} p-3 space-y-1.5`}>
+    <div className="flex items-center justify-between gap-2">
+      <p className="text-[10px] font-black uppercase tracking-wider text-slate-300">{title}</p>
+      <span className={`text-xs font-black ${textClass}`}>
+        {count > 0 && avg > 0 ? `${avg.toFixed(1)}/5` : '—'}
+      </span>
+    </div>
+    {[5, 4, 3, 2, 1].map((star) => {
+      const c = dist?.[star] || 0;
+      const pct = count > 0 ? Math.round((c / count) * 100) : 0;
+      return (
+        <div key={star} className="flex items-center gap-2 text-[11px]">
+          <span className={`w-6 font-bold ${textClass}`}>{star}★</span>
+          <div className="flex-1 h-1.5 rounded-full bg-slate-800 overflow-hidden">
+            <div className={`h-full rounded-full transition-all ${barClass}`} style={{ width: `${pct}%` }} />
+          </div>
+          <span className="w-6 text-right font-mono text-[10px] text-slate-400">{c}</span>
+        </div>
+      );
+    })}
+  </div>
+);
+
 const StarRow = ({ rating = 0, size = 14 }) => (
   <span className="inline-flex items-center gap-0.5">
     {[1, 2, 3, 4, 5].map((n) => (
@@ -320,70 +357,77 @@ const DemoReviews = () => {
         </div>
 
         {isExpanded && (
-          <div className="px-5 py-4 bg-slate-950/60 border-t border-slate-800/80 grid grid-cols-1 lg:grid-cols-12 gap-4">
-            {/* Star breakdown + Category Averages */}
-            <div className="lg:col-span-4 space-y-3">
-              <div className="grid grid-cols-3 gap-1.5">
-                <div className="rounded-xl bg-slate-900 border border-slate-800 px-2 py-2 text-center">
-                  <div className="text-[9px] font-bold uppercase text-slate-400">Comm</div>
-                  <div className="text-sm font-black text-sky-300">
-                    {s.avgCommunication > 0 ? `${s.avgCommunication.toFixed(1)}/5` : '—'}
-                  </div>
+          <div className="px-5 py-4 bg-slate-950/60 border-t border-slate-800/80 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+            {/* Separate Distributions: Communication, Understanding, Overall */}
+            {(() => {
+              const reviews = Array.isArray(s.reviews) ? s.reviews : [];
+              const commBuilt = buildDistribution(reviews, 'communication');
+              const undBuilt = buildDistribution(reviews, 'understanding');
+              const commDist = s.communicationDistribution || commBuilt.dist;
+              const commCount = Object.values(commDist).reduce((a, b) => a + b, 0);
+              const undDist = s.understandingDistribution || undBuilt.dist;
+              const undCount = Object.values(undDist).reduce((a, b) => a + b, 0);
+              const overallCount = Object.values(dist).reduce((a, b) => a + b, 0) || s.totalReviews || 0;
+              return (
+                <div className="lg:col-span-4 space-y-2.5">
+                  <DistributionCard
+                    title="Communication"
+                    avg={Number(s.avgCommunication) || 0}
+                    dist={commDist}
+                    count={commCount}
+                    barClass="bg-gradient-to-r from-sky-500 to-cyan-300"
+                    textClass="text-sky-300"
+                    borderClass="border-sky-500/25"
+                  />
+                  <DistributionCard
+                    title="Understanding"
+                    avg={Number(s.avgUnderstanding) || 0}
+                    dist={undDist}
+                    count={undCount}
+                    barClass="bg-gradient-to-r from-violet-500 to-fuchsia-300"
+                    textClass="text-violet-300"
+                    borderClass="border-violet-500/25"
+                  />
+                  <DistributionCard
+                    title="Overall Rating"
+                    avg={Number(s.avgRating) || 0}
+                    dist={dist}
+                    count={overallCount}
+                    barClass="bg-gradient-to-r from-amber-500 to-yellow-300"
+                    textClass="text-amber-300"
+                    borderClass="border-amber-500/35"
+                  />
                 </div>
-                <div className="rounded-xl bg-slate-900 border border-slate-800 px-2 py-2 text-center">
-                  <div className="text-[9px] font-bold uppercase text-slate-400">Underst.</div>
-                  <div className="text-sm font-black text-violet-300">
-                    {s.avgUnderstanding > 0 ? `${s.avgUnderstanding.toFixed(1)}/5` : '—'}
-                  </div>
-                </div>
-                <div className="rounded-xl bg-slate-900 border border-amber-500/30 px-2 py-2 text-center">
-                  <div className="text-[9px] font-bold uppercase text-amber-300/80">Overall</div>
-                  <div className="text-sm font-black text-amber-300">
-                    {s.totalReviews > 0 ? `${s.avgRating.toFixed(1)}/5` : '—'}
-                  </div>
-                </div>
-              </div>
+              );
+            })()}
 
-              <div className="space-y-1.5">
-                <p className="text-[10px] font-black uppercase tracking-wider text-slate-400 mb-1">Overall Distribution</p>
-                {[5, 4, 3, 2, 1].map((star) => {
-                  const count = dist[star] || 0;
-                  const pct = s.totalReviews > 0 ? Math.round((count / s.totalReviews) * 100) : 0;
-                  return (
-                    <div key={star} className="flex items-center gap-2 text-xs">
-                      <span className="w-7 font-bold text-amber-300">{star}★</span>
-                      <div className="flex-1 h-2 rounded-full bg-slate-800 overflow-hidden">
-                        <div className="h-full bg-gradient-to-r from-amber-500 to-yellow-300 rounded-full" style={{ width: `${pct}%` }} />
-                      </div>
-                      <span className="w-8 text-right font-mono text-[11px] text-slate-400">{count}</span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Strictly Anonymous Suggestions */}
+            {/* Strictly Anonymous Suggestions with Internal Scroller */}
             <div className="lg:col-span-8">
-              <p className="text-[10px] font-black uppercase tracking-wider text-slate-400 mb-2 flex items-center gap-1.5">
-                <ShieldCheck size={12} className="text-emerald-400" />
-                Anonymous Class Feedback ({s.reviews.length})
-              </p>
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <p className="text-[10px] font-black uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                  <ShieldCheck size={12} className="text-emerald-400" />
+                  Anonymous Class Feedback ({s.reviews.length})
+                </p>
+                {s.reviews.length > 4 && (
+                  <span className="text-[10px] font-semibold text-slate-500">Scroll to view all</span>
+                )}
+              </div>
               {s.reviews.length === 0 ? (
                 <p className="text-xs text-slate-500 py-4">Waiting for classmates to submit anonymous ratings &amp; suggestions…</p>
               ) : (
-                <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                <div className="space-y-2 max-h-[395px] overflow-y-auto pr-1.5">
                   {s.reviews.map((r, idx) => (
                     <div key={r._id || idx} className="rounded-xl bg-slate-900 border border-slate-800 px-3.5 py-2.5 space-y-1.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-2 text-[10px] font-extrabold">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-extrabold">
                           {r.communication >= 1 && (
                             <span className="px-2 py-0.5 rounded bg-sky-500/15 border border-sky-400/30 text-sky-300">
-                              Comm: {r.communication}/5
+                              Communication: {r.communication}/5
                             </span>
                           )}
                           {r.understanding >= 1 && (
                             <span className="px-2 py-0.5 rounded bg-violet-500/15 border border-violet-400/30 text-violet-300">
-                              Underst.: {r.understanding}/5
+                              Understanding: {r.understanding}/5
                             </span>
                           )}
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/15 border border-amber-400/35 text-amber-300">
