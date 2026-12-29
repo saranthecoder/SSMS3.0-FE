@@ -39,6 +39,7 @@ import { resolveMediaUrl, handleMediaImgError } from '../utils/mediaUrl';
 import { isSundayIST } from '../utils/taskFormatter';
 import DoubleCoinsCelebration from './DoubleCoinsCelebration';
 import ClassStudentSpinWheelModal from './ClassStudentSpinWheelModal';
+import DemoReviewPopupModal from './DemoReviewPopupModal';
 import NewYearBadge from './newyear/NewYearBadge';
 import NewYearAmbientBackdrop from './newyear/NewYearAmbientBackdrop';
 import { useNewYearTheme } from './newyear/NewYearThemeContext';
@@ -3014,6 +3015,7 @@ const Layout = () => {
         { name: 'Barcode Check-In', path: '/barcode-checkin', icon: <ScanLine size={20} /> },
         { name: 'Focus Mode Monitor', path: '/focus-mode', icon: <Maximize2 size={20} /> },
         { name: 'Class Spin Wheel', path: '#class-spin-wheel', icon: <Disc3 size={20} />, onClick: () => setClassWheelOpen(true) },
+        { name: 'Demo Reviews', path: '/demo-reviews', icon: <Star size={20} /> },
         { name: 'Attendance Tracker', path: '/attendance-tracker', icon: <Clock size={20} /> },
         { name: 'Performance Reports', path: '/performance-reports', icon: <BarChart3 size={20} /> },
         { name: 'Cluster Applications', path: '/cluster-applications', icon: <Layers size={20} />, badge: getBadge('clusterRequests', clusterRequestsCount) },
@@ -3077,6 +3079,7 @@ const Layout = () => {
         { name: 'Barcode Check-In', path: '/barcode-checkin', icon: <ScanLine size={20} /> },
         { name: 'Focus Mode Monitor', path: '/focus-mode', icon: <Maximize2 size={20} /> },
         { name: 'Class Spin Wheel', path: '#class-spin-wheel', icon: <Disc3 size={20} />, onClick: () => setClassWheelOpen(true) },
+        { name: 'Demo Reviews', path: '/demo-reviews', icon: <Star size={20} /> },
         { name: 'Attendance Tracker', path: '/attendance-tracker', icon: <Clock size={20} /> },
         { name: 'Performance Reports', path: '/performance-reports', icon: <BarChart3 size={20} /> },
         { name: 'Cluster Applications', path: '/cluster-applications', icon: <Layers size={20} />, badge: getBadge('clusterRequests', clusterRequestsCount) },
@@ -3124,6 +3127,7 @@ const Layout = () => {
         { name: 'Mock Drives', path: '/student/grades?tab=mockDrives', icon: <Briefcase size={20} /> },
         { name: 'Leaderboard', path: '/student/leaderboard', icon: <Trophy size={20} /> },
         { name: 'Cluster Leaderboard', path: '/student/cluster-leaderboard', icon: <Layers size={20} /> },
+        { name: 'My Demo Feedback', path: '/student/demo-reviews', icon: <Star size={20} /> },
         { name: 'Attendance Tracker', path: '/attendance-tracker', icon: <Clock size={20} /> },
       ]
     },
@@ -5083,6 +5087,11 @@ const Layout = () => {
           currentUserId={user?._id}
           session={liveClassWheelSession}
         />
+      )}
+
+      {/* Live Anonymous Demo Peer Review Popup for Students */}
+      {user?.role === 'student' && (
+        <DemoReviewPopupModal user={user} socket={socket} />
       )}
     </div>
   );

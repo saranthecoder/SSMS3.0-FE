@@ -141,6 +141,7 @@ const SRBankPage = lazyWithRetry(() => import('./pages/SRBankPage'));
 const MobileCollectionDashboard = lazyWithRetry(() => import('./pages/admin/MobileCollectionDashboard'));
 const BarcodeCheckIn = lazyWithRetry(() => import('./pages/admin/BarcodeCheckIn'));
 const FocusModeMonitor = lazyWithRetry(() => import('./pages/admin/FocusModeMonitor'));
+const DemoReviews = lazyWithRetry(() => import('./pages/admin/DemoReviews'));
 
 // Student Pages
 const StudentDashboard = lazyWithRetry(() => import('./pages/student/StudentDashboard'));
@@ -150,6 +151,7 @@ const MyBatches = lazyWithRetry(() => import('./pages/student/MyBatches'));
 const MyTasks = lazyWithRetry(() => import('./pages/student/MyTasks'));
 const MyGrades = lazyWithRetry(() => import('./pages/student/MyGrades'));
 const MyAttendance = lazyWithRetry(() => import('./pages/student/MyAttendance'));
+const MyDemoReviews = lazyWithRetry(() => import('./pages/student/MyDemoReviews'));
 const UserProfile = lazyWithRetry(() => import('./pages/student/UserProfile'));
 const StudentSetup = lazyWithRetry(() => import('./pages/student/StudentSetup'));
 const StudentLeaderboard = lazyWithRetry(() => import('./pages/student/StudentLeaderboard'));
@@ -267,6 +269,9 @@ function App() {
             <Route path="focus-mode" element={
               <ProtectedRoute allowedRoles={['admin', 'mentor']}><FocusModeMonitor /></ProtectedRoute>
             } />
+            <Route path="demo-reviews" element={
+              <ProtectedRoute allowedRoles={['admin', 'mentor']}><DemoReviews /></ProtectedRoute>
+            } />
             <Route path="activity-logs" element={
               <ProtectedRoute allowedRoles={['admin', 'mentor']}><ActivityLogs /></ProtectedRoute>
             } />
@@ -335,6 +340,9 @@ function App() {
             } />
             <Route path="student/bank" element={
               <ProtectedRoute allowedRoles={['student']}><SRBankPage forcedMode="student" /></ProtectedRoute>
+            } />
+            <Route path="student/demo-reviews" element={
+              <ProtectedRoute allowedRoles={['student']}><MyDemoReviews /></ProtectedRoute>
             } />
             <Route path="mentor-treasury" element={
               <ProtectedRoute allowedRoles={['admin', 'mentor']}><SRBankPage forcedMode="treasury" /></ProtectedRoute>
