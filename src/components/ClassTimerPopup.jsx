@@ -602,7 +602,7 @@ const ClassTimerPopup = ({ user, socket }) => {
         ref={cardRef}
         onPointerDown={onDragStart}
         style={{ left: `${pos.x}px`, top: `${pos.y}px` }}
-        className={`fixed z-[9990] select-none touch-none cursor-grab active:cursor-grabbing rounded-full bg-slate-950/95 backdrop-blur-xl border-2 px-3.5 py-2 flex items-center gap-2.5 text-white ${theme.border}`}
+        className={`fixed z-[10020] select-none touch-none cursor-grab active:cursor-grabbing rounded-full bg-slate-950/95 backdrop-blur-xl border-2 px-3.5 py-2 flex items-center gap-2.5 text-white ${theme.border}`}
       >
         <Timer size={15} className={theme.clock} />
         <span className={`font-mono font-black text-base tabular-nums ${theme.clock}`}>
@@ -625,7 +625,7 @@ const ClassTimerPopup = ({ user, socket }) => {
     <div
       ref={cardRef}
       style={{ left: `${pos.x}px`, top: `${pos.y}px`, width: `${width}px` }}
-      className={`fixed z-[9990] select-none rounded-3xl bg-slate-950/92 backdrop-blur-2xl border-2 overflow-hidden text-white transition-shadow ${theme.border} ${
+      className={`fixed z-[10020] select-none rounded-3xl bg-slate-950/92 backdrop-blur-2xl border-2 overflow-hidden text-white transition-shadow ${theme.border} ${
         isFinalTen || isCompleted ? 'animate-pulse' : ''
       }`}
     >

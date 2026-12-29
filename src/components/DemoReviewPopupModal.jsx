@@ -233,7 +233,7 @@ const DemoReviewPopupModal = ({ user, socket }) => {
   const isUrgent = remainingMs > 0 && remainingMs <= 2 * 60 * 1000;
 
   return (
-    <div className="fixed inset-0 z-[9995] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto">
+    <div className="fixed inset-0 z-[10010] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto">
       <div className="w-full max-w-md my-auto rounded-3xl bg-gradient-to-br from-slate-900 via-indigo-950/90 to-slate-950 border border-amber-400/45 shadow-[0_25px_70px_rgba(0,0,0,0.85)] overflow-hidden text-white">
         {/* Top bar */}
         <div className="px-5 py-3.5 bg-amber-500/12 border-b border-amber-400/25 flex items-center justify-between gap-2">

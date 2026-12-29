@@ -410,7 +410,7 @@ const ClassStudentSpinWheelModal = ({
   // Minimized floating pill for both Admin/Mentor (host) and Students
   if (minimized) {
     return (
-      <div className="fixed bottom-5 right-5 z-[9998] flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-gradient-to-r from-indigo-600 via-purple-600 to-fuchsia-600 text-white font-black text-xs shadow-2xl border border-white/25">
+      <div className="fixed bottom-5 right-5 z-[9996] flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-gradient-to-r from-indigo-600 via-purple-600 to-fuchsia-600 text-white font-black text-xs shadow-2xl border border-white/25">
         <button
           type="button"
           onClick={() => setMinimized(false)}
@@ -442,7 +442,7 @@ const ClassStudentSpinWheelModal = ({
 
   return (
     <div
-      className="fixed inset-0 z-[9998] flex items-center justify-center bg-slate-950/85 backdrop-blur-md p-3 sm:p-5 overflow-y-auto"
+      className="fixed inset-0 z-[9995] flex items-center justify-center bg-slate-950/85 backdrop-blur-md p-3 sm:p-5 overflow-y-auto"
       onClick={isHost ? undefined : undefined}
     >
       <div className="relative w-full max-w-5xl my-auto bg-gradient-to-br from-slate-900 via-indigo-950/95 to-slate-950 rounded-[2rem] border border-indigo-400/35 shadow-[0_30px_90px_-15px_rgba(0,0,0,0.9),0_0_55px_-18px_rgba(99,102,241,0.5)] p-4 sm:p-6 overflow-hidden">
