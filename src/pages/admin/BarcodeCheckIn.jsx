@@ -106,19 +106,35 @@ const BarcodeCheckIn = () => {
   const [showManualModal, setShowManualModal] = useState(false);
   const [manualSearch, setManualSearch] = useState('');
   const [manualReason, setManualReason] = useState('Manual On-Site Check-In (No Mobile / ID Card)');
+  const [selectedManualIds, setSelectedManualIds] = useState([]);
+  const [manualBulkProgress, setManualBulkProgress] = useState(null);
+  const manualCancelRef = useRef(false);
   const [tickNow, setTickNow] = useState(() => Date.now());
   const [showLinkedModal, setShowLinkedModal] = useState(false);
   const [successOverlay, setSuccessOverlay] = useState(null); // { title, name, roll, subtitle, tone }
   const overlayTimerRef = useRef(null);
+  const lastPopupByStudentRef = useRef(new Map()); // sid -> { kind, ts } for strict 60s anti-spam cooldown
   const inputRef = useRef(null);
   const pinInputRef = useRef(null);
 
-  const showSuccessPopup = useCallback(({ title, name = '', roll = '', subtitle = '', tone = 'emerald' }) => {
+  const showSuccessPopup = useCallback(({ title, name = '', roll = '', subtitle = '', tone = 'emerald', studentId = '', kind = '', cooldownMs = 60000 }) => {
+    const dedupeKey = studentId ? `${studentId}:${kind || title}` : '';
+    if (dedupeKey) {
+      const nowMs = Date.now();
+      const prevTs = lastPopupByStudentRef.current.get(dedupeKey) || 0;
+      if (nowMs - prevTs < cooldownMs) return false;
+      lastPopupByStudentRef.current.set(dedupeKey, nowMs);
+      if (lastPopupByStudentRef.current.size > 500) {
+        const firstKey = lastPopupByStudentRef.current.keys().next().value;
+        if (firstKey) lastPopupByStudentRef.current.delete(firstKey);
+      }
+    }
     if (overlayTimerRef.current) clearTimeout(overlayTimerRef.current);
     setSuccessOverlay({ title, name, roll, subtitle, tone, id: Date.now() });
     overlayTimerRef.current = setTimeout(() => {
       setSuccessOverlay(null);
     }, 2600);
+    return true;
   }, []);
 
   useEffect(() => () => {
@@ -155,7 +171,8 @@ const BarcodeCheckIn = () => {
     loadDepositsInFlightRef.current = true;
     try {
       if (!silent) setLoading(true);
-      const params = batchId && batchId !== 'all' ? { batchId } : {};
+      // light=1 skips heavy logs populate & profileImage payloads for fast check-in board refreshes
+      const params = batchId && batchId !== 'all' ? { batchId, light: 1 } : { light: 1 };
       const { data } = await axios.get('/mobile-deposit/all', { params });
       const rows = Array.isArray(data?.deposits)
         ? data.deposits
@@ -221,18 +238,15 @@ const BarcodeCheckIn = () => {
           }
           return prev;
         });
+        let newlyConfirmedStudent = null;
         setRecentScans((prev) =>
           prev.map((item) => {
             if (String(item.student?._id || '') !== targetSid) return item;
             if (payload.depositStatus === 'DEPOSITED' && payload.action === 'LOCKED_CONFIRMED') {
-              playSuccessChime();
-              showSuccessPopup({
-                title: 'PHONE LOCKED • CHECK-IN ACTIVE',
-                name: item.student?.name || 'Student',
-                roll: item.student?.rollNumber || '',
-                subtitle: 'Mobile confirmed locked & On-Site timer started!',
-                tone: 'emerald'
-              });
+              // Only record transition if this scan wasn't already LOCKED_ACTIVE
+              if (item.status !== 'LOCKED_ACTIVE' && !newlyConfirmedStudent) {
+                newlyConfirmedStudent = item.student || { _id: targetSid, name: 'Student', rollNumber: '' };
+              }
               return {
                 ...item,
                 status: 'LOCKED_ACTIVE',
@@ -259,6 +273,20 @@ const BarcodeCheckIn = () => {
             return item;
           })
         );
+        // Side effects strictly OUTSIDE state updater + guarded by 60s per-student cooldown!
+        if (newlyConfirmedStudent) {
+          const shown = showSuccessPopup({
+            title: 'PHONE LOCKED • CHECK-IN ACTIVE',
+            name: newlyConfirmedStudent.name || 'Student',
+            roll: newlyConfirmedStudent.rollNumber || '',
+            subtitle: 'Mobile confirmed locked & On-Site timer started!',
+            tone: 'emerald',
+            studentId: targetSid,
+            kind: 'LOCKED_ACTIVE',
+            cooldownMs: 60000
+          });
+          if (shown) playSuccessChime();
+        }
       }
       loadDeposits(true);
     };
@@ -441,6 +469,38 @@ const BarcodeCheckIn = () => {
       setLastResult(entry);
       setRecentScans((prev) => [entry, ...prev].slice(0, 25));
       setQrFallbackDataUrl('');
+
+      // Optimistic instant move into Locked & Check-In Active (zero wait for board refresh!)
+      setDeposits((prev) => {
+        let found = false;
+        const next = prev.map((row) => {
+          const rSid = String((row?.studentId && row.studentId._id) || row?.studentId || '');
+          if (rSid !== sid) return row;
+          found = true;
+          return {
+            ...row,
+            depositStatus: 'DEPOSITED',
+            isKioskLocked: true,
+            lockMode: 'MENTOR_EXCEPTION',
+            pendingSince: null,
+            lastTamperReason: '',
+            depositTime: new Date().toISOString()
+          };
+        });
+        if (!found) {
+          next.unshift({
+            studentId: sid,
+            name: entry.student?.name || 'Student',
+            rollNumber: entry.student?.rollNumber || '',
+            depositStatus: 'DEPOSITED',
+            isKioskLocked: true,
+            lockMode: 'MENTOR_EXCEPTION',
+            depositTime: new Date().toISOString()
+          });
+        }
+        return next;
+      });
+
       playSuccessChime();
       showSuccessPopup({
         title: isManual ? 'MANUAL CHECK-IN STARTED' : 'EXCEPTION APPROVED • CHECK-IN STARTED',
@@ -449,7 +509,7 @@ const BarcodeCheckIn = () => {
         subtitle: 'On-Site Check-In timer started automatically (No Mobile / ID required)!',
         tone: 'emerald'
       });
-      await loadDeposits(true);
+      loadDeposits(true);
     } catch (err) {
       const errMsg = err?.response?.data?.message || 'Unable to start manual check-in.';
       setLastResult({
@@ -463,6 +523,144 @@ const BarcodeCheckIn = () => {
       setExceptionId('');
       focusScanner();
     }
+  };
+
+  const toggleManualStudent = (sid) => {
+    const id = String(sid);
+    setSelectedManualIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const handleBulkManualCheckIn = async (eligibleStudents) => {
+    const targets = (eligibleStudents || []).filter((st) => selectedManualIds.includes(String(st._id)));
+    if (targets.length === 0 || manualBulkProgress?.running) return;
+    const resolvedReason = manualReason.trim() || 'Manual On-Site Check-In (No Mobile / ID Card)';
+    manualCancelRef.current = false;
+    let okCount = 0;
+    let wfhCount = 0;
+    let failCount = 0;
+    const succeededIds = new Set();
+
+    setManualBulkProgress({
+      done: 0,
+      total: targets.length,
+      currentName: targets[0]?.name || '',
+      okCount: 0,
+      wfhCount: 0,
+      failCount: 0,
+      running: true,
+      stopped: false,
+      items: []
+    });
+
+    let completedCount = 0;
+    let nextIdx = 0;
+    const CONCURRENCY = Math.min(3, targets.length);
+
+    const worker = async () => {
+      while (true) {
+        if (manualCancelRef.current) break;
+        const myIdx = nextIdx;
+        nextIdx += 1;
+        if (myIdx >= targets.length) break;
+
+        const st = targets[myIdx];
+        const sid = String(st._id);
+        setManualBulkProgress((prev) => (prev ? { ...prev, currentName: st.name || 'Student' } : prev));
+
+        let itemStatus = 'ok';
+        let note = 'Check-In started';
+        try {
+          const { data } = await axios.post('/mobile-deposit/exception-checkin', {
+            studentId: sid,
+            batchId: batchId && batchId !== 'all' ? batchId : undefined,
+            reason: resolvedReason
+          });
+          if (data?.status === 'WFH_EXEMPT') {
+            itemStatus = 'wfh';
+            note = 'WFH exempt';
+            wfhCount += 1;
+          } else {
+            okCount += 1;
+            succeededIds.add(sid);
+            // Optimistic row move so cards flip active immediately as each student finishes
+            setDeposits((prev) => {
+              let found = false;
+              const next = prev.map((row) => {
+                const rSid = String((row?.studentId && row.studentId._id) || row?.studentId || '');
+                if (rSid !== sid) return row;
+                found = true;
+                return {
+                  ...row,
+                  depositStatus: 'DEPOSITED',
+                  isKioskLocked: true,
+                  lockMode: 'MENTOR_EXCEPTION',
+                  pendingSince: null,
+                  lastTamperReason: '',
+                  depositTime: new Date().toISOString()
+                };
+              });
+              if (!found) {
+                next.unshift({
+                  studentId: sid,
+                  name: st.name || 'Student',
+                  rollNumber: st.rollNumber || '',
+                  depositStatus: 'DEPOSITED',
+                  isKioskLocked: true,
+                  lockMode: 'MENTOR_EXCEPTION',
+                  depositTime: new Date().toISOString()
+                });
+              }
+              return next;
+            });
+          }
+          const entry = {
+            id: `bulk-exc-${Date.now()}-${sid}`,
+            at: new Date().toLocaleTimeString(),
+            status: data?.status || 'LOCKED_ACTIVE',
+            isException: itemStatus === 'ok',
+            student: data?.student || { _id: sid, name: st.name, rollNumber: st.rollNumber || '' },
+            message: data?.message || `${st.name} — Manual On-Site Check-In started!`
+          };
+          setRecentScans((prev) => [entry, ...prev].slice(0, 25));
+        } catch (err) {
+          itemStatus = 'error';
+          note = err?.response?.data?.message || 'Failed';
+          failCount += 1;
+        }
+
+        completedCount += 1;
+        const doneNow = completedCount;
+        const okNow = okCount;
+        const wfhNow = wfhCount;
+        const failNow = failCount;
+        setManualBulkProgress((prev) => (prev ? {
+          ...prev,
+          done: doneNow,
+          okCount: okNow,
+          wfhCount: wfhNow,
+          failCount: failNow,
+          items: [{ id: sid, name: st.name, roll: st.rollNumber || '', status: itemStatus, note }, ...prev.items]
+        } : prev));
+      }
+    };
+
+    await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
+    const wasStopped = manualCancelRef.current;
+
+    setManualBulkProgress((prev) => (prev ? { ...prev, running: false, stopped: wasStopped } : prev));
+    setSelectedManualIds((prev) => prev.filter((id) => !succeededIds.has(id)));
+    if (okCount > 0) {
+      playSuccessChime();
+      showSuccessPopup({
+        title: `MANUAL CHECK-IN (${okCount}/${targets.length})`,
+        name: okCount === 1 ? (targets[0]?.name || 'Student') : `${okCount} students checked in`,
+        subtitle: wfhCount > 0 ? `${wfhCount} WFH student(s) skipped safely.` : 'On-Site Check-In timers started!',
+        tone: 'emerald'
+      });
+    } else if (failCount > 0) {
+      playErrorBuzz();
+    }
+    loadDeposits(true);
   };
 
   const stopCamera = useCallback(() => {
@@ -1051,7 +1249,8 @@ const BarcodeCheckIn = () => {
     for (const row of deposits) {
       const st = row?.depositStatus || 'NOT_DEPOSITED';
       const isLocked = Boolean(row?.isKioskLocked);
-      if ((st === 'DEPOSITED' || st === 'PENDING_LOCK') && isLocked) locked.push(row);
+      // STRICT: PENDING_LOCK stays in WAITING PHONE LOCK until server confirms depositStatus === 'DEPOSITED'
+      if (st === 'DEPOSITED' && isLocked) locked.push(row);
       else if (st === 'PENDING_LOCK') pending.push(row);
       else if (st === 'RELEASED' || st === 'PENDING_RELEASE' || st === 'EMERGENCY_UNLOCKED' || (st === 'DEPOSITED' && !isLocked)) {
         pausedOrBreak.push(row);
@@ -1085,14 +1284,17 @@ const BarcodeCheckIn = () => {
       if (!sid) continue;
       lockedMap.set(sid, s);
       if (prevSet.has(sid)) {
-        playSuccessChime();
-        showSuccessPopup({
+        const shown = showSuccessPopup({
           title: 'PHONE LOCKED • CHECK-IN ACTIVE',
           name: s.name || 'Student',
           roll: s.rollNumber || '',
           subtitle: 'Mobile confirmed locked & On-Site timer started!',
-          tone: 'emerald'
+          tone: 'emerald',
+          studentId: sid,
+          kind: 'LOCKED_ACTIVE',
+          cooldownMs: 60000
         });
+        if (shown) playSuccessChime();
       }
     }
 
@@ -1174,10 +1376,10 @@ const BarcodeCheckIn = () => {
   useEffect(() => {
     if (grouped.pending.length === 0) return undefined;
     const pollTimer = setInterval(() => {
-      loadDeposits(true);
-    }, 2000);
+      if (!document.hidden) loadDeposits(true);
+    }, 3000);
     const tickTimer = setInterval(() => {
-      setTickNow(Date.now());
+      if (!document.hidden) setTickNow(Date.now());
     }, 1000);
     return () => {
       clearInterval(pollTimer);
@@ -1199,11 +1401,17 @@ const BarcodeCheckIn = () => {
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 p-4 md:p-6 space-y-5" onClick={focusScanner}>
-      {/* On-Screen Scan Success Overlay */}
+      {/* On-Screen Scan Success Overlay (Click to dismiss • 60s anti-spam cooldown per student) */}
       {successOverlay && (
-        <div className="pointer-events-none fixed inset-x-0 top-16 z-50 flex justify-center px-4">
+        <div className="fixed inset-x-0 top-16 z-50 flex justify-center px-4 pointer-events-none">
           <div
-            className={`max-w-lg w-full rounded-2xl border-2 px-6 py-5 shadow-2xl backdrop-blur-md text-center animate-bounce ${
+            onClick={() => {
+              if (overlayTimerRef.current) clearTimeout(overlayTimerRef.current);
+              setSuccessOverlay(null);
+            }}
+            data-no-refocus="true"
+            title="Click to dismiss"
+            className={`pointer-events-auto cursor-pointer max-w-lg w-full rounded-2xl border-2 px-6 py-5 shadow-2xl backdrop-blur-md text-center animate-bounce ${
               successOverlay.tone === 'emerald'
                 ? 'bg-emerald-950/95 border-emerald-400 text-emerald-100 shadow-emerald-500/30'
                 : successOverlay.tone === 'sky'
@@ -1263,7 +1471,13 @@ const BarcodeCheckIn = () => {
           </select>
           <button
             type="button"
-            onClick={() => { loadBatchStudents(); setManualSearch(''); setShowManualModal(true); }}
+            onClick={() => {
+              loadBatchStudents();
+              setManualSearch('');
+              setSelectedManualIds([]);
+              setManualBulkProgress(null);
+              setShowManualModal(true);
+            }}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600/90 hover:bg-emerald-500 border border-emerald-400/50 text-xs font-extrabold text-white shadow-sm transition-colors cursor-pointer"
             title="Give manual On-Site Check-In without mobile deposit or ID card scan"
           >
@@ -1563,7 +1777,12 @@ const BarcodeCheckIn = () => {
             );
           })()}
           <div className="p-3 space-y-2 overflow-y-auto flex-1">
-            {grouped.locked.length === 0 ? (
+            {loading && grouped.locked.length === 0 ? (
+              <div className="flex flex-col items-center justify-center gap-2 py-8 text-emerald-300/80">
+                <Loader2 className="w-5 h-5 animate-spin" />
+                <span className="text-[11px] font-semibold text-slate-400">Loading active check-ins…</span>
+              </div>
+            ) : grouped.locked.length === 0 ? (
               <p className="text-xs text-slate-500 text-center py-6">No confirmed locked phones yet.</p>
             ) : grouped.locked.map((row) => {
               const s = getStudent(row);
@@ -1638,7 +1857,12 @@ const BarcodeCheckIn = () => {
             </div>
           </div>
           <div className="p-3 space-y-2 overflow-y-auto flex-1">
-            {grouped.pending.length === 0 ? (
+            {loading && grouped.pending.length === 0 ? (
+              <div className="flex flex-col items-center justify-center gap-2 py-8 text-amber-300/80">
+                <Loader2 className="w-5 h-5 animate-spin" />
+                <span className="text-[11px] font-semibold text-slate-400">Checking pending locks…</span>
+              </div>
+            ) : grouped.pending.length === 0 ? (
               <p className="text-xs text-slate-500 text-center py-6">No phones waiting for lock ACK.</p>
             ) : grouped.pending.map((row) => {
               const s = getStudent(row);
@@ -2037,7 +2261,7 @@ const BarcodeCheckIn = () => {
         </div>
       )}
 
-      {/* Manual On-Site Check-In Modal (No Mobile / No ID Card Scan Required) */}
+      {/* Manual On-Site Check-In Modal (Multi-Select • No Mobile / No ID Card Scan Required) */}
       {showManualModal && (() => {
         const activeIdSet = new Set(grouped.locked.map((r) => String(getStudent(r)._id || r.studentId)));
         const q = manualSearch.trim().toLowerCase();
@@ -2049,14 +2273,36 @@ const BarcodeCheckIn = () => {
             String(st.email || '').toLowerCase().includes(q)
           );
         });
+        const eligibleFiltered = filteredManualStudents.filter((st) => !activeIdSet.has(String(st._id)));
+        const eligibleIds = eligibleFiltered.map((st) => String(st._id));
+        const selectedEligibleCount = eligibleIds.filter((id) => selectedManualIds.includes(id)).length;
+        const allEligibleSelected = eligibleIds.length > 0 && selectedEligibleCount === eligibleIds.length;
+        const isBulkRunning = Boolean(manualBulkProgress?.running);
+
+        const closeManualModal = () => {
+          if (isBulkRunning) return;
+          setShowManualModal(false);
+          setSelectedManualIds([]);
+          setManualBulkProgress(null);
+          focusScanner();
+        };
+
+        const toggleSelectAllFiltered = () => {
+          if (allEligibleSelected) {
+            setSelectedManualIds((prev) => prev.filter((id) => !eligibleIds.includes(id)));
+          } else {
+            setSelectedManualIds((prev) => Array.from(new Set([...prev, ...eligibleIds])));
+          }
+        };
+
         return (
           <div
             className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
             data-no-refocus="true"
-            onClick={() => { setShowManualModal(false); focusScanner(); }}
+            onClick={closeManualModal}
           >
             <div
-              className="bg-slate-900 border border-emerald-500/40 rounded-2xl w-full max-w-lg max-h-[82vh] flex flex-col shadow-2xl overflow-hidden"
+              className="bg-slate-900 border border-emerald-500/40 rounded-2xl w-full max-w-lg max-h-[85vh] flex flex-col shadow-2xl overflow-hidden"
               data-no-refocus="true"
               onClick={(e) => e.stopPropagation()}
             >
@@ -2067,13 +2313,14 @@ const BarcodeCheckIn = () => {
                   </div>
                   <div>
                     <h3 className="text-sm font-extrabold text-white">Manual On-Site Check-In</h3>
-                    <p className="text-[11px] text-emerald-200/80">Grant Check-In without mobile deposit or ID card scan (WFH students unaffected)</p>
+                    <p className="text-[11px] text-emerald-200/80">Select one or multiple students (WFH students unaffected)</p>
                   </div>
                 </div>
                 <button
                   type="button"
-                  onClick={() => { setShowManualModal(false); focusScanner(); }}
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+                  disabled={isBulkRunning}
+                  onClick={closeManualModal}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -2084,6 +2331,10 @@ const BarcodeCheckIn = () => {
                   <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="text"
+                    name="manual_checkin_student_filter"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    spellCheck={false}
                     autoFocus
                     value={manualSearch}
                     onChange={(e) => setManualSearch(e.target.value)}
@@ -2093,11 +2344,92 @@ const BarcodeCheckIn = () => {
                 </div>
                 <input
                   type="text"
+                  name="manual_checkin_reason"
+                  autoComplete="off"
                   value={manualReason}
                   onChange={(e) => setManualReason(e.target.value)}
                   placeholder="Reason (e.g., Forgot ID card / No mobile brought)"
                   className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-[11px] text-slate-200 placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
                 />
+
+                {/* Multi-select toolbar */}
+                {eligibleIds.length > 0 && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      disabled={isBulkRunning}
+                      onClick={toggleSelectAllFiltered}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-bold text-slate-200 disabled:opacity-50 cursor-pointer"
+                    >
+                      {allEligibleSelected
+                        ? <CheckSquare className="w-3.5 h-3.5 text-emerald-400" />
+                        : <Square className="w-3.5 h-3.5 text-slate-400" />}
+                      {allEligibleSelected
+                        ? `Deselect All (${eligibleIds.length})`
+                        : `Select All (${eligibleIds.length})`}
+                    </button>
+
+                    {selectedManualIds.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={isBulkRunning}
+                        onClick={() => handleBulkManualCheckIn(batchStudents)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-[11px] font-extrabold shadow-sm cursor-pointer"
+                      >
+                        {isBulkRunning
+                          ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          : <UserCheck className="w-3.5 h-3.5" />}
+                        Check In Selected ({selectedManualIds.length})
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* Live student-by-student progress loader */}
+                {manualBulkProgress && (
+                  <div className="rounded-xl bg-slate-900 border border-emerald-500/30 p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="font-bold text-emerald-300 truncate">
+                        {manualBulkProgress.running
+                          ? `Checking in: ${manualBulkProgress.currentName}…`
+                          : manualBulkProgress.stopped
+                            ? 'Stopped by mentor'
+                            : 'Completed'}
+                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="font-mono font-bold text-slate-200">
+                          {manualBulkProgress.done}/{manualBulkProgress.total}
+                        </span>
+                        {manualBulkProgress.running && (
+                          <button
+                            type="button"
+                            onClick={() => { manualCancelRef.current = true; }}
+                            className="px-2 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-200 text-[10px] font-extrabold cursor-pointer"
+                          >
+                            Stop
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-emerald-500 to-teal-400 transition-all duration-300"
+                        style={{
+                          width: `${manualBulkProgress.total > 0 ? Math.round((manualBulkProgress.done / manualBulkProgress.total) * 100) : 0}%`
+                        }}
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3 text-[10px] font-bold">
+                      <span className="text-emerald-300">Checked in: {manualBulkProgress.okCount}</span>
+                      {manualBulkProgress.wfhCount > 0 && (
+                        <span className="text-sky-300">WFH skipped: {manualBulkProgress.wfhCount}</span>
+                      )}
+                      {manualBulkProgress.failCount > 0 && (
+                        <span className="text-rose-300">Failed: {manualBulkProgress.failCount}</span>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="p-4 overflow-y-auto space-y-2 flex-1">
@@ -2108,16 +2440,43 @@ const BarcodeCheckIn = () => {
                 ) : filteredManualStudents.map((st) => {
                   const sid = String(st._id);
                   const isActiveNow = activeIdSet.has(sid);
+                  const isChecked = selectedManualIds.includes(sid);
                   const isBusy = exceptionId === sid;
                   return (
                     <div
                       key={sid}
-                      className="flex items-center justify-between rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 gap-3"
+                      onClick={() => {
+                        if (!isActiveNow && !isBulkRunning) toggleManualStudent(sid);
+                      }}
+                      className={`flex items-center justify-between rounded-xl border px-3.5 py-2.5 gap-3 transition-colors ${
+                        isActiveNow
+                          ? 'bg-slate-950/60 border-slate-800/80'
+                          : isChecked
+                            ? 'bg-emerald-500/12 border-emerald-400/50 cursor-pointer'
+                            : 'bg-slate-950 border-slate-800 hover:border-slate-700 cursor-pointer'
+                      }`}
                     >
-                      <div className="min-w-0">
-                        <div className="text-xs font-bold text-white truncate">{st.name}</div>
-                        <div className="text-[11px] text-slate-400 font-mono truncate">
-                          {st.rollNumber || st.email}
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {isActiveNow ? (
+                          <span className="w-4 h-4 shrink-0" />
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={isBulkRunning}
+                            onClick={(e) => { e.stopPropagation(); toggleManualStudent(sid); }}
+                            className="shrink-0 text-slate-400 hover:text-emerald-300 cursor-pointer disabled:opacity-40"
+                            aria-label={`Select ${st.name}`}
+                          >
+                            {isChecked
+                              ? <CheckSquare className="w-4 h-4 text-emerald-400" />
+                              : <Square className="w-4 h-4" />}
+                          </button>
+                        )}
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-white truncate">{st.name}</div>
+                          <div className="text-[11px] text-slate-400 font-mono truncate">
+                            {st.rollNumber || st.email}
+                          </div>
                         </div>
                       </div>
                       {isActiveNow ? (
@@ -2128,11 +2487,14 @@ const BarcodeCheckIn = () => {
                       ) : (
                         <button
                           type="button"
-                          disabled={isBusy}
-                          onClick={() => handleAcceptException(
-                            st,
-                            manualReason.trim() || 'Manual On-Site Check-In (No Mobile / ID Card)'
-                          )}
+                          disabled={isBusy || isBulkRunning}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleAcceptException(
+                              st,
+                              manualReason.trim() || 'Manual On-Site Check-In (No Mobile / ID Card)'
+                            );
+                          }}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-[11px] font-extrabold shrink-0 transition-colors cursor-pointer"
                         >
                           {isBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UserCheck className="w-3.5 h-3.5" />}
@@ -2143,6 +2505,36 @@ const BarcodeCheckIn = () => {
                   );
                 })}
               </div>
+
+              {/* Sticky bottom action bar when students are selected */}
+              {selectedManualIds.length > 0 && (
+                <div className="px-4 py-3 bg-slate-950/90 border-t border-emerald-500/25 flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-emerald-200">
+                    {selectedManualIds.length} student{selectedManualIds.length > 1 ? 's' : ''} selected
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isBulkRunning}
+                      onClick={() => setSelectedManualIds([])}
+                      className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold disabled:opacity-40 cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBulkRunning}
+                      onClick={() => handleBulkManualCheckIn(batchStudents)}
+                      className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-extrabold cursor-pointer"
+                    >
+                      {isBulkRunning
+                        ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        : <UserCheck className="w-3.5 h-3.5" />}
+                      {isBulkRunning ? 'Checking in…' : `Check In All (${selectedManualIds.length})`}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         );

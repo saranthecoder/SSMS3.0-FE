@@ -448,6 +448,9 @@ const ClassStudentSpinWheelModal = ({
                 <span className="px-2.5 py-0.5 rounded-full bg-indigo-500/25 border border-indigo-400/40 text-indigo-200 text-[10px] font-black uppercase tracking-wider">
                   Viva Selection
                 </span>
+                <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px] font-black uppercase tracking-wider">
+                  Checked-In Only
+                </span>
                 {(isLiveOpen || !isHost) && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500/25 border border-rose-400/50 text-rose-200 text-[10px] font-black uppercase animate-pulse">
                     <Radio size={10} /> LIVE
@@ -506,13 +509,13 @@ const ClassStudentSpinWheelModal = ({
                 <div className="w-[85%] h-[85%] rounded-full border-4 border-dashed border-amber-400/50 bg-slate-900/70 flex flex-col items-center justify-center text-center p-6">
                   <Sparkles size={40} className="text-amber-400 mb-3" />
                   <p className="text-lg font-black text-white">
-                    {totalInBatch === 0 ? 'No Students Present Today' : 'All Present Students Picked!'}
+                    {totalInBatch === 0 ? 'No Students Checked In Today' : 'All Checked-In Students Picked!'}
                   </p>
                   <p className="text-xs text-slate-300 mt-1">
                     {totalInBatch === 0
-                      ? 'Only students present today appear in the wheel.'
+                      ? 'Only students currently checked in today appear in the wheel.'
                       : isHost
-                        ? 'Click "Reset All" to add all students present today back into the wheel.'
+                        ? 'Click "Reset All" to add all checked-in students back into the wheel.'
                         : 'Waiting for host to reset the wheel.'}
                   </p>
                 </div>
