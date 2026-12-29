@@ -39,6 +39,9 @@ import { resolveMediaUrl, handleMediaImgError } from '../utils/mediaUrl';
 import { isSundayIST } from '../utils/taskFormatter';
 import DoubleCoinsCelebration from './DoubleCoinsCelebration';
 import ClassStudentSpinWheelModal from './ClassStudentSpinWheelModal';
+import NewYearBadge from './newyear/NewYearBadge';
+import NewYearAmbientBackdrop from './newyear/NewYearAmbientBackdrop';
+import { useNewYearTheme } from './newyear/NewYearThemeContext';
 
 const themeDisplayNames = {
   Emerald: 'Emerald Classic',
@@ -690,6 +693,9 @@ const Layout = () => {
     // Clear festival theme attribute when student picks a personal theme
     document.documentElement.removeAttribute('data-theme-kind');
     const resolvedInput = themeName || 'Emerald';
+    try {
+      window.dispatchEvent(new CustomEvent('ssms-theme-changed', { detail: resolvedInput }));
+    } catch {}
     const customShopTheme = storeThemeConfigsRef.current[resolvedInput];
     if (customShopTheme?.primary) {
       applyCustomThemeVars(resolvedInput, customShopTheme);
@@ -3238,6 +3244,15 @@ const Layout = () => {
     };
   }, [user?.role]);
 
+  const { triggerWelcomeIfNeeded, isActive: isNewYearActive } = useNewYearTheme();
+  useEffect(() => {
+    if (user?._id && isNewYearActive) {
+      const t = setTimeout(() => triggerWelcomeIfNeeded(user._id), 900);
+      return () => clearTimeout(t);
+    }
+    return undefined;
+  }, [user?._id, isNewYearActive, triggerWelcomeIfNeeded]);
+
   if (user?.role === 'student' && isStudentMobile) {
     return <StudentMobileBlocker onLogout={logout} />;
   }
@@ -3245,6 +3260,7 @@ const Layout = () => {
   return (
     <div className={`transition-colors duration-500 flex bg-transparent relative ${location.pathname.includes('/chat') ? 'h-screen overflow-hidden' : 'min-h-screen'}`}>
       <FestivalAtmosphereOverlay slug={userOverrodeFestival ? '' : (activeFestivalTheme?.slug || '')} />
+      <NewYearAmbientBackdrop />
       {/* Signature Theme Card Shimmer, Surface Tint & Button Glow Overrides across ALL Equipped Themes */}
       {themeColor && themeColor !== 'Emerald' && themeColor !== 'Custom' && (() => {
         const activeThemeObj = themes.find(t => t.name === themeColor) || themes[0];
@@ -3688,6 +3704,7 @@ const Layout = () => {
               >
                 <RefreshCw size={13} className={reloadingInternal ? 'animate-spin text-theme-primary' : ''} />
               </button>
+              <NewYearBadge className="hidden sm:inline-flex" />
               {user?.role !== 'mentor' && customPanelName && (
                 <span className="hidden 2xl:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-theme-primary/10 text-theme-primary border border-theme-primary/20 truncate max-w-[180px] shadow-2xs shrink-0">
                   <Building2 size={12} className="shrink-0" />

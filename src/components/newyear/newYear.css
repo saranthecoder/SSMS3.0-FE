@@ -1,0 +1,523 @@
+/* SSMS New Year 2027 Celebration Theme
+   Supports BOTH:
+   - Dark Mode  (html.ny2027-active.dark)       → Midnight Navy, Royal Purple & Celebration Gold
+   - Light Mode (html.ny2027-active:not(.dark)) → Ivory Pearl, Champagne Gold & Soft Royal Lavender
+*/
+
+@keyframes ny-glow-pulse {
+  0%, 100% {
+    text-shadow: 0 0 18px rgba(255, 215, 0, 0.55), 0 0 42px rgba(255, 140, 50, 0.35), 0 0 80px rgba(108, 53, 181, 0.45);
+  }
+  50% {
+    text-shadow: 0 0 28px rgba(255, 215, 0, 0.95), 0 0 64px rgba(255, 140, 50, 0.65), 0 0 110px rgba(255, 77, 141, 0.6);
+  }
+}
+
+@keyframes ny-digit-6-exit {
+  0% {
+    transform: perspective(900px) translateY(0%) rotateX(0deg) scale(1);
+    opacity: 1;
+    filter: blur(0px);
+  }
+  100% {
+    transform: perspective(900px) translateY(-115%) rotateX(78deg) scale(0.84);
+    opacity: 0;
+    filter: blur(4px);
+  }
+}
+
+@keyframes ny-digit-7-enter {
+  0% {
+    transform: perspective(900px) translateY(115%) rotateX(-78deg) scale(0.84);
+    opacity: 0;
+    filter: blur(4px);
+  }
+  65% {
+    transform: perspective(900px) translateY(-8%) rotateX(8deg) scale(1.06);
+    opacity: 1;
+    filter: blur(0px);
+  }
+  100% {
+    transform: perspective(900px) translateY(0%) rotateX(0deg) scale(1);
+    opacity: 1;
+    filter: blur(0px);
+  }
+}
+
+@keyframes ny-fade-up {
+  0% { opacity: 0; transform: translateY(18px) scale(0.97); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes ny-fade-out {
+  0% { opacity: 1; transform: translateY(0); }
+  100% { opacity: 0; transform: translateY(-12px); }
+}
+
+@keyframes ny-sparkle-twinkle {
+  0%, 100% { opacity: 0.45; transform: scale(0.85) rotate(0deg); }
+  50% { opacity: 1; transform: scale(1.18) rotate(18deg); }
+}
+
+@keyframes ny-confetti-fall {
+  0% {
+    transform: translate3d(0, -12vh, 0) rotateZ(0deg) rotateX(0deg);
+    opacity: 0;
+  }
+  10% { opacity: 1; }
+  90% { opacity: 0.9; }
+  100% {
+    transform: translate3d(var(--ny-drift, 30px), 108vh, 0) rotateZ(720deg) rotateX(360deg);
+    opacity: 0;
+  }
+}
+
+@keyframes ny-fairy-twinkle {
+  0%, 100% { opacity: 0.45; transform: scale(0.88); }
+  50% { opacity: 1; transform: scale(1.22); }
+}
+
+@keyframes ny-bulb-glow {
+  0%, 100% { opacity: 0.55; transform: scale(0.92); }
+  50% { opacity: 1; transform: scale(1.18); }
+}
+
+@keyframes ny-border-sweep {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+@keyframes ny-float-orb {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(18px, -22px, 0) scale(1.08); }
+}
+
+@keyframes ny-shockwave-expand {
+  0% { transform: translate(-50%, -50%) scale(0.35); opacity: 0.9; border-width: 3px; }
+  100% { transform: translate(-50%, -50%) scale(3.4); opacity: 0; border-width: 1px; }
+}
+
+@keyframes ny-sunburst-rotate {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+/* ── Shared Utilities ─────────────────────────────────────────────────── */
+
+.ny-year-glow { animation: ny-glow-pulse 2.4s ease-in-out infinite; }
+.ny-sparkle-icon { animation: ny-sparkle-twinkle 2.2s ease-in-out infinite; }
+.ny-fairy-bulb { will-change: opacity, transform; animation: ny-fairy-twinkle 2.6s ease-in-out infinite; }
+.ny-bulb { border-radius: 9999px; animation: ny-bulb-glow 1.9s ease-in-out infinite; }
+.ny-orb-float { animation: ny-float-orb 11s ease-in-out infinite; }
+.ny-shockwave { animation: ny-shockwave-expand 1.35s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+.ny-sunburst-spin { animation: ny-sunburst-rotate 48s linear infinite; }
+.ny-fade-up { animation: ny-fade-up 0.65s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+.ny-fade-out { animation: ny-fade-out 0.45s ease-out forwards; }
+
+.ny-digit-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  width: 0.66em;
+  height: 1.15em;
+  overflow: visible;
+  transform-style: preserve-3d;
+}
+
+.ny-digit-exit {
+  position: absolute;
+  inset: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  animation: ny-digit-6-exit 1.05s cubic-bezier(0.55, 0.05, 0.68, 0.19) forwards;
+}
+
+.ny-digit-enter {
+  position: absolute;
+  inset: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  animation: ny-digit-7-enter 1.15s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.ny-confetti-piece {
+  position: absolute;
+  top: -20px;
+  border-radius: 2px;
+  will-change: transform, opacity;
+  animation-name: ny-confetti-fall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+.ny-gold-btn {
+  background: linear-gradient(90deg, #FFD700 0%, #FF8C32 100%) !important;
+  color: #080D24 !important;
+  border: 1px solid rgba(255, 232, 128, 0.85) !important;
+  box-shadow: 0 6px 20px rgba(255, 140, 50, 0.34) !important;
+}
+
+.ny-badge-pill {
+  background: linear-gradient(135deg, #120A2A 0%, #25104A 100%);
+  border-color: rgba(255, 215, 0, 0.65);
+  color: #FFD700;
+  box-shadow: 0 0 14px rgba(255, 215, 0, 0.28), inset 0 1px 0 rgba(255, 215, 0, 0.22);
+}
+
+.ny-lights-strip {
+  background: linear-gradient(90deg, rgba(255,215,0,0.06), rgba(255,77,141,0.10), rgba(108,53,181,0.14), rgba(255,140,50,0.10), rgba(255,215,0,0.06));
+  background-size: 300% 100%;
+  animation: ny-border-sweep 9s ease infinite;
+}
+
+/* Protect gradient-clipped headings in BOTH Light and Dark mode */
+html.ny2027-active .bg-clip-text,
+html.ny2027-active .text-transparent {
+  color: transparent !important;
+  -webkit-text-fill-color: transparent !important;
+}
+
+/* ═════════════════════════════════════════════════════════════════════════
+   DARK MODE: MIDNIGHT NAVY • DEEP ROYAL PURPLE • CELEBRATION GOLD
+   ═════════════════════════════════════════════════════════════════════════ */
+
+html.ny2027-active.dark {
+  --ny-midnight: #080D24;
+  --ny-deep-purple: #25104A;
+  --ny-royal: #6C35B5;
+  --ny-gold: #FFD700;
+  --ny-orange: #FF8C32;
+  --ny-pink: #FF4D8D;
+
+  --color-theme-primary: #FFD700 !important;
+  --color-theme-accent: #C084FC !important;
+  --color-primary-50: #25104A !important;
+  --color-primary-100: #3B1A6B !important;
+  --color-primary-200: #6C35B5 !important;
+  --color-primary-300: #9353D3 !important;
+  --color-primary-400: #FBBF24 !important;
+  --color-primary-500: #FFD700 !important;
+  --color-primary-600: #F59E0B !important;
+  --color-primary-700: #D97706 !important;
+  --color-primary-800: #4C1D95 !important;
+  --color-primary-900: #1E103B !important;
+  --theme-glow-shadow: 0 8px 26px rgba(255, 215, 0, 0.34) !important;
+  color-scheme: dark;
+}
+
+html.ny2027-active.dark body,
+html.ny2027-active.dark #root {
+  background: radial-gradient(circle at 18% 12%, #25104A 0%, #080D24 46%, #040713 100%) fixed !important;
+  color: #f8fafc !important;
+}
+
+html.ny2027-active.dark .glass-panel {
+  background: linear-gradient(155deg, rgba(24, 14, 56, 0.88) 0%, rgba(10, 14, 38, 0.94) 100%) !important;
+  border-color: rgba(255, 215, 0, 0.22) !important;
+  box-shadow: 0 12px 34px -10px rgba(0, 0, 0, 0.72), 0 0 24px rgba(108, 53, 181, 0.16), inset 0 1px 0 rgba(255, 215, 0, 0.15) !important;
+  color: #f1f5f9 !important;
+}
+
+html.ny2027-active.dark main .bg-white:not(button):not(input):not(select):not(textarea):not([class*="rounded-full"]),
+html.ny2027-active.dark main .bg-slate-50:not(button),
+html.ny2027-active.dark main .bg-slate-100:not(button),
+html.ny2027-active.dark main .dark\:bg-slate-800:not(button):not(.ny-keep-bg),
+html.ny2027-active.dark main .dark\:bg-slate-900:not(button):not(.ny-keep-bg) {
+  background-color: rgba(18, 13, 46, 0.84) !important;
+  border-color: rgba(255, 215, 0, 0.18) !important;
+}
+
+/* Unify ALL hardcoded gradient dashboard cards (div, Link/a, section) in DARK mode
+   Leaves NewYearBanner untouched (inline gradient), and preserves tiny badges/buttons/dots */
+html.ny2027-active.dark main :is(div, a, section)[class*="bg-gradient-to-br"][class*="from-emerald-"]:not([class*="rounded-full"]):not(button),
+html.ny2027-active.dark main :is(div, a, section)[class*="bg-gradient-to-br"][class*="from-teal-"]:not([class*="rounded-full"]):not(button),
+html.ny2027-active.dark main :is(div, a, section)[class*="bg-gradient-to-br"][class*="from-primary-"]:not([class*="rounded-full"]):not(button),
+html.ny2027-active.dark main :is(div, a, section)[class*="bg-gradient-to-br"][class*="from-green-"]:not([class*="rounded-full"]):not(button),
+html.ny2027-active.dark main :is(div, a, section)[class*="bg-gradient-to-br"][class*="from-indigo-500"][class*="to-blue-600"],
+html.ny2027-active.dark main :is(div, a, section)[class*="bg-gradient-to-br"][class*="from-violet-500"][class*="to-purple-700"],
+html.ny2027-active.dark main :is(div, a, section)[class*="bg-gradient-to-r"][class*="from-emerald-"]:not([class*="rounded-full"]):not(button),
+html.ny2027-active.dark main :is(div, a, section)[class*="bg-gradient-to-r"][class*="from-teal-"]:not([class*="rounded-full"]):not(button),
+html.ny2027-active.dark main :is(div, a, section)[class*="bg-gradient-to-br"][class*="from-amber-500"][class*="to-orange-600"] {
+  background: linear-gradient(145deg, #1E1145 0%, #100E2E 58%, #2E1459 100%) !important;
+  border: 1px solid rgba(255, 215, 0, 0.28) !important;
+  box-shadow: 0 16px 38px -14px rgba(0, 0, 0, 0.72), 0 0 26px rgba(108, 53, 181, 0.24), inset 0 1px 0 rgba(255, 215, 0, 0.22) !important;
+  color: #f8fafc !important;
+}
+
+html.ny2027-active.dark main [class*="text-emerald-50"],
+html.ny2027-active.dark main [class*="text-emerald-100"],
+html.ny2027-active.dark main [class*="text-emerald-200"],
+html.ny2027-active.dark main [class*="text-primary-50"],
+html.ny2027-active.dark main [class*="text-primary-100"] {
+  color: rgba(253, 230, 138, 0.88) !important;
+}
+
+html.ny2027-active.dark main :is(div, a)[class*="from-emerald-"] .bg-white\/10,
+html.ny2027-active.dark main :is(div, a)[class*="from-emerald-"] .bg-emerald-500\/20,
+html.ny2027-active.dark main :is(div, a)[class*="from-teal-"] .bg-white\/10 {
+  background-color: rgba(8, 13, 36, 0.56) !important;
+  border-color: rgba(255, 215, 0, 0.22) !important;
+}
+
+html.ny2027-active.dark header [class*="text-emerald-"],
+html.ny2027-active.dark aside [class*="text-emerald-"] {
+  color: #FFD700 !important;
+}
+
+html.ny2027-active.dark aside [class*="bg-emerald-"],
+html.ny2027-active.dark header [class*="bg-emerald-"]:not([class*="w-2"]):not([class*="h-2"]) {
+  background-color: rgba(255, 215, 0, 0.14) !important;
+  border-color: rgba(255, 215, 0, 0.38) !important;
+  color: #FFE066 !important;
+}
+
+html.ny2027-active.dark aside.glass-panel {
+  background: linear-gradient(180deg, rgba(16, 10, 40, 0.97) 0%, rgba(8, 13, 36, 0.97) 65%, rgba(28, 12, 54, 0.97) 100%) !important;
+  border-right-color: rgba(255, 215, 0, 0.24) !important;
+  box-shadow: 6px 0 32px rgba(0, 0, 0, 0.55), inset -1px 0 0 rgba(255, 215, 0, 0.14) !important;
+}
+
+html.ny2027-active.dark aside a[class*="bg-theme-primary"],
+html.ny2027-active.dark aside a[aria-current="page"],
+html.ny2027-active.dark aside a[class*="border-theme-primary"],
+html.ny2027-active.dark aside .active {
+  background: linear-gradient(90deg, rgba(255, 215, 0, 0.18) 0%, rgba(108, 53, 181, 0.24) 100%) !important;
+  border-color: rgba(255, 215, 0, 0.48) !important;
+  color: #FFE066 !important;
+  box-shadow: 0 0 18px rgba(255, 215, 0, 0.16) !important;
+}
+
+html.ny2027-active.dark header {
+  background: linear-gradient(90deg, rgba(8, 13, 36, 0.96) 0%, rgba(33, 16, 70, 0.95) 50%, rgba(8, 13, 36, 0.96) 100%) !important;
+  border-bottom: 1px solid rgba(255, 215, 0, 0.26) !important;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.48), 0 1px 0 rgba(255, 140, 50, 0.2) !important;
+}
+
+html.ny2027-active.dark main [class*="bg-emerald-400"][class*="rounded-full"]:not(button),
+html.ny2027-active.dark main [class*="bg-emerald-500"][class*="rounded-full"]:not(button):not([class*="w-2"]):not([class*="h-2"]) {
+  background: linear-gradient(90deg, rgba(255, 215, 0, 0.22), rgba(168, 85, 247, 0.25)) !important;
+  border-color: rgba(255, 215, 0, 0.45) !important;
+  color: #FFE066 !important;
+}
+
+html.ny2027-active.dark main h1:not(.bg-clip-text):not(.text-transparent),
+html.ny2027-active.dark main h2:not(.bg-clip-text):not(.text-transparent),
+html.ny2027-active.dark main h3:not(.bg-clip-text):not(.text-transparent),
+html.ny2027-active.dark main h4:not(.bg-clip-text):not(.text-transparent) {
+  color: #fffdf5;
+}
+
+html.ny2027-active.dark main [class*="text-slate-900"]:not(.ny-gold-btn):not(.bg-clip-text),
+html.ny2027-active.dark main [class*="text-slate-800"]:not(.ny-gold-btn):not(.bg-clip-text),
+html.ny2027-active.dark header [class*="text-slate-900"]:not(.ny-gold-btn):not(.bg-clip-text),
+html.ny2027-active.dark header [class*="text-slate-800"]:not(.ny-gold-btn):not(.bg-clip-text),
+html.ny2027-active.dark aside [class*="text-slate-900"]:not(.ny-gold-btn):not(.bg-clip-text),
+html.ny2027-active.dark aside [class*="text-slate-800"]:not(.ny-gold-btn):not(.bg-clip-text) {
+  color: #f8fafc !important;
+}
+
+html.ny2027-active.dark main [class*="text-slate-700"]:not(.ny-gold-btn),
+html.ny2027-active.dark header [class*="text-slate-700"]:not(.ny-gold-btn),
+html.ny2027-active.dark aside [class*="text-slate-700"]:not(.ny-gold-btn) {
+  color: #e2e8f0 !important;
+}
+
+html.ny2027-active.dark main [class*="text-slate-600"]:not(.ny-gold-btn),
+html.ny2027-active.dark main [class*="text-slate-500"]:not(.ny-gold-btn),
+html.ny2027-active.dark header [class*="text-slate-600"]:not(.ny-gold-btn),
+html.ny2027-active.dark header [class*="text-slate-500"]:not(.ny-gold-btn),
+html.ny2027-active.dark aside [class*="text-slate-600"]:not(.ny-gold-btn),
+html.ny2027-active.dark aside [class*="text-slate-500"]:not(.ny-gold-btn) {
+  color: #cbd5e1 !important;
+}
+
+html.ny2027-active.dark .input-field {
+  background-color: rgba(8, 13, 36, 0.88) !important;
+  border-color: rgba(255, 215, 0, 0.25) !important;
+  color: #f8fafc !important;
+}
+
+html.ny2027-active.dark .input-field:focus {
+  border-color: #FFD700 !important;
+  box-shadow: 0 0 0 3px rgba(255, 215, 0, 0.16) !important;
+}
+
+/* ═════════════════════════════════════════════════════════════════════════
+   LIGHT MODE: IVORY PEARL • CHAMPAGNE GOLD • SOFT ROYAL LAVENDER
+   Every element — sidebar, header, logo box, Edit Sidebar button, refresh
+   button, badges, cards — stays crisp, airy, warm & 100% readable!
+   ═════════════════════════════════════════════════════════════════════════ */
+
+html.ny2027-active:not(.dark) {
+  --color-theme-primary: #B45309 !important;   /* rich burnished gold-amber (high contrast on light!) */
+  --color-theme-accent: #7C3AED !important;    /* royal violet */
+  --color-primary-50: #FFFBEB !important;
+  --color-primary-100: #FEF3C7 !important;
+  --color-primary-200: #FDE68A !important;
+  --color-primary-300: #FCD34D !important;
+  --color-primary-400: #F59E0B !important;
+  --color-primary-500: #D97706 !important;
+  --color-primary-600: #B45309 !important;
+  --color-primary-700: #92400E !important;
+  --color-primary-800: #5B21B6 !important;
+  --color-primary-900: #2E1065 !important;
+  --theme-glow-shadow: 0 8px 24px rgba(180, 83, 9, 0.18) !important;
+  color-scheme: light;
+}
+
+html.ny2027-active:not(.dark) body,
+html.ny2027-active:not(.dark) #root {
+  background: linear-gradient(135deg, #FFFBF2 0%, #F5EEFF 48%, #FFF6E5 100%) fixed !important;
+  color: #1E1638 !important;
+}
+
+/* Soft ivory-pearl sidebar with champagne-gold trim */
+html.ny2027-active:not(.dark) aside.glass-panel {
+  background: linear-gradient(180deg, rgba(255, 252, 245, 0.96) 0%, rgba(248, 243, 255, 0.96) 60%, rgba(255, 247, 232, 0.96) 100%) !important;
+  border-right: 1px solid rgba(217, 119, 6, 0.22) !important;
+  box-shadow: 4px 0 26px rgba(108, 53, 181, 0.08) !important;
+}
+
+/* Fix logo box & Edit Sidebar Buttons in Light Mode */
+html.ny2027-active:not(.dark) aside > div:first-child {
+  background: rgba(255, 250, 235, 0.72) !important;
+  border-bottom-color: rgba(217, 119, 6, 0.2) !important;
+}
+
+html.ny2027-active:not(.dark) aside button[title*="Customize sidebar"] {
+  background-color: rgba(255, 251, 235, 0.9) !important;
+  border-color: rgba(217, 119, 6, 0.28) !important;
+  color: #4C1D95 !important;
+}
+
+html.ny2027-active:not(.dark) aside button[title*="Customize sidebar"]:hover {
+  background-color: #FEF3C7 !important;
+  border-color: rgba(180, 83, 9, 0.45) !important;
+}
+
+/* Active sidebar navigation item in Light Mode */
+html.ny2027-active:not(.dark) aside a[class*="bg-theme-primary"],
+html.ny2027-active:not(.dark) aside a[aria-current="page"],
+html.ny2027-active:not(.dark) aside a[class*="border-theme-primary"],
+html.ny2027-active:not(.dark) aside .active {
+  background: linear-gradient(90deg, rgba(251, 191, 36, 0.22) 0%, rgba(124, 58, 237, 0.14) 100%) !important;
+  border-color: rgba(217, 119, 6, 0.45) !important;
+  color: #5B21B6 !important;
+  box-shadow: 0 4px 14px rgba(217, 119, 6, 0.14) !important;
+}
+
+/* Crisp warm-ivory Header in Light Mode */
+html.ny2027-active:not(.dark) header {
+  background: linear-gradient(90deg, rgba(255, 252, 246, 0.96) 0%, rgba(246, 240, 255, 0.95) 50%, rgba(255, 252, 246, 0.96) 100%) !important;
+  border-bottom: 1px solid rgba(217, 119, 6, 0.24) !important;
+  box-shadow: 0 6px 22px rgba(108, 53, 181, 0.08) !important;
+}
+
+html.ny2027-active:not(.dark) header .ny-badge-pill {
+  background: linear-gradient(135deg, #25104A 0%, #4C1D95 100%) !important;
+  border-color: rgba(217, 119, 6, 0.55) !important;
+  color: #FFE066 !important;
+}
+
+/* Crisp emerald-to-gold/purple pill override in Light Mode Header & Sidebar */
+html.ny2027-active:not(.dark) header [class*="bg-emerald-"]:not([class*="w-2"]):not([class*="h-2"]),
+html.ny2027-active:not(.dark) aside [class*="bg-emerald-"] {
+  background-color: #FEF3C7 !important;
+  border-color: rgba(217, 119, 6, 0.42) !important;
+  color: #92400E !important;
+}
+
+html.ny2027-active:not(.dark) header [class*="text-emerald-"],
+html.ny2027-active:not(.dark) aside [class*="text-emerald-"] {
+  color: #B45309 !important;
+}
+
+/* Warm pearl glass cards */
+html.ny2027-active:not(.dark) .glass-panel {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.94) 0%, rgba(251, 247, 255, 0.92) 100%) !important;
+  border-color: rgba(217, 119, 6, 0.22) !important;
+  box-shadow: 0 10px 28px -10px rgba(76, 29, 149, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.9) !important;
+  color: #1E1638 !important;
+}
+
+/* Unify ALL hardcoded gradient dashboard cards (div, Link/a, section) in LIGHT mode */
+html.ny2027-active:not(.dark) main :is(div, a, section)[class*="bg-gradient-to-br"][class*="from-emerald-"]:not([class*="rounded-full"]):not(button),
+html.ny2027-active:not(.dark) main :is(div, a, section)[class*="bg-gradient-to-br"][class*="from-teal-"]:not([class*="rounded-full"]):not(button),
+html.ny2027-active:not(.dark) main :is(div, a, section)[class*="bg-gradient-to-br"][class*="from-primary-"]:not([class*="rounded-full"]):not(button),
+html.ny2027-active:not(.dark) main :is(div, a, section)[class*="bg-gradient-to-br"][class*="from-green-"]:not([class*="rounded-full"]):not(button),
+html.ny2027-active:not(.dark) main :is(div, a, section)[class*="bg-gradient-to-br"][class*="from-indigo-500"][class*="to-blue-600"],
+html.ny2027-active:not(.dark) main :is(div, a, section)[class*="bg-gradient-to-br"][class*="from-violet-500"][class*="to-purple-700"],
+html.ny2027-active:not(.dark) main :is(div, a, section)[class*="bg-gradient-to-r"][class*="from-emerald-"]:not([class*="rounded-full"]):not(button),
+html.ny2027-active:not(.dark) main :is(div, a, section)[class*="bg-gradient-to-r"][class*="from-teal-"]:not([class*="rounded-full"]):not(button),
+html.ny2027-active:not(.dark) main :is(div, a, section)[class*="bg-gradient-to-br"][class*="from-amber-500"][class*="to-orange-600"] {
+  background: linear-gradient(145deg, #2A1458 0%, #1B1040 58%, #3B1A6B 100%) !important;
+  border: 1px solid rgba(217, 119, 6, 0.36) !important;
+  box-shadow: 0 14px 32px -12px rgba(46, 16, 101, 0.34), inset 0 1px 0 rgba(255, 215, 0, 0.25) !important;
+  color: #FFFDF7 !important;
+}
+
+html.ny2027-active:not(.dark) main :is(div, a)[class*="from-emerald-"] .bg-white\/10,
+html.ny2027-active:not(.dark) main :is(div, a)[class*="from-emerald-"] .bg-emerald-500\/20,
+html.ny2027-active:not(.dark) main :is(div, a)[class*="from-teal-"] .bg-white\/10 {
+  background-color: rgba(8, 13, 36, 0.45) !important;
+  border-color: rgba(255, 215, 0, 0.26) !important;
+}
+
+html.ny2027-active:not(.dark) main [class*="text-emerald-50"],
+html.ny2027-active:not(.dark) main [class*="text-emerald-100"],
+html.ny2027-active:not(.dark) main [class*="text-emerald-200"],
+html.ny2027-active:not(.dark) main [class*="text-primary-50"],
+html.ny2027-active:not(.dark) main [class*="text-primary-100"] {
+  color: rgba(254, 240, 138, 0.92) !important;
+}
+
+html.ny2027-active:not(.dark) main [class*="bg-emerald-400"][class*="rounded-full"]:not(button),
+html.ny2027-active:not(.dark) main [class*="bg-emerald-500"][class*="rounded-full"]:not(button):not([class*="w-2"]):not([class*="h-2"]) {
+  background: linear-gradient(90deg, rgba(251, 191, 36, 0.28), rgba(168, 85, 247, 0.26)) !important;
+  border-color: rgba(255, 215, 0, 0.48) !important;
+  color: #FFE066 !important;
+}
+
+/* Make fairy lights rich amber-gold in Light Mode so they shine softly on ivory */
+html.ny2027-active:not(.dark) .ny-fairy-bulb {
+  filter: drop-shadow(0 0 4px rgba(217, 119, 6, 0.65));
+}
+
+/* Primary button cohesive in Light Mode */
+html.ny2027-active .btn-primary {
+  background: linear-gradient(135deg, #FFD700 0%, #FF8C32 100%) !important;
+  color: #080D24 !important;
+  border-color: rgba(255, 232, 128, 0.7) !important;
+  box-shadow: 0 6px 20px rgba(255, 140, 50, 0.3) !important;
+}
+
+/* Scrollbar */
+html.ny2027-active ::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, rgba(217, 119, 6, 0.45), rgba(108, 53, 181, 0.35));
+}
+
+/* Reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  .ny-year-glow,
+  .ny-sparkle-icon,
+  .ny-confetti-piece,
+  .ny-digit-exit,
+  .ny-digit-enter,
+  .ny-fade-up,
+  .ny-fade-out,
+  .ny-fairy-bulb,
+  .ny-bulb,
+  .ny-orb-float,
+  .ny-shockwave,
+  .ny-sunburst-spin,
+  .ny-lights-strip {
+    animation: none !important;
+  }
+  .ny-confetti-piece {
+    display: none !important;
+  }
+}

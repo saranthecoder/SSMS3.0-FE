@@ -5,6 +5,11 @@ import { GlobalBatchProvider } from './context/GlobalBatchContext';
 import ProtectedRoute from './components/ProtectedRoute';
 import Loader from './components/Loader';
 import FocusModeGuard from './components/FocusModeGuard';
+import { NewYearThemeProvider } from './components/newyear/NewYearThemeContext';
+
+const NewYearOverlay = lazy(() => import('./components/newyear/NewYearOverlay'));
+const NewYearWelcomeModal = lazy(() => import('./components/newyear/NewYearWelcomeModal'));
+const NewYearSettingsModal = lazy(() => import('./components/newyear/NewYearSettingsModal'));
 
 const CHUNK_RELOAD_KEY = 'ssms_chunk_reload_at';
 const isChunkLoadError = (err) => {
@@ -160,10 +165,16 @@ const StudentMobileCollection = lazyWithRetry(() => import('./pages/student/Stud
 
 function App() {
   return (
+    <NewYearThemeProvider>
     <Router>
       <AuthProvider>
         <GlobalBatchProvider>
           <FocusModeGuard />
+          <Suspense fallback={null}>
+            <NewYearOverlay />
+            <NewYearWelcomeModal />
+            <NewYearSettingsModal />
+          </Suspense>
           <RouteErrorBoundary>
           <Suspense fallback={<Loader />}>
           <Routes>
@@ -390,6 +401,7 @@ function App() {
         </GlobalBatchProvider>
       </AuthProvider>
     </Router>
+    </NewYearThemeProvider>
   );
 }
 

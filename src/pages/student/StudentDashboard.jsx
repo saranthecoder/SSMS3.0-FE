@@ -8,6 +8,7 @@ import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContai
 import SkeletonLoader from '../../components/SkeletonLoader';
 import ClusterBadge from '../../components/ClusterBadge';
 import GoldCoinIcon from '../../components/GoldCoinIcon';
+import NewYearBanner from '../../components/newyear/NewYearBanner';
 import { LeagueSvgIcon } from '../../components/gamification/GamificationSvgIcons';
 import { resolveMediaUrl, handleMediaImgError } from '../../utils/mediaUrl';
 import { resolveActiveSpecialDay } from '../../utils/taskFormatter';
@@ -429,6 +430,7 @@ const StudentDashboard = () => {
 
   return (
     <div className="max-w-7xl mx-auto space-y-6 pb-12">
+      <NewYearBanner role="student" />
       {/* Dynamic Magic Dust Shader Header Banner */}
       <div
         className={`relative w-full min-h-[180px] rounded-3xl overflow-hidden border flex flex-col justify-center p-6 md:p-8 shadow-2xl mb-6 text-left ${

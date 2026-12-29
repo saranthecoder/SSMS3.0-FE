@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import NewYearBadge from '../components/newyear/NewYearBadge';
+import { useNewYearTheme } from '../components/newyear/NewYearThemeContext';
 import Swal from 'sweetalert2';
 import { Mail, User, Lock, AlertCircle, ArrowRight, Sparkles, Code2, Layers, BookOpen } from 'lucide-react';
 
@@ -80,10 +82,15 @@ const Login = () => {
     }
   };
 
+  const { isActive: isNewYearActive } = useNewYearTheme();
+
   return (
     <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 font-sans selection:bg-indigo-500/30">
       {/* LEFT PANEL - Decorative/Branding (Hidden on mobile) */}
-      <div className="hidden lg:flex lg:w-1/2 relative bg-indigo-600 overflow-hidden isolate">
+      <div
+        className="hidden lg:flex lg:w-1/2 relative bg-indigo-600 overflow-hidden isolate"
+        style={isNewYearActive ? { background: 'linear-gradient(145deg, #080D24 0%, #25104A 55%, #6C35B5 100%)' } : undefined}
+      >
         {/* Animated Gradient Background */}
         <div className="absolute inset-0 bg-gradient-to-br from-indigo-600 via-purple-600 to-teal-500 opacity-90 mix-blend-multiply animate-gradient-slow"></div>
         
@@ -94,11 +101,14 @@ const Login = () => {
 
         {/* Branding Content */}
         <div className="relative z-10 w-full h-full flex flex-col justify-between p-12 lg:p-20 text-white">
-          <div className="flex items-center gap-3 animate-fade-in-down">
-            <div className="w-12 h-12 bg-white/20 backdrop-blur-md rounded-2xl flex items-center justify-center border border-white/30 shadow-xl">
-              <Code2 size={24} className="text-white" />
+          <div className="flex items-center justify-between gap-3 animate-fade-in-down">
+            <div className="flex items-center gap-3">
+              <div className="w-12 h-12 bg-white/20 backdrop-blur-md rounded-2xl flex items-center justify-center border border-white/30 shadow-xl">
+                <Code2 size={24} className="text-white" />
+              </div>
+              <span className="text-2xl font-black tracking-tight">SRSMS Platform</span>
             </div>
-            <span className="text-2xl font-black tracking-tight">SRSMS Platform</span>
+            <NewYearBadge />
           </div>
 
           <div className="space-y-8 animate-fade-in-up">

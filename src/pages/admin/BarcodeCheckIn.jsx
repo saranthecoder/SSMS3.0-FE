@@ -23,7 +23,9 @@ import {
   CheckSquare,
   Square,
   ShieldCheck,
-  Loader2
+  Loader2,
+  UserCheck,
+  Search
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 
@@ -101,6 +103,9 @@ const BarcodeCheckIn = () => {
   const [retryingId, setRetryingId] = useState('');
   const [retryingAll, setRetryingAll] = useState(false);
   const [exceptionId, setExceptionId] = useState('');
+  const [showManualModal, setShowManualModal] = useState(false);
+  const [manualSearch, setManualSearch] = useState('');
+  const [manualReason, setManualReason] = useState('Manual On-Site Check-In (No Mobile / ID Card)');
   const [tickNow, setTickNow] = useState(() => Date.now());
   const [showLinkedModal, setShowLinkedModal] = useState(false);
   const [successOverlay, setSuccessOverlay] = useState(null); // { title, name, roll, subtitle, tone }
@@ -400,39 +405,53 @@ const BarcodeCheckIn = () => {
     }
   };
 
-  const handleAcceptException = async (studentObj) => {
+  const handleAcceptException = async (studentObj, customReason = '') => {
     const sid = String(studentObj?._id || studentObj?.studentId || studentObj?.id || '');
     if (!sid || exceptionId === sid) return;
     setExceptionId(sid);
     try {
+      const resolvedReason = String(customReason || 'Phone cannot run app — Mentor approved exception').trim();
       const { data } = await axios.post('/mobile-deposit/exception-checkin', {
         studentId: sid,
         batchId: batchId && batchId !== 'all' ? batchId : undefined,
-        reason: 'Phone cannot run app — Mentor approved exception'
+        reason: resolvedReason
       });
       const nowStr = new Date().toLocaleTimeString();
+      if (data?.status === 'WFH_EXEMPT') {
+        const wfhEntry = {
+          id: `wfh-${Date.now()}-${sid}`,
+          at: nowStr,
+          status: 'WFH_EXEMPT',
+          student: data?.student || { _id: sid, name: studentObj?.name || 'Student', rollNumber: studentObj?.rollNumber || '' },
+          message: data?.message || `${studentObj?.name || 'Student'} is WFH-only today — no manual check-in needed.`
+        };
+        setLastResult(wfhEntry);
+        setRecentScans((prev) => [wfhEntry, ...prev].slice(0, 25));
+        return;
+      }
+      const isManual = /manual/i.test(resolvedReason);
       const entry = {
         id: `exc-${Date.now()}-${sid}`,
         at: nowStr,
         status: data?.status || 'LOCKED_ACTIVE',
         isException: true,
         student: data?.student || { _id: sid, name: studentObj?.name || 'Student', rollNumber: studentObj?.rollNumber || '' },
-        message: data?.message || `${studentObj?.name || 'Student'} — Exception approved & Check-In started!`
+        message: data?.message || `${studentObj?.name || 'Student'} — ${isManual ? 'Manual On-Site Check-In started!' : 'Exception approved & Check-In started!'}`
       };
       setLastResult(entry);
       setRecentScans((prev) => [entry, ...prev].slice(0, 25));
       setQrFallbackDataUrl('');
       playSuccessChime();
       showSuccessPopup({
-        title: 'EXCEPTION APPROVED • CHECK-IN STARTED',
+        title: isManual ? 'MANUAL CHECK-IN STARTED' : 'EXCEPTION APPROVED • CHECK-IN STARTED',
         name: entry.student?.name || 'Student',
         roll: entry.student?.rollNumber || '',
-        subtitle: 'On-Site Check-In timer started automatically!',
+        subtitle: 'On-Site Check-In timer started automatically (No Mobile / ID required)!',
         tone: 'emerald'
       });
       await loadDeposits(true);
     } catch (err) {
-      const errMsg = err?.response?.data?.message || 'Unable to approve exception.';
+      const errMsg = err?.response?.data?.message || 'Unable to start manual check-in.';
       setLastResult({
         id: `exc-err-${Date.now()}`,
         at: new Date().toLocaleTimeString(),
@@ -1244,6 +1263,15 @@ const BarcodeCheckIn = () => {
           </select>
           <button
             type="button"
+            onClick={() => { loadBatchStudents(); setManualSearch(''); setShowManualModal(true); }}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600/90 hover:bg-emerald-500 border border-emerald-400/50 text-xs font-extrabold text-white shadow-sm transition-colors cursor-pointer"
+            title="Give manual On-Site Check-In without mobile deposit or ID card scan"
+          >
+            <UserCheck className="w-3.5 h-3.5" />
+            Manual Check-In
+          </button>
+          <button
+            type="button"
             onClick={() => { loadBatchStudents(); setShowLinkedModal(true); }}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-200"
           >
@@ -1704,9 +1732,19 @@ const BarcodeCheckIn = () => {
                       {s.rollNumber || ''} • {isTamper ? 'Unlocked (Alert)' : 'On Break'}
                     </div>
                   </div>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-rose-500/15 text-rose-300 shrink-0">
-                    Scan ID to resume
-                  </span>
+                  <button
+                    type="button"
+                    disabled={exceptionId === String(sid)}
+                    onClick={() => handleAcceptException(
+                      { _id: sid, name: s.name, rollNumber: s.rollNumber },
+                      'Manual On-Site Check-In (No Mobile / ID Card)'
+                    )}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600/90 hover:bg-emerald-500 disabled:opacity-50 text-white text-[10px] font-extrabold shrink-0 transition-colors cursor-pointer"
+                    title="Start On-Site Check-In without mobile or ID card scan"
+                  >
+                    <UserCheck className="w-3 h-3" />
+                    {exceptionId === String(sid) ? 'Starting…' : 'Manual Check-In'}
+                  </button>
                 </div>
               );
             })}
@@ -1998,6 +2036,117 @@ const BarcodeCheckIn = () => {
           </div>
         </div>
       )}
+
+      {/* Manual On-Site Check-In Modal (No Mobile / No ID Card Scan Required) */}
+      {showManualModal && (() => {
+        const activeIdSet = new Set(grouped.locked.map((r) => String(getStudent(r)._id || r.studentId)));
+        const q = manualSearch.trim().toLowerCase();
+        const filteredManualStudents = (batchStudents || []).filter((st) => {
+          if (!q) return true;
+          return (
+            String(st.name || '').toLowerCase().includes(q) ||
+            String(st.rollNumber || '').toLowerCase().includes(q) ||
+            String(st.email || '').toLowerCase().includes(q)
+          );
+        });
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+            data-no-refocus="true"
+            onClick={() => { setShowManualModal(false); focusScanner(); }}
+          >
+            <div
+              className="bg-slate-900 border border-emerald-500/40 rounded-2xl w-full max-w-lg max-h-[82vh] flex flex-col shadow-2xl overflow-hidden"
+              data-no-refocus="true"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-5 py-4 bg-emerald-500/10 border-b border-emerald-500/25 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-emerald-300">
+                    <UserCheck className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-extrabold text-white">Manual On-Site Check-In</h3>
+                    <p className="text-[11px] text-emerald-200/80">Grant Check-In without mobile deposit or ID card scan (WFH students unaffected)</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => { setShowManualModal(false); focusScanner(); }}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-4 border-b border-slate-800 bg-slate-950/60 space-y-2.5" data-no-refocus="true">
+                <div className="relative">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    autoFocus
+                    value={manualSearch}
+                    onChange={(e) => setManualSearch(e.target.value)}
+                    placeholder="Search student by Name, Roll Number, or Email…"
+                    className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
+                  />
+                </div>
+                <input
+                  type="text"
+                  value={manualReason}
+                  onChange={(e) => setManualReason(e.target.value)}
+                  placeholder="Reason (e.g., Forgot ID card / No mobile brought)"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-[11px] text-slate-200 placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
+                />
+              </div>
+
+              <div className="p-4 overflow-y-auto space-y-2 flex-1">
+                {filteredManualStudents.length === 0 ? (
+                  <p className="text-xs text-slate-400 text-center py-8">
+                    {batchStudents.length === 0 ? 'No students found for this batch.' : 'No matching students found.'}
+                  </p>
+                ) : filteredManualStudents.map((st) => {
+                  const sid = String(st._id);
+                  const isActiveNow = activeIdSet.has(sid);
+                  const isBusy = exceptionId === sid;
+                  return (
+                    <div
+                      key={sid}
+                      className="flex items-center justify-between rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 gap-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-white truncate">{st.name}</div>
+                        <div className="text-[11px] text-slate-400 font-mono truncate">
+                          {st.rollNumber || st.email}
+                        </div>
+                      </div>
+                      {isActiveNow ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 text-[11px] font-extrabold shrink-0">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Active
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleAcceptException(
+                            st,
+                            manualReason.trim() || 'Manual On-Site Check-In (No Mobile / ID Card)'
+                          )}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-[11px] font-extrabold shrink-0 transition-colors cursor-pointer"
+                        >
+                          {isBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UserCheck className="w-3.5 h-3.5" />}
+                          {isBusy ? 'Starting…' : 'Check In'}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

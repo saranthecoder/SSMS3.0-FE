@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import SkeletonLoader from '../../components/SkeletonLoader';
 import { resolveMediaUrl, handleMediaImgError } from '../../utils/mediaUrl';
+import NewYearBanner from '../../components/newyear/NewYearBanner';
 
 const MagicDust = lazy(() =>
   import('../../components/ui/magic-dust-shader').then((m) => ({ default: m.MagicDust }))
@@ -258,6 +259,7 @@ const AdminDashboard = () => {
 
   return (
     <div className="max-w-7xl mx-auto space-y-6 pb-12 transition-all">
+      <NewYearBanner role={user?.role || 'admin'} />
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-4">
         <div className="flex items-center gap-6">
