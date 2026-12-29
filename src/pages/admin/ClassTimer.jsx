@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import axios from 'axios';
 import {
   Timer,
@@ -38,18 +38,35 @@ const QUICK_PRESETS = [
 
 const BADGE_MILESTONES = [300, 240, 180, 120, 60, 30, 10, 5, 1, 0];
 
-const withLocalDeadline = (t) => {
+const syncTimerFromServer = (t, serverOffsetMs = 0) => {
+  const endsAtMs = t.endsAt ? new Date(t.endsAt).getTime() : 0;
   const now = Date.now();
-  const remMs =
-    t.status === 'running'
-      ? Math.max(0, typeof t.remainingMs === 'number' ? t.remainingMs : (t.endsAt ? new Date(t.endsAt).getTime() - now : 0))
-      : t.status === 'paused'
-        ? Math.max(0, Number(t.remainingMsWhenPaused ?? t.remainingMs) || 0)
-        : 0;
+  if (t.status === 'running') {
+    const deadlineLocalMs = endsAtMs > 0
+      ? endsAtMs - serverOffsetMs
+      : now + Math.max(0, typeof t.remainingMs === 'number' ? t.remainingMs : 0);
+    const remMs = Math.max(0, deadlineLocalMs - now);
+    return {
+      ...t,
+      status: remMs <= 0 ? 'completed' : 'running',
+      _endsAtMs: endsAtMs,
+      _localDeadlineMs: deadlineLocalMs,
+      _frozenRemainingMs: remMs
+    };
+  }
+  if (t.status === 'paused') {
+    return {
+      ...t,
+      _endsAtMs: endsAtMs,
+      _localDeadlineMs: null,
+      _frozenRemainingMs: Math.max(0, Number(t.remainingMsWhenPaused ?? t.remainingMs) || 0)
+    };
+  }
   return {
     ...t,
-    _localDeadlineMs: t.status === 'running' ? now + remMs : null,
-    _frozenRemainingMs: remMs
+    _endsAtMs: endsAtMs,
+    _localDeadlineMs: null,
+    _frozenRemainingMs: 0
   };
 };
 
@@ -83,6 +100,8 @@ const ClassTimer = () => {
   const [actionId, setActionId] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [toast, setToast] = useState(null);
+  const serverOffsetRef = useRef(0);
+  const completedIdsRef = useRef(new Set());
 
   const notify = (text, ok = true) => {
     setToast({ text, ok, id: Date.now() });
@@ -95,12 +114,46 @@ const ClassTimer = () => {
     }
   }, [targetScope, isAdmin, batchesList]);
 
+  const upsertTimer = useCallback((raw) => {
+    if (!raw?._id) return;
+    if (typeof raw.serverNow === 'number') {
+      serverOffsetRef.current = raw.serverNow - Date.now();
+    }
+    const synced = syncTimerFromServer(raw, serverOffsetRef.current);
+    if (synced.status === 'completed' || synced.status === 'stopped') {
+      completedIdsRef.current.add(synced._id);
+    } else if (synced.status === 'running' && getRemainingMs(synced, Date.now()) > 1000) {
+      completedIdsRef.current.delete(synced._id);
+    }
+    setTimers((prev) => {
+      const rest = prev.filter((item) => item._id !== synced._id);
+      return [synced, ...rest].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    });
+  }, []);
+
   const loadTimers = useCallback(async (silent = false) => {
     try {
       if (!silent) setLoading(true);
-      const { data } = await axios.get('/class-timer/manage');
+      const tStart = Date.now();
+      const { data } = await axios.get('/class-timer/manage', {
+        _forceRefresh: true,
+        params: { _ts: tStart },
+        headers: { 'Cache-Control': 'no-cache' }
+      });
+      const tEnd = Date.now();
+      if (typeof data?.serverNow === 'number') {
+        serverOffsetRef.current = data.serverNow - Math.round((tStart + tEnd) / 2);
+      }
       const list = Array.isArray(data?.timers) ? data.timers : [];
-      setTimers(list.map(withLocalDeadline));
+      setTimers(
+        list.map((raw) => {
+          const synced = syncTimerFromServer(raw, serverOffsetRef.current);
+          if (completedIdsRef.current.has(synced._id) && synced.status === 'running' && getRemainingMs(synced, Date.now()) <= 1500) {
+            return { ...synced, status: 'completed', _localDeadlineMs: null, _frozenRemainingMs: 0 };
+          }
+          return synced;
+        })
+      );
     } catch {
       if (!silent) setTimers([]);
     } finally {
@@ -114,16 +167,22 @@ const ClassTimer = () => {
 
   useEffect(() => {
     if (!socket) return undefined;
-    const onRefresh = () => loadTimers(true);
-    socket.on('class-timer:updated', onRefresh);
-    socket.on('class-timer:stopped', onRefresh);
-    socket.on('class-timer:completed', onRefresh);
-    return () => {
-      socket.off('class-timer:updated', onRefresh);
-      socket.off('class-timer:stopped', onRefresh);
-      socket.off('class-timer:completed', onRefresh);
+    const onEvent = (payload) => {
+      if (payload?._id) {
+        upsertTimer(payload);
+      } else {
+        loadTimers(true);
+      }
     };
-  }, [socket, loadTimers]);
+    socket.on('class-timer:updated', onEvent);
+    socket.on('class-timer:stopped', onEvent);
+    socket.on('class-timer:completed', onEvent);
+    return () => {
+      socket.off('class-timer:updated', onEvent);
+      socket.off('class-timer:stopped', onEvent);
+      socket.off('class-timer:completed', onEvent);
+    };
+  }, [socket, upsertTimer, loadTimers]);
 
   const activeTimers = useMemo(
     () => timers.filter((t) => t.status === 'running' || t.status === 'paused'),
@@ -134,17 +193,25 @@ const ClassTimer = () => {
     [timers]
   );
 
-  // Smooth tick for live countdown cards
+  // Smooth tick for live countdown cards; flips completed timers immediately without re-counting!
   useEffect(() => {
     if (activeTimers.length === 0) return undefined;
-    let refreshed = false;
     const id = setInterval(() => {
       const now = Date.now();
       setNowMs(now);
-      const done = activeTimers.some((t) => t.status === 'running' && getRemainingMs(t, now) <= 0);
-      if (done && !refreshed) {
-        refreshed = true;
-        setTimeout(() => loadTimers(true), 600);
+      const expiredIds = activeTimers
+        .filter((t) => t.status === 'running' && getRemainingMs(t, now) <= 0)
+        .map((t) => t._id);
+      if (expiredIds.length > 0) {
+        expiredIds.forEach((eid) => completedIdsRef.current.add(eid));
+        setTimers((prev) =>
+          prev.map((item) =>
+            expiredIds.includes(item._id)
+              ? { ...item, status: 'completed', _localDeadlineMs: null, _frozenRemainingMs: 0 }
+              : item
+          )
+        );
+        setTimeout(() => loadTimers(true), 800);
       }
     }, 250);
     return () => clearInterval(id);
@@ -187,7 +254,22 @@ const ClassTimer = () => {
       };
       const { data } = await axios.post('/class-timer', payload);
       notify(data?.message || 'Live timer broadcast to students!', true);
-      loadTimers(true);
+      if (data?.timer) {
+        // Mark any previous timers for same target as stopped locally right away
+        setTimers((prev) =>
+          prev.map((item) =>
+            item.status === 'running' || item.status === 'paused'
+              ? (data.timer.scope === 'all' && item.scope === 'all') ||
+                (data.timer.scope === 'batch' && String(item.batchId) === String(data.timer.batchId))
+                ? { ...item, status: 'stopped', _localDeadlineMs: null, _frozenRemainingMs: 0 }
+                : item
+              : item
+          )
+        );
+        upsertTimer(data.timer);
+      } else {
+        loadTimers(true);
+      }
     } catch (err) {
       notify(err?.response?.data?.message || 'Failed to launch timer.', false);
     } finally {
@@ -198,8 +280,12 @@ const ClassTimer = () => {
   const runAction = async (id, action, body = {}) => {
     setActionId(`${id}:${action}`);
     try {
-      await axios.put(`/class-timer/${id}/${action}`, body);
-      loadTimers(true);
+      const { data } = await axios.put(`/class-timer/${id}/${action}`, body);
+      if (data?.timer) {
+        upsertTimer(data.timer);
+      } else {
+        loadTimers(true);
+      }
     } catch (err) {
       notify(err?.response?.data?.message || `Failed to ${action} timer.`, false);
     } finally {

@@ -407,18 +407,34 @@ const ClassStudentSpinWheelModal = ({
 
   if (!isOpen) return null;
 
-  // Minimized pill for students who want to peek at their screen mid-viva
-  if (!isHost && minimized) {
+  // Minimized floating pill for both Admin/Mentor (host) and Students
+  if (minimized) {
     return (
-      <button
-        type="button"
-        onClick={() => setMinimized(false)}
-        className="fixed bottom-5 right-5 z-[9998] flex items-center gap-2.5 px-4 py-2.5 rounded-full bg-gradient-to-r from-indigo-600 via-purple-600 to-fuchsia-600 text-white font-black text-xs shadow-2xl border border-white/25 animate-pulse cursor-pointer"
-      >
-        <Radio size={14} className="text-rose-200" />
-        <span>Live Viva Wheel • {spinning ? 'Spinning...' : winner ? `Picked: ${winner.name}` : 'Open'}</span>
-        <Maximize2 size={13} />
-      </button>
+      <div className="fixed bottom-5 right-5 z-[9998] flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-gradient-to-r from-indigo-600 via-purple-600 to-fuchsia-600 text-white font-black text-xs shadow-2xl border border-white/25">
+        <button
+          type="button"
+          onClick={() => setMinimized(false)}
+          className="flex items-center gap-2 cursor-pointer"
+          title="Expand Class Student Spin Wheel"
+        >
+          <Radio size={14} className={`text-rose-200 ${spinning ? 'animate-pulse' : ''}`} />
+          <span className="max-w-[210px] truncate">
+            {isHost ? 'Spin Wheel' : 'Live Viva Wheel'} •{' '}
+            {spinning ? 'Spinning…' : winner ? `Picked: ${winner.name}` : `${wheelCount} Left`}
+          </span>
+          <Maximize2 size={13} className="shrink-0" />
+        </button>
+        {isHost && (
+          <button
+            type="button"
+            onClick={handleCloseForEveryone}
+            title="Close for Everyone"
+            className="ml-1 w-6 h-6 rounded-full bg-white/15 hover:bg-rose-500/60 flex items-center justify-center cursor-pointer"
+          >
+            <X size={12} />
+          </button>
+        )}
+      </div>
     );
   }
 
@@ -470,16 +486,15 @@ const ClassStudentSpinWheelModal = ({
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-400/35 text-amber-300 text-[11px] font-black">
               <CheckCircle2 size={13} /> {selectedCount}/{totalInBatch} Picked
             </span>
-            {!isHost ? (
-              <button
-                type="button"
-                onClick={() => setMinimized(true)}
-                title="Minimize"
-                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-slate-200 flex items-center justify-center cursor-pointer"
-              >
-                <Minimize2 size={15} />
-              </button>
-            ) : (
+            <button
+              type="button"
+              onClick={() => setMinimized(true)}
+              title="Minimize Spin Wheel"
+              className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-slate-200 flex items-center justify-center cursor-pointer"
+            >
+              <Minimize2 size={15} />
+            </button>
+            {isHost && (
               <button
                 type="button"
                 onClick={handleCloseForEveryone}

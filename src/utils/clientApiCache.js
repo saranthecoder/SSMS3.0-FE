@@ -30,7 +30,9 @@ const BYPASS_CACHE_PATTERNS = [
   /^\/code\//,
   /\/focus-mode(?:$|\/|\?)/,
   /^\/quizzes\/[^/]+\/(?:attempt|start|submit|live)/,
-  /^\/mock-drives\/[^/]+\/(?:attempt|live)/
+  /^\/mock-drives\/[^/]+\/(?:attempt|live)/,
+  /^\/class-timer\//,
+  /^\/demo-reviews\//
 ];
 
 const MUTATION_INVALIDATION_RULES = [
@@ -73,7 +75,13 @@ const SOCKET_EVENT_INVALIDATIONS = {
   'leetcode-updated': ['/leetcode', '/analytics'],
   'quiz-updated': ['/quizzes', '/analytics'],
   'leave-updated': ['/leaves', '/attendance'],
-  'disciplinary-updated': ['/disciplinary', '/warnings', '/bank', '/analytics']
+  'disciplinary-updated': ['/disciplinary', '/warnings', '/bank', '/analytics'],
+  'class-timer:updated': ['/class-timer'],
+  'class-timer:stopped': ['/class-timer'],
+  'class-timer:completed': ['/class-timer'],
+  'demo-review:opened': ['/demo-reviews'],
+  'demo-review:updated': ['/demo-reviews'],
+  'demo-review:closed': ['/demo-reviews']
 };
 
 /**

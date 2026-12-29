@@ -54,19 +54,46 @@ const loadSavedWidth = () => {
   return DEFAULT_WIDTH;
 };
 
-const withLocalDeadline = (t) => {
+// Server-clock-synced deadline calculator (immune to client clock skew & poll jitter!)
+const syncTimerFromServer = (t, serverOffsetMs = 0) => {
   if (!t) return null;
-  const now = Date.now();
-  const remMs =
-    t.status === 'running'
-      ? Math.max(0, typeof t.remainingMs === 'number' ? t.remainingMs : (t.endsAt ? new Date(t.endsAt).getTime() - now : 0))
-      : t.status === 'paused'
-        ? Math.max(0, Number(t.remainingMsWhenPaused ?? t.remainingMs) || 0)
-        : 0;
+  const endsAtMs = t.endsAt ? new Date(t.endsAt).getTime() : 0;
+  const nowLocal = Date.now();
+
+  if (t.status === 'running') {
+    let deadlineLocalMs;
+    if (endsAtMs > 0) {
+      deadlineLocalMs = endsAtMs - serverOffsetMs;
+    } else if (typeof t.remainingMs === 'number') {
+      deadlineLocalMs = nowLocal + Math.max(0, t.remainingMs);
+    } else {
+      deadlineLocalMs = nowLocal;
+    }
+    const remMs = Math.max(0, deadlineLocalMs - nowLocal);
+    return {
+      ...t,
+      status: remMs <= 0 ? 'completed' : 'running',
+      _endsAtMs: endsAtMs,
+      _localDeadlineMs: deadlineLocalMs,
+      _frozenRemainingMs: remMs
+    };
+  }
+
+  if (t.status === 'paused') {
+    const remMs = Math.max(0, Number(t.remainingMsWhenPaused ?? t.remainingMs) || 0);
+    return {
+      ...t,
+      _endsAtMs: endsAtMs,
+      _localDeadlineMs: null,
+      _frozenRemainingMs: remMs
+    };
+  }
+
   return {
     ...t,
-    _localDeadlineMs: t.status === 'running' ? now + remMs : null,
-    _frozenRemainingMs: remMs
+    _endsAtMs: endsAtMs,
+    _localDeadlineMs: null,
+    _frozenRemainingMs: 0
   };
 };
 
@@ -83,8 +110,8 @@ const getRemainingMs = (timer, nowMs) => {
 
 /**
  * Floating draggable & resizable on-screen Classroom Timer Popup.
- * Controlled live by Admin/Mentor via Socket.IO + REST sync.
- * Announces milestones with Voice + SFX: 5m, 4m, 3m, 2m, 1m, 30s, 10s, 9..1, STOP!
+ * Controlled live by Admin/Mentor via Socket.IO + non-cached REST sync.
+ * Announces: "SaRu Timer Started", 5m, 4m, 3m, 2m, 1m, 30s, 10s, 9..1, "Time up!" (auto-disappears).
  */
 const ClassTimerPopup = ({ user, socket }) => {
   const [timer, setTimer] = useState(null);
@@ -103,6 +130,10 @@ const ClassTimerPopup = ({ user, socket }) => {
   });
 
   const announcedRef = useRef({ timerId: '', secs: new Set(), startedIds: new Set() });
+  const completedMapRef = useRef(new Map()); // timerId -> endsAtMs when completed (blocks stale resurrection!)
+  const stoppedIdsRef = useRef(new Set());
+  const serverOffsetRef = useRef(0);
+
   const dragRef = useRef(null);
   const resizeRef = useRef(null);
   const cardRef = useRef(null);
@@ -116,7 +147,14 @@ const ClassTimerPopup = ({ user, socket }) => {
 
   const isStudent = user?.role === 'student';
 
-  // Clamp position inside viewport safely
+  // Cleanup timers on unmount
+  useEffect(() => {
+    return () => {
+      clearTimeout(announcementClearRef.current);
+      clearTimeout(stoppedDismissRef.current);
+    };
+  }, []);
+
   const clampPosToViewport = useCallback((nextPos, curWidth) => {
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
     const vh = typeof window !== 'undefined' ? window.innerHeight : 720;
@@ -127,7 +165,6 @@ const ClassTimerPopup = ({ user, socket }) => {
     };
   }, []);
 
-  // Automatically unlock Web Audio API on first interaction anywhere
   useEffect(() => {
     const unlock = () => {
       if (unlockTimerAudio()) {
@@ -142,7 +179,6 @@ const ClassTimerPopup = ({ user, socket }) => {
     };
   }, []);
 
-  // Keep popup inside viewport on window resize
   useEffect(() => {
     const onResize = () => {
       setPos((p) => clampPosToViewport(p, width));
@@ -151,18 +187,107 @@ const ClassTimerPopup = ({ user, socket }) => {
     return () => window.removeEventListener('resize', onResize);
   }, [clampPosToViewport, width]);
 
-  const applyIncomingTimer = useCallback((raw, { isLiveLaunch = false } = {}) => {
+  const finishAndAutoHide = useCallback((targetTimer) => {
+    if (!targetTimer?._id) return;
+    const tid = targetTimer._id;
+
+    // Guard: never trigger Time Up twice for the same timer deadline!
+    if (completedMapRef.current.has(tid)) {
+      const doneEnds = completedMapRef.current.get(tid) || 0;
+      if (Math.abs((targetTimer._endsAtMs || 0) - doneEnds) <= 2000) return;
+    }
+    completedMapRef.current.set(tid, targetTimer._endsAtMs || 0);
+
+    if (!announcedRef.current.secs.has(0)) {
+      announcedRef.current.secs.add(0);
+      const endM = TIMER_MILESTONES.find((m) => m.sec === 0);
+      setLastAnnouncement(endM.label);
+      if (!mutedRef.current) {
+        announceTimerMilestone(endM, {
+          voiceEnabled: targetTimer.voiceEnabled !== false,
+          soundEnabled: targetTimer.soundEnabled !== false
+        });
+      }
+    }
+
+    setTimer({
+      ...targetTimer,
+      status: 'completed',
+      _frozenRemainingMs: 0,
+      _localDeadlineMs: null
+    });
+    setStoppedOverlay(true);
+    setMinimized(false);
+
+    clearTimeout(stoppedDismissRef.current);
+    stoppedDismissRef.current = setTimeout(() => {
+      setStoppedOverlay(false);
+      setTimer((prev) => (prev?._id === tid ? null : prev));
+    }, 2800);
+  }, []);
+
+  const applyIncomingTimer = useCallback((raw, { isLiveLaunch = false, offsetMs = null } = {}) => {
     if (!raw || !raw._id) return;
-    const next = withLocalDeadline(raw);
-    const remMs = getRemainingMs(next, Date.now());
+    if (stoppedIdsRef.current.has(raw._id) || raw.status === 'stopped') {
+      stoppedIdsRef.current.add(raw._id);
+      clearTimeout(stoppedDismissRef.current);
+      setStoppedOverlay(false);
+      setTimer((prev) => (prev?._id === raw._id ? null : prev));
+      return;
+    }
+
+    const useOffset = typeof offsetMs === 'number' ? offsetMs : serverOffsetRef.current;
+    const next = syncTimerFromServer(raw, useOffset);
+    const now = Date.now();
+    const remMs = getRemainingMs(next, now);
     const remSec = Math.ceil(remMs / 1000);
 
-    // If new timer OR extended past previously fired milestones, reset announced set smartly
-    const prevState = announcedRef.current;
-    const isBrandNewTimer = prevState.timerId !== next._id;
+    // Block zombie resurrection of an already-completed timer from a stale poll or out-of-order socket
+    if (completedMapRef.current.has(next._id)) {
+      const doneEnds = completedMapRef.current.get(next._id) || 0;
+      const extendedLater =
+        next.status === 'running' &&
+        next._endsAtMs > doneEnds + 3000 &&
+        remMs > 1500;
+      const resumedPaused = next.status === 'paused' && next._frozenRemainingMs > 1000;
+      if (!extendedLater && !resumedPaused) {
+        return;
+      }
+      // Admin genuinely extended this timer → allow it to run again
+      completedMapRef.current.delete(next._id);
+    }
+
+    // If server says running but remainingMs is already 0, finish cleanly without restarting!
+    if (next.status === 'completed' || (next.status === 'running' && remMs <= 0)) {
+      const cur = timerRef.current;
+      if (cur && cur._id === next._id) {
+        finishAndAutoHide(cur);
+      } else {
+        completedMapRef.current.set(next._id, next._endsAtMs || 0);
+      }
+      return;
+    }
+
+    const cur = timerRef.current;
+    const isSameTimer = Boolean(cur && cur._id === next._id);
+
+    // Avoid jarring re-sync jitter when the same running timer's endsAt hasn't genuinely changed
+    if (
+      isSameTimer &&
+      cur.status === next.status &&
+      next.status === 'running' &&
+      cur._endsAtMs > 0 &&
+      next._endsAtMs > 0 &&
+      Math.abs(cur._endsAtMs - next._endsAtMs) <= 1500
+    ) {
+      return;
+    }
+
+    // Manage milestone announcer state
+    const prevAnn = announcedRef.current;
+    const isBrandNewTimer = prevAnn.timerId !== next._id;
     if (isBrandNewTimer) {
       const prePassed = new Set();
-      // Do NOT spam milestones that already passed before student opened this timer
       for (const m of TIMER_MILESTONES) {
         if (m.sec > remSec + 1 && next.status === 'running') {
           prePassed.add(m.sec);
@@ -171,18 +296,17 @@ const ClassTimerPopup = ({ user, socket }) => {
       announcedRef.current = {
         timerId: next._id,
         secs: prePassed,
-        startedIds: prevState.startedIds || new Set()
+        startedIds: prevAnn.startedIds || new Set()
       };
-      setMuted(false); // Always unmute cleanly for a brand-new admin timer
+      setMuted(false);
       setMinimized(false);
 
-      // Announce "SaRu Timer Started" once for freshly launched running timers
-      const totalMs = Math.max(0, (Number(next.durationSeconds) || 0) * 1000);
-      const elapsedSinceStartMs = totalMs > 0 ? totalMs - remMs : 99999;
-      const isJustStarted = isLiveLaunch || elapsedSinceStartMs <= 8000;
+      // Announce "SaRu Timer Started" once for freshly launched timers (within 10s of start)
+      const startedAtMs = next.startedAt ? new Date(next.startedAt).getTime() : 0;
+      const elapsedSinceStart = startedAtMs > 0 ? Math.max(0, (now + useOffset) - startedAtMs) : 99999;
       if (
         next.status === 'running' &&
-        isJustStarted &&
+        (isLiveLaunch || elapsedSinceStart <= 10000) &&
         !announcedRef.current.startedIds.has(next._id)
       ) {
         announcedRef.current.startedIds.add(next._id);
@@ -195,10 +319,10 @@ const ClassTimerPopup = ({ user, socket }) => {
         });
       }
     } else {
-      // Remove any milestones that are now back in the future (e.g., admin added +5 min!)
-      for (const firedSec of Array.from(prevState.secs)) {
+      // Only clear milestones that are NOW back in the future (e.g., Admin added +1m / +5m)
+      for (const firedSec of Array.from(prevAnn.secs)) {
         if (firedSec < remSec - 1) {
-          prevState.secs.delete(firedSec);
+          prevAnn.secs.delete(firedSec);
         }
       }
     }
@@ -206,16 +330,27 @@ const ClassTimerPopup = ({ user, socket }) => {
     clearTimeout(stoppedDismissRef.current);
     setStoppedOverlay(false);
     setTimer(next);
-    setNowMs(Date.now());
-  }, []);
+    setNowMs(now);
+  }, [finishAndAutoHide]);
 
   const loadActiveTimer = useCallback(async () => {
     if (!isStudent) return;
     try {
-      const { data } = await axios.get('/class-timer/active', { _skipOutagePopup: true });
+      const tStart = Date.now();
+      const { data } = await axios.get('/class-timer/active', {
+        _skipOutagePopup: true,
+        _forceRefresh: true,
+        params: { _ts: tStart },
+        headers: { 'Cache-Control': 'no-cache' }
+      });
+      const tEnd = Date.now();
+      if (typeof data?.serverNow === 'number') {
+        serverOffsetRef.current = data.serverNow - Math.round((tStart + tEnd) / 2);
+      }
+
       const list = Array.isArray(data?.timers) ? data.timers : [];
       if (list.length > 0) {
-        applyIncomingTimer(list[0]);
+        applyIncomingTimer(list[0], { offsetMs: serverOffsetRef.current });
       } else {
         setTimer((prev) => (prev && prev.status === 'completed' ? prev : null));
       }
@@ -225,7 +360,7 @@ const ClassTimerPopup = ({ user, socket }) => {
   useEffect(() => {
     if (!isStudent) return undefined;
     loadActiveTimer();
-    const poll = setInterval(loadActiveTimer, 45000);
+    const poll = setInterval(loadActiveTimer, 20000);
     return () => clearInterval(poll);
   }, [isStudent, loadActiveTimer]);
 
@@ -235,17 +370,26 @@ const ClassTimerPopup = ({ user, socket }) => {
 
     const onUpdated = (payload) => {
       if (!payload?._id) return;
+      if (typeof payload.serverNow === 'number') {
+        serverOffsetRef.current = payload.serverNow - Date.now();
+      }
       if (payload.status === 'stopped') {
+        stoppedIdsRef.current.add(payload._id);
         clearTimeout(stoppedDismissRef.current);
         setStoppedOverlay(false);
         setTimer((prev) => (prev?._id === payload._id ? null : prev));
         return;
       }
-      applyIncomingTimer(payload, { isLiveLaunch: payload.status === 'running' && announcedRef.current.timerId !== payload._id });
+      const isNew = announcedRef.current.timerId !== payload._id;
+      applyIncomingTimer(payload, {
+        isLiveLaunch: isNew && payload.status === 'running',
+        offsetMs: serverOffsetRef.current
+      });
     };
 
     const onStopped = (payload) => {
       if (!payload?._id) return;
+      stoppedIdsRef.current.add(payload._id);
       clearTimeout(stoppedDismissRef.current);
       setStoppedOverlay(false);
       setTimer((prev) => (prev?._id === payload._id ? null : prev));
@@ -255,26 +399,9 @@ const ClassTimerPopup = ({ user, socket }) => {
       if (!payload?._id) return;
       const cur = timerRef.current;
       if (cur && cur._id === payload._id) {
-        // Trigger STOP milestone if not yet spoken locally
-        if (!announcedRef.current.secs.has(0)) {
-          announcedRef.current.secs.add(0);
-          const stopM = TIMER_MILESTONES.find((m) => m.sec === 0);
-          setLastAnnouncement(stopM.label);
-          if (!mutedRef.current) {
-            announceTimerMilestone(stopM, {
-              voiceEnabled: cur.voiceEnabled !== false,
-              soundEnabled: cur.soundEnabled !== false
-            });
-          }
-        }
-        setTimer({ ...cur, status: 'completed', _frozenRemainingMs: 0, _localDeadlineMs: null });
-        setStoppedOverlay(true);
-        setMinimized(false);
-        clearTimeout(stoppedDismissRef.current);
-        stoppedDismissRef.current = setTimeout(() => {
-          setStoppedOverlay(false);
-          setTimer((prev) => (prev?._id === cur._id ? null : prev));
-        }, 2800);
+        finishAndAutoHide(cur);
+      } else {
+        completedMapRef.current.set(payload._id, payload.endsAt ? new Date(payload.endsAt).getTime() : 0);
       }
     };
 
@@ -286,7 +413,7 @@ const ClassTimerPopup = ({ user, socket }) => {
       socket.off('class-timer:stopped', onStopped);
       socket.off('class-timer:completed', onCompleted);
     };
-  }, [isStudent, socket, applyIncomingTimer]);
+  }, [isStudent, socket, applyIncomingTimer, finishAndAutoHide]);
 
   // High-precision 200ms tick + exact voice & SFX milestone announcer
   useEffect(() => {
@@ -307,10 +434,9 @@ const ClassTimerPopup = ({ user, socket }) => {
 
       // Fire exact milestone matching current second
       for (const m of TIMER_MILESTONES) {
-        if (m.sec === 0) continue; // handled below when remMs <= 0
+        if (m.sec === 0) continue;
         if (remSec <= m.sec && remSec >= Math.max(1, m.sec - 1) && !firedSet.has(m.sec)) {
           firedSet.add(m.sec);
-          // For fast 9..1 ticks require exact second so voice never lags; for >=10s allow 1s jitter grace
           if (!m.fast || remSec === m.sec) {
             setLastAnnouncement(m.label);
             clearTimeout(announcementClearRef.current);
@@ -325,40 +451,14 @@ const ClassTimerPopup = ({ user, socket }) => {
         }
       }
 
-      // Timer reached ZERO → announce "Time up!" and auto-disappear
       if (remMs <= 0) {
         clearInterval(tick);
-        if (!firedSet.has(0)) {
-          firedSet.add(0);
-          const endM = TIMER_MILESTONES.find((m) => m.sec === 0);
-          setLastAnnouncement(endM.label);
-          if (!mutedRef.current) {
-            announceTimerMilestone(endM, {
-              voiceEnabled: cur.voiceEnabled !== false,
-              soundEnabled: cur.soundEnabled !== false
-            });
-          }
-        }
-        setTimer((prev) =>
-          prev && prev._id === cur._id
-            ? { ...prev, status: 'completed', _frozenRemainingMs: 0, _localDeadlineMs: null }
-            : prev
-        );
-        setStoppedOverlay(true);
-        setMinimized(false);
-        clearTimeout(stoppedDismissRef.current);
-        stoppedDismissRef.current = setTimeout(() => {
-          setStoppedOverlay(false);
-          setTimer((prev) => (prev?._id === cur._id ? null : prev));
-        }, 2800);
+        finishAndAutoHide(cur);
       }
     }, 200);
 
-    return () => {
-      clearInterval(tick);
-      clearTimeout(announcementClearRef.current);
-    };
-  }, [timer?._id, timer?.status]);
+    return () => clearInterval(tick);
+  }, [timer?._id, timer?.status, finishAndAutoHide]);
 
   // Drag handlers (mouse + touch via Pointer Events)
   const onDragStart = (e) => {
@@ -447,7 +547,6 @@ const ClassTimerPopup = ({ user, socket }) => {
   const isFinalMin = !isCompleted && !isPaused && remainingSec > 10 && remainingSec <= 60;
   const isFiveMin = !isCompleted && !isPaused && remainingSec > 60 && remainingSec <= 300;
 
-  // Color theme by urgency
   const theme = isCompleted
     ? {
         border: 'border-rose-400 shadow-[0_0_45px_rgba(244,63,94,0.65)]',
@@ -490,7 +589,6 @@ const ClassTimerPopup = ({ user, socket }) => {
                 pill: 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200'
               };
 
-  // Proportional sizing based on user-adjusted width
   const scale = width / DEFAULT_WIDTH;
   const clockFontPx = Math.round(clamp(44 * scale, 28, 92));
   const titleFontPx = Math.round(clamp(12 * scale, 10, 18));
@@ -498,7 +596,6 @@ const ClassTimerPopup = ({ user, socket }) => {
   const circumference = 2 * Math.PI * radius;
   const strokeOffset = circumference * (1 - progressPct);
 
-  // Minimized pill view (still draggable!)
   if (minimized && !isCompleted) {
     return (
       <div
@@ -549,7 +646,6 @@ const ClassTimerPopup = ({ user, socket }) => {
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
-          {/* Quick Size Presets */}
           <div className="hidden sm:flex items-center bg-black/40 rounded-lg p-0.5 border border-white/10">
             {SIZE_PRESETS.map((p) => {
               const active = Math.abs(width - p.width) < 35;
@@ -595,6 +691,7 @@ const ClassTimerPopup = ({ user, socket }) => {
             <button
               type="button"
               onClick={() => {
+                clearTimeout(stoppedDismissRef.current);
                 setStoppedOverlay(false);
                 setTimer(null);
               }}
@@ -609,7 +706,6 @@ const ClassTimerPopup = ({ user, socket }) => {
 
       {/* Main Countdown Body */}
       <div className="p-4 flex flex-col items-center justify-center relative">
-        {/* Status / Announcement Pill */}
         {(lastAnnouncement || isPaused || isCompleted) && (
           <div
             className={`mb-2 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[10px] font-black uppercase tracking-wider ${theme.pill}`}
@@ -620,7 +716,6 @@ const ClassTimerPopup = ({ user, socket }) => {
           </div>
         )}
 
-        {/* SVG Progress Ring + Clock */}
         <div
           className="relative flex items-center justify-center"
           style={{
@@ -629,14 +724,7 @@ const ClassTimerPopup = ({ user, socket }) => {
           }}
         >
           <svg className="w-full h-full -rotate-90" viewBox="0 0 128 128">
-            <circle
-              cx="64"
-              cy="64"
-              r={radius}
-              fill="none"
-              stroke="rgba(255,255,255,0.08)"
-              strokeWidth="8"
-            />
+            <circle cx="64" cy="64" r={radius} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="8" />
             <circle
               cx="64"
               cy="64"
@@ -665,7 +753,6 @@ const ClassTimerPopup = ({ user, socket }) => {
           </div>
         </div>
 
-        {/* Enable Audio Hint if not yet interacted */}
         {!audioUnlocked && !muted && (timer.voiceEnabled || timer.soundEnabled) && !isCompleted && (
           <button
             type="button"
@@ -679,20 +766,6 @@ const ClassTimerPopup = ({ user, socket }) => {
           </button>
         )}
 
-        {isCompleted && (
-          <button
-            type="button"
-            onClick={() => {
-              setStoppedOverlay(false);
-              setTimer(null);
-            }}
-            className="mt-3 px-4 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black cursor-pointer"
-          >
-            Close Timer
-          </button>
-        )}
-
-        {/* Bottom-Right Resize Grip Handle */}
         <div
           onPointerDown={onResizeStart}
           title="Drag corner to resize timer"
