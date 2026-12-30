@@ -1147,14 +1147,19 @@ const Layout = () => {
     let active = true;
 
     const loadActiveWheel = () => {
+      const tStart = Date.now();
       axios
         .get('/class-wheel/active', {
           _skipOutagePopup: true,
           _forceRefresh: true,
-          params: { _ts: Date.now() }
+          params: { _ts: tStart }
         })
         .then((res) => {
           if (!active) return;
+          const tEnd = Date.now();
+          const serverOffsetMs = typeof res.data?.serverNow === 'number'
+            ? res.data.serverNow - Math.round((tStart + tEnd) / 2)
+            : 0;
           const next = res.data?.active;
           if (next?.isOpen) {
             setLiveClassWheelSession((prev) => {
@@ -1170,7 +1175,7 @@ const Layout = () => {
               ) {
                 return prev;
               }
-              return { ...next, _event: 'hydrate' };
+              return { ...next, _event: 'hydrate', _serverOffsetMs: serverOffsetMs };
             });
           } else {
             setLiveClassWheelSession(null);

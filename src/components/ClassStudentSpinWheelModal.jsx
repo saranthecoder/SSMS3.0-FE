@@ -157,17 +157,36 @@ const ClassStudentSpinWheelModal = ({
         ? session.nextRemainingStudents
         : null;
 
-      const elapsed = Math.max(0, Date.now() - (Number(session.spinStartedAt) || Date.now()));
-      const totalDur = Number(session.durationMs) || 5500;
-      const remainingMs = Math.max(0, totalDur - elapsed);
+      const hostDur = Number(session.durationMs) || 5500;
+      const studentExtraMs = Number(session.studentExtraDurationMs) || 2000;
+      // For students, ALWAYS spin slower/longer (hostDur + 2s) starting from receipt so
+      // skewed laptop clocks can NEVER reveal the winner before the mentor!
+      const effectiveDur = isHost ? hostDur : hostDur + studentExtraMs;
 
-      if (remainingMs <= 80) {
-        setSpinDurationMs(0);
-        setRotation(Number(session.targetRotation) || 0);
-        setSpinning(false);
-        setWinner(session.winner || null);
+      if (isHost) {
+        const elapsed = Math.max(0, Date.now() - (Number(session.spinStartedAt) || Date.now()));
+        const remainingMs = Math.max(0, effectiveDur - elapsed);
+        if (remainingMs <= 80) {
+          setSpinDurationMs(0);
+          setRotation(Number(session.targetRotation) || 0);
+          setSpinning(false);
+          setWinner(session.winner || null);
+        } else {
+          setSpinDurationMs(remainingMs);
+          setSpinning(true);
+          requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+              setRotation(Number(session.targetRotation) || 0);
+            });
+          });
+          if (finishTimerRef.current) clearTimeout(finishTimerRef.current);
+          finishTimerRef.current = setTimeout(() => {
+            setSpinning(false);
+            setWinner(session.winner || null);
+          }, remainingMs + 70);
+        }
       } else {
-        setSpinDurationMs(remainingMs);
+        setSpinDurationMs(effectiveDur);
         setSpinning(true);
         requestAnimationFrame(() => {
           requestAnimationFrame(() => {
@@ -178,7 +197,7 @@ const ClassStudentSpinWheelModal = ({
         finishTimerRef.current = setTimeout(() => {
           setSpinning(false);
           setWinner(session.winner || null);
-        }, remainingMs + 70);
+        }, effectiveDur + 120);
       }
       return;
     }
@@ -199,9 +218,14 @@ const ClassStudentSpinWheelModal = ({
       }
       if (session._event === 'hydrate' && session.lastSpin?.spinId) {
         const ls = session.lastSpin;
-        const elapsed = Math.max(0, Date.now() - (Number(ls.spinStartedAt) || Date.now()));
-        const remainingMs = Math.max(0, (Number(ls.durationMs) || 5500) - elapsed);
-        if (remainingMs > 80) {
+        const offsetMs = typeof session._serverOffsetMs === 'number' ? session._serverOffsetMs : 0;
+        const serverEstimatedNow = Date.now() + offsetMs;
+        const hostDur = Number(ls.durationMs) || 5500;
+        const studentExtraMs = Number(ls.studentExtraDurationMs) || 2000;
+        const effectiveDur = isHost ? hostDur : hostDur + studentExtraMs;
+        const elapsed = Math.max(0, serverEstimatedNow - (Number(ls.spinStartedAt) || serverEstimatedNow));
+        const remainingMs = Math.max(0, effectiveDur - elapsed);
+        if (remainingMs > 120) {
           handledSpinIdRef.current = ls.spinId;
           // Hide the in-progress winner from Already Selected until moving to next
           const prevWinners = Array.isArray(session.recentWinners)
@@ -221,14 +245,14 @@ const ClassStudentSpinWheelModal = ({
           finishTimerRef.current = setTimeout(() => {
             setSpinning(false);
             setWinner(ls.winner || null);
-          }, remainingMs + 70);
+          }, remainingMs + 100);
         } else {
           setRotation(Number(ls.targetRotation) || 0);
           setWinner(ls.winner || null);
         }
       }
     }
-  }, [session]);
+  }, [session, isHost]);
 
   // Smoothly kick off GPU-accelerated CSS rotation using double rAF so browser commits start frame
   const startSmoothRotation = (targetRot, durMs, onDone) => {
@@ -566,7 +590,9 @@ const ClassStudentSpinWheelModal = ({
                       transform: `rotate(${rotation}deg) translateZ(0)`,
                       transitionProperty: 'transform',
                       transitionDuration: spinning ? `${spinDurationMs}ms` : '0ms',
-                      transitionTimingFunction: 'cubic-bezier(0.12, 0.72, 0.08, 1)',
+                      transitionTimingFunction: isHost
+                        ? 'cubic-bezier(0.12, 0.72, 0.08, 1)'
+                        : 'cubic-bezier(0.08, 0.78, 0.06, 1)',
                       willChange: spinning ? 'transform' : 'auto',
                       backfaceVisibility: 'hidden'
                     }}
