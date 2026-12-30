@@ -103,6 +103,7 @@ const BarcodeCheckIn = () => {
   const [retryingId, setRetryingId] = useState('');
   const [retryingAll, setRetryingAll] = useState(false);
   const [exceptionId, setExceptionId] = useState('');
+  const [removingPendingId, setRemovingPendingId] = useState('');
   const [showManualModal, setShowManualModal] = useState(false);
   const [manualSearch, setManualSearch] = useState('');
   const [manualReason, setManualReason] = useState('Manual On-Site Check-In (No Mobile / ID Card)');
@@ -429,6 +430,50 @@ const BarcodeCheckIn = () => {
       await executeSingleScan({ code, retry: true });
     } finally {
       setRetryingId('');
+      focusScanner();
+    }
+  };
+
+  const handleRemovePending = async (row) => {
+    const s = getStudent(row);
+    const sid = String(s._id || row?.studentId || '');
+    if (!sid || removingPendingId === sid) return;
+    setRemovingPendingId(sid);
+    try {
+      const { data } = await axios.post(`/mobile-deposit/cancel-pending/${sid}`);
+      // Clear scan debounce so the student can immediately scan & retry right away
+      if (s.rollNumber) recentCodeMapRef.current.delete(String(s.rollNumber).trim().toLowerCase());
+      if (s.barcodeId) recentCodeMapRef.current.delete(String(s.barcodeId).trim().toLowerCase());
+      // Optimistically remove from Waiting Phone Lock column
+      setDeposits((prev) =>
+        prev.map((item) => {
+          const rSid = String((item?.studentId && item.studentId._id) || item?.studentId || '');
+          if (rSid !== sid) return item;
+          return {
+            ...item,
+            depositStatus: 'NOT_DEPOSITED',
+            isKioskLocked: false,
+            pendingSince: null
+          };
+        })
+      );
+      setLastResult({
+        id: `removed-${Date.now()}-${sid}`,
+        at: new Date().toLocaleTimeString(),
+        status: 'REMOVED',
+        student: { _id: sid, name: s.name || 'Student', rollNumber: s.rollNumber || '' },
+        message: data?.message || `${s.name || 'Student'} removed from Waiting Phone Lock — ready to scan again.`
+      });
+    } catch (err) {
+      setLastResult({
+        id: `err-rem-${Date.now()}`,
+        at: new Date().toLocaleTimeString(),
+        status: 'ERROR',
+        message: err?.response?.data?.message || 'Could not remove student from waiting queue.'
+      });
+      playErrorBuzz();
+    } finally {
+      setRemovingPendingId('');
       focusScanner();
     }
   };
@@ -1917,7 +1962,7 @@ const BarcodeCheckIn = () => {
                     )}
                     <button
                       type="button"
-                      disabled={exceptionId === sid}
+                      disabled={exceptionId === sid || removingPendingId === sid}
                       onClick={() => handleAcceptException({ _id: sid, name: s.name, rollNumber: s.rollNumber })}
                       className="px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 disabled:opacity-50 border border-sky-400/45 text-sky-200 text-[11px] font-extrabold inline-flex items-center gap-1"
                     >
@@ -1925,6 +1970,18 @@ const BarcodeCheckIn = () => {
                         ? <Loader2 className="w-3 h-3 animate-spin" />
                         : <ShieldCheck className="w-3 h-3" />}
                       Accept Exception
+                    </button>
+                    <button
+                      type="button"
+                      disabled={removingPendingId === sid || exceptionId === sid}
+                      onClick={() => handleRemovePending(row)}
+                      title="Remove from waiting queue so student can scan & try again"
+                      className="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 disabled:opacity-50 border border-rose-500/40 text-rose-300 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      {removingPendingId === sid
+                        ? <Loader2 className="w-3 h-3 animate-spin" />
+                        : <X className="w-3 h-3" />}
+                      Remove
                     </button>
                   </div>
                 </div>

@@ -73,8 +73,8 @@
 }
 
 @keyframes ny-fairy-twinkle {
-  0%, 100% { opacity: 0.45; transform: scale(0.88); }
-  50% { opacity: 1; transform: scale(1.22); }
+  0%, 100% { opacity: 0.5; }
+  50% { opacity: 1; }
 }
 
 @keyframes ny-bulb-glow {
@@ -107,7 +107,7 @@
 
 .ny-year-glow { animation: ny-glow-pulse 2.4s ease-in-out infinite; }
 .ny-sparkle-icon { animation: ny-sparkle-twinkle 2.2s ease-in-out infinite; }
-.ny-fairy-bulb { will-change: opacity, transform; animation: ny-fairy-twinkle 2.6s ease-in-out infinite; }
+.ny-fairy-bulb { animation: ny-fairy-twinkle 2.8s ease-in-out infinite; }
 .ny-bulb { border-radius: 9999px; animation: ny-bulb-glow 1.9s ease-in-out infinite; }
 .ny-orb-float { animation: ny-float-orb 11s ease-in-out infinite; }
 .ny-shockwave { animation: ny-shockwave-expand 1.35s cubic-bezier(0.16, 1, 0.3, 1) forwards; }

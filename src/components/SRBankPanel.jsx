@@ -550,8 +550,8 @@ const SRBankPanel = ({ mode = 'student', onBalanceChanged }) => {
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               {isTreasury
-                ? `Branch: SRSMS Digital Treasury Campus • IFSC: ${card?.ifsc || 'SRBI0000108'} • A/C: ${card?.accountNumber || '—'}`
-                : `Branch: SRSMS Digital Treasury Campus • IFSC: ${card?.ifsc || 'SRBI0000108'} • Account Statement & NEFT Transfers`}
+                ? `Branch: SRMS27 Digital Treasury Campus • IFSC: ${card?.ifsc || 'SRBI0000108'} • A/C: ${card?.accountNumber || '—'}`
+                : `Branch: SRMS27 Digital Treasury Campus • IFSC: ${card?.ifsc || 'SRBI0000108'} • Account Statement & NEFT Transfers`}
             </p>
           </div>
         </div>

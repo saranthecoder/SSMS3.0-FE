@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
@@ -41,6 +41,7 @@ import DoubleCoinsCelebration from './DoubleCoinsCelebration';
 import ClassStudentSpinWheelModal from './ClassStudentSpinWheelModal';
 import DemoReviewPopupModal from './DemoReviewPopupModal';
 import ClassTimerPopup from './ClassTimerPopup';
+const SaruWebIdeDrawer = lazy(() => import('./SaruWebIdeDrawer'));
 import NewYearBadge from './newyear/NewYearBadge';
 import NewYearAmbientBackdrop from './newyear/NewYearAmbientBackdrop';
 import { useNewYearTheme } from './newyear/NewYearThemeContext';
@@ -127,6 +128,7 @@ const Layout = () => {
   const [focusModalOpen, setFocusModalOpen] = useState(false);
   const [sidebarEditorOpen, setSidebarEditorOpen] = useState(false);
   const [classWheelOpen, setClassWheelOpen] = useState(false);
+  const [saruWebIdeOpen, setSaruWebIdeOpen] = useState(false);
   const [liveClassWheelSession, setLiveClassWheelSession] = useState(null);
   const [reloadingInternal, setReloadingInternal] = useState(false);
   const [routeReloadNonces, setRouteReloadNonces] = useState({});
@@ -165,13 +167,11 @@ const Layout = () => {
   const customPanelName = user?.role === 'admin' 
     ? 'SRAC 2.0' 
     : user?.role === 'mentor'
-    ? "SRMS - SaRu's Management System"
-    : (authPanelName || activeBatch?.panelName?.trim() || 'SRMS');
+    ? "SRMS27 - SaRu's Management System"
+    : 'SRMS27';
   const customPanelSubheading = user?.role === 'admin' 
     ? 'SR Admin Console & Maintenance System' 
-    : user?.role === 'mentor'
-    ? "SaRu's Management System"
-    : (authPanelSubheading || activeBatch?.panelSubheading?.trim() || "SaRu's Management System");
+    : "SaRu's Management System";
   const navigate = useNavigate();
   const location = useLocation();
   const pathnameRef = useRef(location.pathname);
@@ -1141,20 +1141,65 @@ const Layout = () => {
     };
   }, [user?.role, socket, gamificationData?.pendingSrstPopup, presentSrstPopup]);
 
-  // Live Class Student Spin Wheel (Viva) — student overlay hydration + real-time Socket.io sync
+  // Live Class Student Spin Wheel (Viva) — student overlay hydration + real-time Socket.io + resilient fallback sync
   useEffect(() => {
     if (!user?._id || user.role !== 'student') return undefined;
     let active = true;
-    axios.get('/class-wheel/active')
-      .then((res) => {
-        if (!active) return;
-        if (res.data?.active?.isOpen) {
-          setLiveClassWheelSession({ ...res.data.active, _event: 'hydrate' });
-        }
-      })
-      .catch(() => {});
-    return () => { active = false; };
-  }, [user?._id, user?.role]);
+
+    const loadActiveWheel = () => {
+      axios
+        .get('/class-wheel/active', {
+          _skipOutagePopup: true,
+          _forceRefresh: true,
+          params: { _ts: Date.now() }
+        })
+        .then((res) => {
+          if (!active) return;
+          const next = res.data?.active;
+          if (next?.isOpen) {
+            setLiveClassWheelSession((prev) => {
+              const prevSpinId = prev?.spinId || prev?.lastSpin?.spinId || '';
+              const nextSpinId = next?.lastSpin?.spinId || '';
+              // Do not clobber an identical already-open session or interrupt an in-progress spin animation
+              if (
+                prev &&
+                prev.sessionId === next.sessionId &&
+                prevSpinId === nextSpinId &&
+                (prev.selectedCount || 0) === (next.selectedCount || 0) &&
+                (prev.students?.length || 0) === (next.students?.length || 0)
+              ) {
+                return prev;
+              }
+              return { ...next, _event: 'hydrate' };
+            });
+          } else {
+            setLiveClassWheelSession(null);
+          }
+        })
+        .catch(() => {});
+    };
+
+    loadActiveWheel();
+    const poll = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      loadActiveWheel();
+    }, 5000);
+    const onVisible = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        loadActiveWheel();
+      }
+    };
+    const onReconnect = () => loadActiveWheel();
+    document.addEventListener('visibilitychange', onVisible);
+    if (socket) socket.on('connect', onReconnect);
+
+    return () => {
+      active = false;
+      clearInterval(poll);
+      document.removeEventListener('visibilitychange', onVisible);
+      if (socket) socket.off('connect', onReconnect);
+    };
+  }, [user?._id, user?.role, socket]);
 
   useEffect(() => {
     if (!socket || user?.role !== 'student') return undefined;
@@ -1193,8 +1238,8 @@ const Layout = () => {
   }, []);
 
   useEffect(() => {
-    if (user?.role === 'mentor') {
-      document.title = "SRMS - SaRu's Management System";
+    if (user?.role === 'mentor' || user?.role === 'student') {
+      document.title = "SRMS27 - SaRu's Management System";
       return;
     }
     if (customPanelName && customPanelSubheading) {
@@ -1202,7 +1247,7 @@ const Layout = () => {
     } else if (customPanelName) {
       document.title = customPanelName;
     } else {
-      document.title = "SRMS - SaRu's Management System";
+      document.title = "SRMS27 - SaRu's Management System";
     }
   }, [user?.role, customPanelName, customPanelSubheading]);
 
@@ -2574,7 +2619,7 @@ const Layout = () => {
       showGlossyNotification({
         typeLabel: 'Coins Received',
         title: `+${data.amount} Coins`,
-        subtitle: data.sender?.name || 'SRSMS Rewards',
+        subtitle: data.sender?.name || 'SRMS27 Rewards',
         text: data.reason || `${data.sender?.name || 'A friend'} shared ${data.amount} gamification coins with you!`,
         iconLetter: <GoldCoinIcon size={22} />,
         gradient: 'linear-gradient(135deg, #f59e0b, #d97706)',
@@ -3018,6 +3063,7 @@ const Layout = () => {
         { name: 'Class Spin Wheel', path: '#class-spin-wheel', icon: <Disc3 size={20} />, onClick: () => setClassWheelOpen(true) },
         { name: 'Demo Reviews', path: '/demo-reviews', icon: <Star size={20} /> },
         { name: 'Class Timer', path: '/class-timer', icon: <Timer size={20} /> },
+        { name: 'SaRu IDE Web', path: '#saru-ide-web', icon: <Code size={20} />, onClick: () => setSaruWebIdeOpen(true) },
         { name: 'Attendance Tracker', path: '/attendance-tracker', icon: <Clock size={20} /> },
         { name: 'Performance Reports', path: '/performance-reports', icon: <BarChart3 size={20} /> },
         { name: 'Cluster Applications', path: '/cluster-applications', icon: <Layers size={20} />, badge: getBadge('clusterRequests', clusterRequestsCount) },
@@ -3083,6 +3129,7 @@ const Layout = () => {
         { name: 'Class Spin Wheel', path: '#class-spin-wheel', icon: <Disc3 size={20} />, onClick: () => setClassWheelOpen(true) },
         { name: 'Demo Reviews', path: '/demo-reviews', icon: <Star size={20} /> },
         { name: 'Class Timer', path: '/class-timer', icon: <Timer size={20} /> },
+        { name: 'SaRu IDE Web', path: '#saru-ide-web', icon: <Code size={20} />, onClick: () => setSaruWebIdeOpen(true) },
         { name: 'Attendance Tracker', path: '/attendance-tracker', icon: <Clock size={20} /> },
         { name: 'Performance Reports', path: '/performance-reports', icon: <BarChart3 size={20} /> },
         { name: 'Cluster Applications', path: '/cluster-applications', icon: <Layers size={20} />, badge: getBadge('clusterRequests', clusterRequestsCount) },
@@ -3116,6 +3163,7 @@ const Layout = () => {
       label: 'Learning',
       links: [
         { name: 'My Tasks', path: '/student/tasks', icon: <FileText size={20} />, badge: getBadge('tasks', pendingCount) },
+        { name: 'SaRu IDE Web', path: '#saru-ide-web', icon: <Code size={20} />, onClick: () => setSaruWebIdeOpen(true) },
         { name: 'LeetCode', path: '/student/leetcode', icon: <Code size={20} /> },
         { name: 'Quiz Tests', path: '/student/quizzes', icon: <ClipboardCheck size={20} /> },
         { name: 'My Notes', path: '/student/notes', icon: <BookOpen size={20} /> },
@@ -3523,12 +3571,12 @@ const Layout = () => {
             <div className="relative shrink-0">
               <div className="absolute inset-0 bg-theme-primary/20 blur-xl rounded-full scale-150 group-hover:bg-theme-primary/30 transition-all duration-500"></div>
               <div className="relative w-11 h-11 rounded-xl brand-logo-3d p-0.5 flex items-center justify-center overflow-hidden">
-                <img src="/logo.png" alt="SRMS Logo" className="w-full h-full object-contain rounded-lg" />
+                <img src="/logo.png" alt="SRMS27 Logo" className="w-full h-full object-contain rounded-lg" />
               </div>
             </div>
             <div className="flex flex-col relative z-10 min-w-0 flex-1 justify-center">
-              <span className="brand-title-3d font-black text-[20px] leading-tight text-slate-900 dark:text-white group-hover:text-theme-primary truncate" title={user?.role === 'mentor' ? "SRMS - SaRu's Management System" : (customPanelName || 'SRMS')}>
-                {user?.role === 'mentor' ? 'SRMS' : (customPanelName || 'SRMS')}
+              <span className="brand-title-3d font-black text-[20px] leading-tight text-slate-900 dark:text-white group-hover:text-theme-primary truncate" title={user?.role === 'admin' ? (customPanelName || 'SRAC 2.0') : "SRMS27 - SaRu's Management System"}>
+                {user?.role === 'admin' ? (customPanelName || 'SRAC 2.0') : 'SRMS27'}
               </span>
               <span className="brand-sub-3d text-[9px] font-black tracking-wider text-theme-primary uppercase leading-[1.2] line-clamp-2" title={customPanelSubheading || "SaRu's Management System"}>
                 {customPanelSubheading || "SaRu's Management System"}
@@ -3675,16 +3723,16 @@ const Layout = () => {
       {/* Main Content */}
       <main className={`flex-1 flex flex-col min-w-0 w-full overflow-x-clip lg:ml-64 relative ${location.pathname.includes('/chat') ? 'h-screen overflow-hidden' : ''}`}>
         {/* Frozen Top Bar Header */}
-        <header className="sticky top-0 z-40 h-16 lg:h-[68px] w-full shrink-0 flex items-center justify-between gap-2 lg:gap-3 px-3 sm:px-5 lg:px-6 bg-white/75 dark:bg-slate-900/75 backdrop-blur-2xl border-b border-slate-200/60 dark:border-white/10 transition-colors duration-300 overflow-x-clip">
+        <header className="sticky top-0 z-40 h-16 lg:h-[68px] w-full shrink-0 flex items-center justify-between gap-3 px-3 sm:px-5 lg:px-6 bg-white/75 dark:bg-slate-900/75 backdrop-blur-2xl border-b border-slate-200/60 dark:border-white/10 transition-colors duration-300 overflow-x-clip">
           {/* Left: Mobile Brand / Desktop Title & Badge */}
-          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
             {/* Mobile Branding */}
             <div className="lg:hidden flex items-center gap-2 min-w-0">
               <div className="w-8 h-8 rounded-xl bg-white/80 dark:bg-slate-800/80 shadow-2xs p-1 flex items-center justify-center overflow-hidden shrink-0 border border-slate-200/60 dark:border-white/10">
                 <img src="/logo.png" alt="Logo" className="w-full h-full object-contain" />
               </div>
               <span className="hidden sm:inline font-black text-xs tracking-tight text-slate-800 dark:text-white uppercase truncate max-w-[120px]">
-                {user?.role === 'admin' ? 'SRAC 2.0' : 'SRMS'}
+                {user?.role === 'admin' ? 'SRAC 2.0' : 'SRMS27'}
               </span>
               <button
                 type="button"
@@ -3698,20 +3746,20 @@ const Layout = () => {
             </div>
 
             {/* Desktop Active Page Title & Custom Panel Name Badge */}
-            <div className="hidden lg:flex items-center gap-2.5 min-w-0">
-              <h1 className="text-base xl:text-lg font-black text-slate-900 dark:text-white capitalize tracking-tight truncate whitespace-nowrap">
+            <div className="hidden lg:flex items-center gap-2 min-w-0 overflow-hidden">
+              <h1 className="text-base xl:text-[17px] font-black text-slate-900 dark:text-white capitalize tracking-tight truncate whitespace-nowrap">
                 {activePageTitle}
               </h1>
               <button
                 type="button"
                 onClick={handleInternalPageReload}
                 disabled={reloadingInternal}
-                className="p-1.5 rounded-lg border border-slate-200/80 dark:border-slate-700/80 bg-white/80 dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 hover:text-theme-primary transition-colors cursor-pointer shrink-0"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-theme-primary hover:bg-slate-500/10 dark:hover:bg-white/10 transition-colors cursor-pointer shrink-0"
                 title="Reload current view data from server"
               >
-                <RefreshCw size={13} className={reloadingInternal ? 'animate-spin text-theme-primary' : ''} />
+                <RefreshCw size={14} className={reloadingInternal ? 'animate-spin text-theme-primary' : ''} />
               </button>
-              <NewYearBadge className="hidden sm:inline-flex" />
+              <NewYearBadge compact className="hidden xl:inline-flex" />
               {user?.role !== 'mentor' && customPanelName && (
                 <span className="hidden 2xl:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-theme-primary/10 text-theme-primary border border-theme-primary/20 truncate max-w-[180px] shadow-2xs shrink-0">
                   <Building2 size={12} className="shrink-0" />
@@ -3721,15 +3769,15 @@ const Layout = () => {
             </div>
           </div>
 
-          <div className="ml-auto flex items-center justify-end gap-1.5 xl:gap-2 shrink-0">
+          <div className="flex items-center justify-end gap-2 lg:gap-2.5 shrink-0">
 
              {/* Online Students Count */}
             <div
               title={`${onlineStudentsCount} Online`}
-              className="hidden md:flex items-center gap-1.5 bg-slate-500/10 dark:bg-white/5 text-slate-700 dark:text-slate-300 px-2.5 py-1 rounded-full text-xs font-semibold border border-slate-300/40 dark:border-white/10 shrink-0 whitespace-nowrap"
+              className="hidden md:flex items-center gap-1.5 bg-slate-500/10 dark:bg-white/5 text-slate-700 dark:text-slate-200 px-2.5 py-1.5 rounded-xl text-xs font-semibold border border-slate-300/35 dark:border-white/10 shrink-0 whitespace-nowrap tabular-nums"
             >
               <div className="w-2 h-2 rounded-full bg-theme-primary animate-pulse shrink-0"></div>
-              <span>{onlineStudentsCount} <span className="hidden xl:inline">Online</span></span>
+              <span>{onlineStudentsCount}<span className="hidden xl:inline"> Online</span></span>
             </div>
 
             {/* Student Timer */}
@@ -3775,44 +3823,87 @@ const Layout = () => {
               </button>
             )}
 
-            {/* DND Mode Toggle (Desktop/Tablet inline; mobile lives inside Notifications panel for zero overflow) */}
-            <button
-              onClick={toggleDndMode}
-              title={dndMode ? 'Do Not Disturb is ON — Click to resume notification popups & sounds' : 'Enable Do Not Disturb (Mute notification popups & sounds)'}
-              className={`hidden sm:flex items-center gap-1.5 px-2 py-1.5 rounded-xl border text-xs font-bold transition-all cursor-pointer shrink-0 whitespace-nowrap ${
-                dndMode
-                  ? 'bg-rose-500/15 text-rose-500 dark:text-rose-400 border-rose-500/30 shadow-sm'
-                  : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white border-slate-300/40 dark:border-white/10 hover:bg-slate-500/10 dark:hover:bg-white/10'
-              }`}
-              aria-label="Toggle Do Not Disturb"
-            >
-              <BellOff size={15} className="shrink-0" />
-              <span className="hidden xl:inline">{dndMode ? 'DND On' : 'DND'}</span>
-            </button>
+            {/* Read-Only Global Active Batch Indicator for Admin & Mentor */}
+            {(user?.role === 'admin' || user?.role === 'mentor') && (
+              <div className="flex items-center gap-1.5 bg-slate-500/10 dark:bg-white/5 border border-slate-300/35 dark:border-white/10 px-2 py-1 sm:px-2.5 sm:py-1 rounded-xl min-w-0 max-w-[150px] sm:max-w-none shrink">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="relative flex h-2 w-2 shrink-0">
+                    {isBatchClosed ? (
+                      <span className="relative inline-flex rounded-full h-2 w-2 bg-red-500"></span>
+                    ) : (
+                      <>
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                        <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+                      </>
+                    )}
+                  </span>
+                  <BookOpen size={12} className={`hidden sm:inline shrink-0 ${isBatchClosed ? 'text-red-500 dark:text-red-400' : 'text-indigo-500 dark:text-indigo-400'}`} />
+                  <span 
+                    className="text-[11px] font-bold text-slate-800 dark:text-slate-100 truncate max-w-[78px] sm:max-w-[130px] lg:max-w-[160px] xl:max-w-[200px]"
+                    title={selectedBatchName || activeBatch?.batchName || 'No Batch'}
+                  >
+                    {selectedBatchName || activeBatch?.batchName || 'No Batch'}
+                  </span>
+                  {isBatchClosed && (
+                    <span className="hidden sm:inline px-1.5 py-0.5 rounded text-[9px] font-black uppercase tracking-wider bg-red-500/10 dark:bg-red-950/60 text-red-600 dark:text-red-400 border border-red-500/20 shrink-0">
+                      Closed
+                    </span>
+                  )}
+                </div>
+                <span className="hidden sm:block h-4 w-px bg-slate-300/50 dark:bg-white/10 shrink-0" />
+                <div className="flex items-center gap-1 shrink-0">
+                  {activeBatch?._id && (
+                    <button
+                      type="button"
+                      onClick={handleLaunchTestStudentPanel}
+                      disabled={launchingTestStudent}
+                      className="flex items-center gap-1 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15 bg-emerald-500/10 border border-emerald-500/25 px-1.5 py-1 rounded-lg transition-colors shrink-0 cursor-pointer disabled:opacity-60"
+                      title={`Test Student Panel as SaRu AI - student (${activeBatch.batchName})`}
+                    >
+                      <Play size={10} />
+                      <span className="hidden md:inline">{launchingTestStudent ? 'Opening...' : 'Test'}<span className="hidden xl:inline"> Student</span></span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={openBatchModal}
+                    className="flex items-center gap-1 text-[10px] font-bold text-indigo-600 dark:text-indigo-300 hover:bg-indigo-500/15 bg-indigo-500/10 border border-indigo-500/25 px-1.5 py-1 rounded-lg transition-colors shrink-0 cursor-pointer"
+                    title="Switch Global Active Batch"
+                  >
+                    <ArrowLeftRight size={10} />
+                    <span className="hidden sm:inline">Switch</span>
+                  </button>
+                </div>
+              </div>
+            )}
 
-            {/* Notification Sound Studio Button (Desktop/Tablet inline; mobile inside Notifications panel) */}
-            <button
-              onClick={() => setShowSoundStudio(true)}
-              title="Preview & Allocate Notification Sounds"
-              className="hidden sm:flex items-center justify-center p-2 text-slate-500 hover:text-indigo-500 dark:text-slate-400 dark:hover:text-indigo-400 rounded-xl transition-all hover:bg-indigo-500/10 border border-slate-300/40 dark:border-white/10 cursor-pointer shrink-0"
-              aria-label="Notification Sounds"
-            >
-              <Volume2 size={18} />
-            </button>
+            {/* Active Cluster Pill for Student */}
+            {user?.role === 'student' && checkInAccess?.cluster?.name && (
+              <div className="hidden sm:flex items-center shrink-0 whitespace-nowrap">
+                <ClusterBadge
+                  name={checkInAccess.cluster.name}
+                  color={checkInAccess.cluster.color || 'indigo'}
+                  size="sm"
+                />
+              </div>
+            )}
+
+            {/* Grouped Utility Controls: Notifications (incl. DND & Sounds), Theme, Dark Mode */}
+            <div className="flex items-center gap-0.5 p-0.5 rounded-xl bg-slate-500/10 dark:bg-white/5 border border-slate-300/35 dark:border-white/10 shrink-0">
 
             {/* Notifications Bell */}
             <div className="relative shrink-0" ref={notificationRef}>
               <button
                 onClick={() => setShowNotifications(!showNotifications)}
-                className={`relative p-1.5 sm:p-2 rounded-xl transition-all border cursor-pointer ${
+                className={`relative p-1.5 sm:p-2 rounded-lg transition-all cursor-pointer ${
                   dndMode
-                    ? 'bg-rose-500/10 text-rose-500 border-rose-500/30'
-                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white hover:bg-slate-500/10 dark:hover:bg-white/10 border-slate-300/40 dark:border-white/10'
+                    ? 'bg-rose-500/15 text-rose-500 dark:text-rose-400'
+                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white hover:bg-slate-500/10 dark:hover:bg-white/10'
                 }`}
                 aria-label="Notifications"
-                title={dndMode ? 'Notifications (DND Active)' : 'Notifications & Sound Controls'}
+                title={dndMode ? 'Notifications (DND Active — click to manage DND & sounds)' : 'Notifications, DND & Sound Controls'}
               >
-                {dndMode ? <BellOff size={16} className="sm:w-[18px] sm:h-[18px]" /> : <Bell size={16} className="sm:w-[18px] sm:h-[18px]" />}
+                {dndMode ? <BellOff size={16} className="sm:w-[17px] sm:h-[17px]" /> : <Bell size={16} className="sm:w-[17px] sm:h-[17px]" />}
                 {notifications.length > 0 && !dndMode && (
                   <span className="absolute -top-1 -right-1 w-4 h-4 bg-rose-500 rounded-full text-[9px] font-bold text-white flex items-center justify-center shadow-md animate-in zoom-in">
                     {notifications.length > 99 ? '99+' : notifications.length}
@@ -3903,10 +3994,11 @@ const Layout = () => {
             <div className="relative shrink-0" ref={themeMenuRef}>
               <button
                 onClick={() => setShowThemeMenu(!showThemeMenu)}
-                className="p-1.5 sm:p-2 text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white rounded-xl transition-all hover:bg-slate-500/10 dark:hover:bg-white/10 border border-slate-300/40 dark:border-white/10 cursor-pointer"
+                className="p-1.5 sm:p-2 text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white rounded-lg transition-all hover:bg-slate-500/10 dark:hover:bg-white/10 cursor-pointer"
                 aria-label="Select theme color"
+                title="Theme Colors"
               >
-                <Palette size={16} className="sm:w-[18px] sm:h-[18px]" />
+                <Palette size={16} className="sm:w-[17px] sm:h-[17px]" />
               </button>
 
               {showThemeMenu && (
@@ -4073,112 +4165,16 @@ const Layout = () => {
               )}
             </div>
 
-            {/* Read-Only Global Active Batch Indicator for Admin & Mentor */}
-            {(user?.role === 'admin' || user?.role === 'mentor') && (
-              <div className="flex items-center gap-1 sm:gap-2 bg-slate-500/10 dark:bg-white/5 border border-slate-300/40 dark:border-white/10 px-2 py-1 sm:px-3 sm:py-1.5 rounded-xl shadow-2xs min-w-0 max-w-[140px] sm:max-w-none shrink">
-                <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
-                  <span className="relative flex h-2 w-2 shrink-0">
-                    {isBatchClosed ? (
-                      <span className="relative inline-flex rounded-full h-2 w-2 bg-red-500"></span>
-                    ) : (
-                      <>
-                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                        <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-                      </>
-                    )}
-                  </span>
-                  <BookOpen size={12} className={`hidden sm:inline shrink-0 ${isBatchClosed ? 'text-red-500 dark:text-red-400' : 'text-indigo-500 dark:text-indigo-400'}`} />
-                  <span 
-                    className="text-[10px] sm:text-[11px] font-black text-slate-800 dark:text-slate-100 truncate max-w-[76px] sm:max-w-[170px]"
-                    title={selectedBatchName || activeBatch?.batchName || 'No Batch'}
-                  >
-                    {selectedBatchName || activeBatch?.batchName || 'No Batch'}
-                  </span>
-                  {isBatchClosed && (
-                    <span className="hidden sm:inline px-1.5 py-0.5 rounded text-[9px] font-black uppercase tracking-wider bg-red-500/10 dark:bg-red-950/60 text-red-600 dark:text-red-400 border border-red-500/20 shrink-0">
-                      Closed
-                    </span>
-                  )}
-                </div>
-                {(user?.role === 'admin' || user?.role === 'mentor') && (
-                  <>
-                    {activeBatch?._id && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (activeBatch.focusModeEnabled) {
-                              setFocusModalOpen(true);
-                            } else {
-                              handleToggleFocusMode(true);
-                            }
-                          }}
-                          disabled={togglingFocusMode}
-                          className={`flex items-center gap-1 text-[10px] font-black px-2 py-0.5 rounded-lg border transition-all shrink-0 cursor-pointer disabled:opacity-60 ${
-                            activeBatch.focusModeEnabled
-                              ? 'bg-rose-500/20 text-rose-600 dark:text-rose-300 border-rose-500/40 animate-pulse shadow-sm'
-                              : 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30 hover:bg-amber-500/20'
-                          }`}
-                          title={
-                            activeBatch.focusModeEnabled
-                              ? `Focus Mode ACTIVE for ${activeBatch.batchName} — Click to view penalties or turn OFF`
-                              : `Enable Focus Mode (Locks all ${activeBatch.batchName} student panels into Full-Screen)`
-                          }
-                        >
-                          <Maximize2 size={10} />
-                          <span className="hidden sm:inline">
-                            {togglingFocusMode
-                              ? 'Updating...'
-                              : activeBatch.focusModeEnabled
-                                ? 'Focus ON'
-                                : 'Focus Mode'}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleLaunchTestStudentPanel}
-                          disabled={launchingTestStudent}
-                          className="flex items-center gap-1 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 hover:text-emerald-800 dark:hover:text-emerald-200 bg-emerald-50/90 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 border border-emerald-200/70 dark:border-emerald-800/60 px-1.5 py-0.5 rounded-lg transition-all shrink-0 cursor-pointer disabled:opacity-60"
-                          title={`Test Student Panel as SaRu AI - student (${activeBatch.batchName})`}
-                        >
-                          <Play size={10} />
-                          <span className="hidden md:inline">{launchingTestStudent ? 'Opening...' : 'Test Student'}</span>
-                        </button>
-                      </>
-                    )}
-                    <button
-                      type="button"
-                      onClick={openBatchModal}
-                      className="flex items-center gap-1 text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 bg-indigo-50/80 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 border border-indigo-200/60 dark:border-indigo-800/60 px-1.5 py-0.5 rounded-lg transition-all shrink-0 cursor-pointer"
-                      title="Switch Global Active Batch"
-                    >
-                      <ArrowLeftRight size={10} />
-                      <span className="hidden sm:inline">Switch</span>
-                    </button>
-                  </>
-                )}
-              </div>
-            )}
-
-            {/* Active Cluster Pill for Student */}
-            {user?.role === 'student' && checkInAccess?.cluster?.name && (
-              <div className="hidden sm:flex items-center shrink-0 whitespace-nowrap">
-                <ClusterBadge
-                  name={checkInAccess.cluster.name}
-                  color={checkInAccess.cluster.color || 'indigo'}
-                  size="sm"
-                />
-              </div>
-            )}
-
             {/* Dark Mode Toggle */}
             <button
               onClick={toggleDarkMode}
-              className="p-1.5 sm:p-2 text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white rounded-xl transition-all hover:bg-slate-500/10 dark:hover:bg-white/10 border border-slate-300/40 dark:border-white/10 cursor-pointer shrink-0"
+              className="p-1.5 sm:p-2 text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white rounded-lg transition-all hover:bg-slate-500/10 dark:hover:bg-white/10 cursor-pointer shrink-0"
               aria-label="Toggle dark mode"
+              title={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
             >
-              {darkMode ? <Sun size={16} className="sm:w-[18px] sm:h-[18px]" /> : <Moon size={16} className="sm:w-[18px] sm:h-[18px]" />}
+              {darkMode ? <Sun size={16} className="sm:w-[17px] sm:h-[17px]" /> : <Moon size={16} className="sm:w-[17px] sm:h-[17px]" />}
             </button>
+            </div>
 
             <div className="hidden md:flex flex-col items-end text-right border-l border-slate-200 dark:border-white/10 pl-3 pr-1 shrink-0 max-w-[160px]">
               <p className={`text-sm font-bold leading-tight whitespace-nowrap truncate max-w-full ${getNamecolorClass(gamificationData?.currentNamecolor || user?.currentNamecolor) || 'text-slate-800 dark:text-white'} namecolor-shine`}>{user?.name}</p>
@@ -4323,13 +4319,13 @@ const Layout = () => {
                   <Wrench size={32} />
                 </div>
                 <span className="px-3 py-1 rounded-full bg-amber-500/15 border border-amber-400/30 text-[11px] font-black uppercase tracking-widest text-amber-300">
-                  SRMS • Scheduled Maintenance
+                  SRMS27 • Scheduled Maintenance
                 </span>
                 <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
                   System Under Maintenance
                 </h1>
                 <p className="text-xs sm:text-sm text-slate-300 font-medium leading-relaxed max-w-md">
-                  {maintenanceMode.message || 'We are upgrading SRMS to serve you better. Your portal will automatically return to normal once the countdown completes.'}
+                  {maintenanceMode.message || 'We are upgrading SRMS27 to serve you better. Your portal will automatically return to normal once the countdown completes.'}
                 </p>
               </div>
 
@@ -4387,10 +4383,10 @@ const Layout = () => {
               <div className="flex items-center justify-between mb-3 pb-2 border-b border-slate-700/40">
                 <div className="flex items-center gap-2.5">
                   <div className="w-8 h-8 rounded-lg bg-white shadow p-0.5 flex items-center justify-center overflow-hidden shrink-0">
-                    <img src="/logo.png" alt="SRMS" className="w-full h-full object-contain rounded" />
+                    <img src="/logo.png" alt="SRMS27" className="w-full h-full object-contain rounded" />
                   </div>
                   <div>
-                    <span className="brand-title-3d font-black text-sm text-white leading-tight">{customPanelName || 'SRMS'}</span>
+                    <span className="brand-title-3d font-black text-sm text-white leading-tight">{user?.role === 'admin' ? (customPanelName || 'SRAC 2.0') : 'SRMS27'}</span>
                     <span className="block text-[8px] font-bold tracking-wider text-theme-primary uppercase">{customPanelSubheading || "SaRu's Management System"}</span>
                   </div>
                 </div>
@@ -5100,6 +5096,16 @@ const Layout = () => {
       {/* Live Broadcast Classroom Timer Popup (Draggable + Resizable + Voice/SFX) */}
       {user?.role === 'student' && (
         <ClassTimerPopup user={user} socket={socket} />
+      )}
+
+      {/* Right-Side Practice Scratchpad IDE ("SaRu IDE Web") — Student, Mentor & Admin */}
+      {saruWebIdeOpen && (
+        <Suspense fallback={null}>
+          <SaruWebIdeDrawer
+            isOpen={saruWebIdeOpen}
+            onClose={() => setSaruWebIdeOpen(false)}
+          />
+        </Suspense>
       )}
     </div>
   );

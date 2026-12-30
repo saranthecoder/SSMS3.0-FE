@@ -277,7 +277,7 @@ const StudentMobileCollection = ({ standaloneScan = false }) => {
             </div>
             <div>
               <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[10px] font-black uppercase tracking-wider">
-                SRSMS • Daily Mobile Collection
+                SRMS27 • Daily Mobile Collection
               </span>
               <h1 className="text-xl font-black text-white mt-0.5">Front-Bench Check-In</h1>
             </div>
@@ -333,7 +333,7 @@ const StudentMobileCollection = ({ standaloneScan = false }) => {
 
               {resRec?.status === 'awaiting_deposit' && (
                 <div className="rounded-xl bg-amber-500/15 border border-amber-400/30 p-3 text-xs text-amber-200 font-semibold">
-                  Next step: Leave your mobile phone at the front bench. Once Mentor/Admin confirms it, your laptop SRSMS Check-In will unlock.
+                  Next step: Leave your mobile phone at the front bench. Once Mentor/Admin confirms it, your laptop SRMS27 Check-In will unlock.
                 </div>
               )}
 

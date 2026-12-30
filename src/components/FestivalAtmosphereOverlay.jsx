@@ -316,10 +316,10 @@ const FestivalAtmosphereOverlay = ({ slug = '' }) => {
       const container = trailLayerRef.current;
       if (!container) return;
 
-      for (let k = 0; k < 2; k += 1) {
-        if (container.childElementCount > 44) {
-          container.firstElementChild?.remove();
-        }
+      if (container.childElementCount > 12) {
+        container.firstElementChild?.remove();
+      }
+      for (let k = 0; k < 1; k += 1) {
         const el = document.createElement('span');
         const isDot = Math.random() > 0.5;
         const size = isDot ? 4 + Math.random() * 5 : 10 + Math.random() * 10;

@@ -1257,13 +1257,11 @@ export const AuthProvider = ({ children }) => {
   const customPanelName = user?.role === 'admin' 
     ? 'SRAC 2.0' 
     : user?.role === 'mentor'
-    ? "SRSMS - SaRu Student's Management System"
-    : (activeBatch?.panelName?.trim() || 'SRSMS');
+    ? "SRMS27 - SaRu's Management System"
+    : 'SRMS27';
   const customPanelSubheading = user?.role === 'admin' 
     ? 'SR Admin Console & Maintenance System' 
-    : user?.role === 'mentor'
-    ? "SaRu Student's Management System"
-    : (activeBatch?.panelSubheading?.trim() || "SaRu Student's Management System");
+    : "SaRu's Management System";
 
   const logout = async () => {
     const isolatedTab = isTabTestSessionActive();

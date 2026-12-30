@@ -227,7 +227,7 @@ const StudentConnections = () => {
               Friend Connections & Social Hub
             </h1>
             <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 font-medium max-w-2xl mt-1.5 leading-relaxed">
-              Connect with your classmates! In SRSMS, only connected friends can share gamification coins and engage in 1-on-1 private messaging.
+              Connect with your classmates! In SRMS27, only connected friends can share gamification coins and engage in 1-on-1 private messaging.
             </p>
           </div>
 

@@ -1042,7 +1042,7 @@ const GamificationManagement = () => {
           <div className="bg-gradient-to-r from-amber-500/10 via-purple-500/10 to-indigo-500/10 border border-amber-500/20 rounded-3xl p-6">
             <h2 className="text-lg font-black text-slate-800 dark:text-white flex items-center gap-2 mb-2">
               <Shield size={20} className="text-amber-500" />
-              SRSMS Institutional Gamification Rules & Economics
+              SRMS27 Institutional Gamification Rules & Economics
             </h2>
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed max-w-3xl">
               The gamification engine translates student academic effort, consistency, problem solving, and classroom attendance into RPG leveling progression, unlockable cosmetics, and badges. Below are the official rules enforced across all backend controllers.

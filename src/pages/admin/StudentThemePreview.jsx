@@ -156,7 +156,7 @@ const StudentThemePreview = () => {
         );
         if (active && found) {
           setTheme(found);
-          document.title = `Preview: ${found.name} — SRMS Student Panel`;
+          document.title = `Preview: ${found.name} — SRMS27 Student Panel`;
         }
       } catch (err) {
         console.warn('[ThemePreview] fetch error:', err?.message);
@@ -316,7 +316,7 @@ const StudentThemePreview = () => {
             </div>
             <div className="min-w-0">
               <div className="text-base font-black tracking-tight leading-none brand-title-3d text-slate-900 dark:text-white">
-                SRMS
+                SRMS27
               </div>
               <div
                 className="text-[9px] font-black uppercase tracking-wider mt-0.5 leading-tight brand-sub-3d"
@@ -491,7 +491,7 @@ const StudentThemePreview = () => {
                   <div>
                     <div className="flex flex-wrap items-center gap-2 mb-1.5">
                       <span className="px-2.5 py-0.5 rounded-full bg-white/15 border border-white/25 text-[10px] font-black uppercase tracking-wider">
-                        SRMS Student Portal
+                        SRMS27 Student Portal
                       </span>
                       <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/25 border border-emerald-400/40 text-[10px] font-black uppercase tracking-wider">
                         Cluster A
@@ -607,7 +607,7 @@ const StudentThemePreview = () => {
                 <div className="flex items-center justify-between">
                   <div>
                     <p className="text-[10px] font-black uppercase tracking-wider opacity-75">Student ID Card</p>
-                    <p className="text-lg font-black">SRMS Base · Cluster A</p>
+                    <p className="text-lg font-black">SRMS27 Base · Cluster A</p>
                   </div>
                   <span className="px-2.5 py-1 rounded-full bg-white/20 text-[10px] font-black uppercase">
                     Active

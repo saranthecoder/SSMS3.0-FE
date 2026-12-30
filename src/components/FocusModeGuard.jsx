@@ -118,6 +118,7 @@ const FocusModeGuard = () => {
   const filePickerOpenedAtRef = useRef(0);
   const lastRouteChangeAtRef = useRef(Date.now());
   const lastInternalReloadAtRef = useRef(0);
+  const lastFocusSafePulseAtRef = useRef(0);
   const lastOnlineAtRef = useRef(0);
   const lastNetworkOutageAtRef = useRef(0);
   const graceTimeoutRef = useRef(null);
@@ -159,6 +160,7 @@ const FocusModeGuard = () => {
       lastNetworkOutageAt: lastNetworkOutageAtRef.current,
       lastRouteChangeAt: lastRouteChangeAtRef.current,
       lastInternalReloadAt: lastInternalReloadAtRef.current,
+      lastFocusSafePulseAt: lastFocusSafePulseAtRef.current,
       filePickerOpenedAt: filePickerOpenedAtRef.current,
       isSwalOpen,
       isFocusInsideIframe: isFocusInsideIframe(),
@@ -608,6 +610,19 @@ const FocusModeGuard = () => {
     window.addEventListener('ssms:network-outage', onNetworkOutageSignal);
     window.addEventListener('offline', onBrowserOffline);
     window.addEventListener('online', onBrowserOnline);
+    const onFocusSafePulse = () => {
+      lastFocusSafePulseAtRef.current = Date.now();
+    };
+    const onFocusSafeInteract = (ev) => {
+      const target = ev?.target;
+      if (target?.closest?.('[data-focus-safe="true"], .monaco-editor, .suggest-widget')) {
+        lastFocusSafePulseAtRef.current = Date.now();
+      }
+    };
+
+    window.addEventListener('ssms-focus-safe-pulse', onFocusSafePulse);
+    document.addEventListener('pointerdown', onFocusSafeInteract, true);
+    document.addEventListener('keydown', onFocusSafeInteract, true);
     document.addEventListener('fullscreenchange', onFullscreenChange);
     document.addEventListener('visibilitychange', onVisibilityChange);
     document.addEventListener('click', onFileInputInteraction, true);
@@ -627,6 +642,9 @@ const FocusModeGuard = () => {
       window.removeEventListener('ssms:network-outage', onNetworkOutageSignal);
       window.removeEventListener('offline', onBrowserOffline);
       window.removeEventListener('online', onBrowserOnline);
+      window.removeEventListener('ssms-focus-safe-pulse', onFocusSafePulse);
+      document.removeEventListener('pointerdown', onFocusSafeInteract, true);
+      document.removeEventListener('keydown', onFocusSafeInteract, true);
       document.removeEventListener('fullscreenchange', onFullscreenChange);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       document.removeEventListener('click', onFileInputInteraction, true);

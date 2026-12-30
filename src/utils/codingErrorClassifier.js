@@ -53,7 +53,7 @@ export const classifyIdeExecutionError = (err, action = 'run', isBrowserOnline =
       isUserCodeIssue: false,
       retryable: true,
       title: 'Internet / Network Connection Interrupted',
-      explanation: 'Your browser could not reach the SRSMS server because your Wi-Fi or mobile connection dropped momentarily. Your Java code did NOT crash.',
+      explanation: 'Your browser could not reach the SRMS27 server because your Wi-Fi or mobile connection dropped momentarily. Your Java code did NOT crash.',
       steps: [
         'Do NOT refresh or close this tab — your edited Java files are saved automatically.',
         'Check your Wi-Fi / hotspot signal (or toggle Wi-Fi once if needed).',
@@ -114,7 +114,7 @@ export const classifyIdeExecutionError = (err, action = 'run', isBrowserOnline =
       explanation: rawMsg || 'Your login session expired or access is currently locked.',
       steps: status === 401
         ? [
-            'Open SRSMS Student Panel in a new tab and sign in again (your code stays saved here).',
+            'Open SRMS27 Student Panel in a new tab and sign in again (your code stays saved here).',
             `Return to this tab and click ${action === 'submit' ? 'Submit' : 'Run Tests'}.`
           ]
         : ['Check your task unlock time or check-in/panel status with your Mentor/Admin.'],

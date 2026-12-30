@@ -215,8 +215,8 @@ export const speakTimerText = (text, { fast = false } = {}) => {
     } else {
       utter.lang = 'en-US';
     }
-    // Smooth, warm, natural female cadence
-    utter.rate = fast ? 1.04 : 0.93;
+    // Smooth, warm, natural female cadence; snappier for 9..1 so digits never clip each other
+    utter.rate = fast ? 1.18 : 0.94;
     utter.pitch = /time up|stop/i.test(text) ? 1.08 : 1.06;
     utter.volume = 1.0;
 
@@ -226,18 +226,19 @@ export const speakTimerText = (text, { fast = false } = {}) => {
 
 export const announceTimerMilestone = (milestone, { voiceEnabled = true, soundEnabled = true } = {}) => {
   if (!milestone) return;
+  try { window.dispatchEvent(new Event('ssms-focus-safe-pulse')); } catch {}
   if (soundEnabled) {
     playTimerSfx(milestone.sfx);
   }
   if (voiceEnabled) {
-    // Let chime open gently before the smooth female voice speaks
+    // Let chime open gently before the smooth female voice speaks; zero lag on rapid 9..1 countdown
     const delayMs = milestone.fast
-      ? 35
+      ? 0
       : milestone.sfx === 'startChime'
-        ? 380
+        ? 320
         : milestone.sfx === 'stopAlarm'
-          ? 120
-          : 220;
+          ? 80
+          : 180;
     setTimeout(() => {
       speakTimerText(milestone.speech, { fast: Boolean(milestone.fast) });
     }, delayMs);

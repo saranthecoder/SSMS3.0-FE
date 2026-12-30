@@ -1871,7 +1871,7 @@ const StudentCodingIDE = () => {
                         isDarkIde ? 'border-[#007acc]/25 text-slate-200' : 'border-sky-200 text-slate-700'
                       }`}>
                         <p>
-                          Keep <code className="font-mono font-semibold text-[#007acc]">public static void main(String[] args)</code>. SRSMS grades whatever your program{' '}
+                          Keep <code className="font-mono font-semibold text-[#007acc]">public static void main(String[] args)</code>. SRMS27 grades whatever your program{' '}
                           <span className="font-bold">prints to output</span> — do <span className="font-bold">not</span> try to <code className="font-mono">return</code> an answer from <code className="font-mono">main</code>.
                         </p>
                         <div className={`grid grid-cols-1 gap-1.5 font-mono text-[10.5px]`}>

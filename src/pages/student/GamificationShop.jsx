@@ -843,7 +843,7 @@ const GamificationShop = () => {
                     </span>
                   </h4>
                   <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
-                    Each theme transforms your entire SRSMS workspace — animated atmospheric backdrop, tinted sidebar &amp; header HUD, glass panels, glowing buttons, and typography.
+                    Each theme transforms your entire SRMS27 workspace — animated atmospheric backdrop, tinted sidebar &amp; header HUD, glass panels, glowing buttons, and typography.
                   </p>
                 </div>
               </div>
@@ -1793,7 +1793,7 @@ const GamificationShop = () => {
                 <Sparkles size={22} className="text-amber-500" /> Student Earning Guide (Live Rules)
               </h3>
               <p className="text-sm text-slate-500 dark:text-slate-400">
-                Synced directly from the SRSMS reward engine — exact coins, XP, Sunday 2× Gold &amp; Festival 3× Purple Gold bonuses, workload milestones, and 20-tier league thresholds.
+                Synced directly from the SRMS27 reward engine — exact coins, XP, Sunday 2× Gold &amp; Festival 3× Purple Gold bonuses, workload milestones, and 20-tier league thresholds.
               </p>
             </div>
             {(() => {

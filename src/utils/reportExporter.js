@@ -30,7 +30,7 @@ export const exportStudentReportPDF = async (report) => {
   doc.setTextColor(255, 255, 255);
   doc.setFontSize(18);
   doc.setFont('helvetica', 'bold');
-  doc.text("SRSMS - SaRu Student's Management System — Student Performance Report", 40, 36);
+  doc.text("SRMS27 - SaRu's Management System — Student Performance Report", 40, 36);
   doc.setFontSize(10);
   doc.setFont('helvetica', 'normal');
   doc.text(`Report Type: ${String(period.reportType || '').toUpperCase()}   |   Period: ${period.startDate} to ${period.endDate}`, 40, 56);
@@ -165,7 +165,7 @@ export const exportStudentReportPDF = async (report) => {
   });
 
   const safeName = (student.name || 'Student').replace(/[^a-z0-9]/gi, '_');
-  doc.save(`SRSMS_Report_${safeName}_${period.reportType}_${period.endDate}.pdf`);
+  doc.save(`SRMS27_Report_${safeName}_${period.reportType}_${period.endDate}.pdf`);
 };
 
 export const exportBatchSummaryPDF = async (batchName, periodLabel, reports, batchAnalytics = {}) => {
@@ -181,7 +181,7 @@ export const exportBatchSummaryPDF = async (batchName, periodLabel, reports, bat
   doc.setTextColor(255, 255, 255);
   doc.setFontSize(16);
   doc.setFont('helvetica', 'bold');
-  doc.text(`SRSMS - SaRu Student's Management System — Batch Performance Report: ${batchName}`, 36, 32);
+  doc.text(`SRMS27 - SaRu's Management System — Batch Performance Report: ${batchName}`, 36, 32);
   doc.setFontSize(10);
   doc.setFont('helvetica', 'normal');
   doc.text(`Period: ${periodLabel}   |   Students: ${reports.length}   |   Avg Consistency: ${batchAnalytics.avgConsistencyScore ?? 0}%   |   Avg Attendance: ${batchAnalytics.avgAttendancePct ?? 0}%`, 36, 52);
@@ -217,7 +217,7 @@ export const exportBatchSummaryPDF = async (batchName, periodLabel, reports, bat
   });
 
   const safeBatch = (batchName || 'Batch').replace(/[^a-z0-9]/gi, '_');
-  doc.save(`SRSMS_Batch_Report_${safeBatch}_${periodLabel}.pdf`);
+  doc.save(`SRMS27_Batch_Report_${safeBatch}_${periodLabel}.pdf`);
 };
 
 export const exportBatchReportsExcel = async (batchName, periodLabel, reports, format = 'xlsx') => {
@@ -262,8 +262,8 @@ export const exportBatchReportsExcel = async (batchName, periodLabel, reports, f
 
   const safeBatch = (batchName || 'Batch').replace(/[^a-z0-9]/gi, '_');
   if (format === 'csv') {
-    XLSX.writeFile(wb, `SRSMS_Batch_Reports_${safeBatch}_${periodLabel}.csv`, { bookType: 'csv' });
+    XLSX.writeFile(wb, `SRMS27_Batch_Reports_${safeBatch}_${periodLabel}.csv`, { bookType: 'csv' });
   } else {
-    XLSX.writeFile(wb, `SRSMS_Batch_Reports_${safeBatch}_${periodLabel}.xlsx`);
+    XLSX.writeFile(wb, `SRMS27_Batch_Reports_${safeBatch}_${periodLabel}.xlsx`);
   }
 };

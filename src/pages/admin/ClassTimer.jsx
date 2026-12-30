@@ -101,6 +101,7 @@ const ClassTimer = () => {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [toast, setToast] = useState(null);
   const serverOffsetRef = useRef(0);
+  const bestRttRef = useRef(Infinity);
   const completedIdsRef = useRef(new Set());
 
   const notify = (text, ok = true) => {
@@ -116,9 +117,7 @@ const ClassTimer = () => {
 
   const upsertTimer = useCallback((raw) => {
     if (!raw?._id) return;
-    if (typeof raw.serverNow === 'number') {
-      serverOffsetRef.current = raw.serverNow - Date.now();
-    }
+    // Never overwrite serverOffsetRef from socket payloads (change-stream delay skews clock!)
     const synced = syncTimerFromServer(raw, serverOffsetRef.current);
     if (synced.status === 'completed' || synced.status === 'stopped') {
       completedIdsRef.current.add(synced._id);
@@ -141,7 +140,16 @@ const ClassTimer = () => {
       });
       const tEnd = Date.now();
       if (typeof data?.serverNow === 'number') {
-        serverOffsetRef.current = data.serverNow - Math.round((tStart + tEnd) / 2);
+        const rtt = Math.max(0, tEnd - tStart);
+        const sampleOffset = data.serverNow - Math.round((tStart + tEnd) / 2);
+        if (
+          bestRttRef.current === Infinity ||
+          rtt <= bestRttRef.current * 1.35 ||
+          Math.abs(sampleOffset - serverOffsetRef.current) > 2500
+        ) {
+          serverOffsetRef.current = sampleOffset;
+          bestRttRef.current = Math.min(bestRttRef.current, rtt);
+        }
       }
       const list = Array.isArray(data?.timers) ? data.timers : [];
       setTimers(

@@ -9,10 +9,10 @@ const PALETTES = [
 ];
 
 const INTENSITY_MAP = {
-  low: { maxRockets: 2, particlesPerBurst: 32, spawnChance: 0.02, maxParticles: 520, trailFade: 0.22 },
-  medium: { maxRockets: 4, particlesPerBurst: 54, spawnChance: 0.044, maxParticles: 700, trailFade: 0.18 },
-  high: { maxRockets: 6, particlesPerBurst: 76, spawnChance: 0.068, maxParticles: 950, trailFade: 0.15 },
-  grand: { maxRockets: 9, particlesPerBurst: 96, spawnChance: 0.095, maxParticles: 1500, trailFade: 0.14 }
+  low: { maxRockets: 2, particlesPerBurst: 24, spawnChance: 0.025, maxParticles: 240, trailFade: 0.24, targetFps: 30, maxDpr: 1 },
+  medium: { maxRockets: 3, particlesPerBurst: 38, spawnChance: 0.04, maxParticles: 380, trailFade: 0.20, targetFps: 30, maxDpr: 1 },
+  high: { maxRockets: 5, particlesPerBurst: 64, spawnChance: 0.06, maxParticles: 760, trailFade: 0.16, targetFps: 60, maxDpr: 1.5 },
+  grand: { maxRockets: 8, particlesPerBurst: 88, spawnChance: 0.085, maxParticles: 1200, trailFade: 0.15, targetFps: 60, maxDpr: 1.5 }
 };
 
 const FireworksCanvas = ({
@@ -43,7 +43,7 @@ const FireworksCanvas = ({
 
     const resize = () => {
       const parent = canvas.parentElement;
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = Math.min(window.devicePixelRatio || 1, cfg.maxDpr || 1.5);
       width = parent ? parent.clientWidth : window.innerWidth;
       height = parent ? parent.clientHeight : window.innerHeight;
       canvas.width = Math.max(1, Math.floor(width * dpr));
@@ -151,11 +151,14 @@ const FireworksCanvas = ({
       launchRocket(width * 0.72);
     }
 
-    const frame = () => {
-      if (paused || document.hidden) {
-        rafId = requestAnimationFrame(frame);
-        return;
-      }
+    const frameIntervalMs = 1000 / (cfg.targetFps || 60);
+    let lastFrameTs = 0;
+
+    const frame = (ts = 0) => {
+      rafId = requestAnimationFrame(frame);
+      if (paused || document.hidden) return;
+      if (ts && lastFrameTs && ts - lastFrameTs < frameIntervalMs) return;
+      lastFrameTs = ts;
 
       // Fade previous frame transparently so background gradients & starfield glow through!
       ctx.save();
@@ -236,8 +239,6 @@ const FireworksCanvas = ({
       }
       ctx.globalAlpha = 1;
       particlesRef.current = nextParticles;
-
-      rafId = requestAnimationFrame(frame);
     };
 
     rafId = requestAnimationFrame(frame);

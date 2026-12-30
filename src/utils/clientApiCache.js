@@ -32,7 +32,8 @@ const BYPASS_CACHE_PATTERNS = [
   /^\/quizzes\/[^/]+\/(?:attempt|start|submit|live)/,
   /^\/mock-drives\/[^/]+\/(?:attempt|live)/,
   /^\/class-timer\//,
-  /^\/demo-reviews\//
+  /^\/demo-reviews\//,
+  /^\/class-wheel\//
 ];
 
 const MUTATION_INVALIDATION_RULES = [
@@ -81,7 +82,11 @@ const SOCKET_EVENT_INVALIDATIONS = {
   'class-timer:completed': ['/class-timer'],
   'demo-review:opened': ['/demo-reviews'],
   'demo-review:updated': ['/demo-reviews'],
-  'demo-review:closed': ['/demo-reviews']
+  'demo-review:closed': ['/demo-reviews'],
+  'class-wheel:open': ['/class-wheel'],
+  'class-wheel:spin': ['/class-wheel'],
+  'class-wheel:updated': ['/class-wheel'],
+  'class-wheel:close': ['/class-wheel']
 };
 
 /**

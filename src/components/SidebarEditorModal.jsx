@@ -41,6 +41,7 @@ const SidebarEditorModal = ({
   const [orderedPathsBySection, setOrderedPathsBySection] = useState({});
   const [sectionOrder, setSectionOrder] = useState([]);
   const [newSectionName, setNewSectionName] = useState('');
+  const [sectionFeedback, setSectionFeedback] = useState('');
   const [activeAddPickerSec, setActiveAddPickerSec] = useState(null);
   const [draggedLink, setDraggedLink] = useState(null); // { path, fromSecKey }
   const [dragOverSecKey, setDragOverSecKey] = useState(null);
@@ -126,6 +127,7 @@ const SidebarEditorModal = ({
     setSectionOrder(mergedSectionOrder);
     setSearchQuery('');
     setNewSectionName('');
+    setSectionFeedback('');
     setActiveAddPickerSec(null);
     setDraggedLink(null);
     setDragOverSecKey(null);
@@ -185,10 +187,20 @@ const SidebarEditorModal = ({
 
   const handleCreateSection = () => {
     const cleanName = newSectionName.replace(/\s+/g, ' ').trim().slice(0, 40);
-    if (!cleanName || customSections.length >= MAX_CUSTOM_SECTIONS) return;
+    if (!cleanName) {
+      setSectionFeedback('Enter a section name first.');
+      return;
+    }
+    if (customSections.length >= MAX_CUSTOM_SECTIONS) {
+      setSectionFeedback(`Maximum ${MAX_CUSTOM_SECTIONS} custom sections reached.`);
+      return;
+    }
 
     const existingNames = new Set(sectionOrder.map(k => getSectionDisplayName(k).toLowerCase()));
-    if (existingNames.has(cleanName.toLowerCase())) return;
+    if (existingNames.has(cleanName.toLowerCase())) {
+      setSectionFeedback(`A section named "${cleanName}" already exists.`);
+      return;
+    }
 
     const slug = cleanName
       .toLowerCase()
@@ -202,6 +214,7 @@ const SidebarEditorModal = ({
     setOrderedPathsBySection(prev => ({ ...prev, [newKey]: [] }));
     setSectionOrder(prev => [newKey, ...prev]);
     setNewSectionName('');
+    setSectionFeedback('');
     setSearchQuery('');
     setActiveAddPickerSec(newKey);
   };
@@ -287,6 +300,8 @@ const SidebarEditorModal = ({
       }
       return next;
     });
+    // Also auto-unhide a button when explicitly moved into a section so it shows immediately!
+    setHiddenPaths(prev => prev.filter(p => p !== path));
   };
 
   const handleLabelChange = (path, nextVal) => {
@@ -326,6 +341,7 @@ const SidebarEditorModal = ({
     setOrderedPathsBySection(defaultPathsBySec);
     setSectionOrder(defaultSectionsOrder);
     setNewSectionName('');
+    setSectionFeedback('');
     setActiveAddPickerSec(null);
   };
 
@@ -439,7 +455,10 @@ const SidebarEditorModal = ({
               <input
                 type="text"
                 value={newSectionName}
-                onChange={(e) => setNewSectionName(e.target.value)}
+                onChange={(e) => {
+                  setNewSectionName(e.target.value);
+                  if (sectionFeedback) setSectionFeedback('');
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     e.preventDefault();
@@ -461,6 +480,11 @@ const SidebarEditorModal = ({
               Create Section
             </button>
           </div>
+          {sectionFeedback && (
+            <p className="text-[11px] font-bold text-rose-500 dark:text-rose-400 px-1">
+              {sectionFeedback}
+            </p>
+          )}
         </div>
 
         {/* Scrollable Customization Body */}

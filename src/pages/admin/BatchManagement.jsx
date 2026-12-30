@@ -956,7 +956,7 @@ const BatchManagement = () => {
                       className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl focus:border-indigo-500 outline-none transition-all dark:text-white text-sm placeholder:text-slate-500 font-extrabold" 
                       value={formData.panelName || ''} 
                       onChange={e => setFormData({...formData, panelName: e.target.value})} 
-                      placeholder="e.g. PSMS (Default: SRSMS)" 
+                      placeholder="e.g. PSMS (Default: SRMS27)" 
                     />
                   </div>
 
@@ -967,7 +967,7 @@ const BatchManagement = () => {
                       className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl focus:border-indigo-500 outline-none transition-all dark:text-white text-sm placeholder:text-slate-500" 
                       value={formData.panelSubheading || ''} 
                       onChange={e => setFormData({...formData, panelSubheading: e.target.value})} 
-                      placeholder="e.g. SaRu Student's Management System" 
+                      placeholder="e.g. SaRu's Management System" 
                     />
                   </div>
                 </div>

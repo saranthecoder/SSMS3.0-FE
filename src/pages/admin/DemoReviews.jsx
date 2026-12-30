@@ -14,9 +14,20 @@ import {
   ChevronUp,
   Loader2,
   Users,
-  Clock
+  Clock,
+  Download,
+  Calendar
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { exportDailyDemoReviewsPdf } from '../../utils/demoReviewPdfExporter';
+
+const getIstDateStr = (value = Date.now()) => {
+  try {
+    return new Date(value).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+};
 
 const formatCountdown = (ms) => {
   const totalSec = Math.max(0, Math.floor(Number(ms || 0) / 1000));
@@ -104,6 +115,8 @@ const DemoReviews = () => {
   const [expandedId, setExpandedId] = useState('');
   const [toast, setToast] = useState(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [reportDate, setReportDate] = useState(() => getIstDateStr());
+  const [exportingPdf, setExportingPdf] = useState(false);
 
   const notify = (text, ok = true) => {
     setToast({ text, ok, id: Date.now() });
@@ -180,6 +193,37 @@ const DemoReviews = () => {
 
   const openSessions = useMemo(() => sessions.filter((s) => s.status === 'open'), [sessions]);
   const closedSessions = useMemo(() => sessions.filter((s) => s.status !== 'open'), [sessions]);
+
+  const sessionsForReportDate = useMemo(
+    () => sessions.filter((s) => s.createdAt && getIstDateStr(s.createdAt) === reportDate),
+    [sessions, reportDate]
+  );
+
+  const selectedBatchLabel = useMemo(() => {
+    if (!batchId || batchId === 'all') return 'All Batches';
+    const found = (batchesList || []).find((b) => String(b._id) === String(batchId));
+    return found?.batchName || 'Batch';
+  }, [batchId, batchesList]);
+
+  const handleDownloadDailyPdf = async () => {
+    if (sessionsForReportDate.length === 0) {
+      notify(`No demo reviews found for ${reportDate}.`, false);
+      return;
+    }
+    setExportingPdf(true);
+    try {
+      const res = await exportDailyDemoReviewsPdf({
+        sessions: sessionsForReportDate,
+        dateStr: reportDate,
+        batchLabel: selectedBatchLabel
+      });
+      notify(`Downloaded PDF: ${res.demoCount} demo(s), ${res.reviewCount} anonymous review(s).`, true);
+    } catch (err) {
+      notify(err?.message || 'Failed to generate PDF report.', false);
+    } finally {
+      setExportingPdf(false);
+    }
+  };
 
   // 1-second tick for live 10-min countdown; auto-refreshes when an open session expires
   useEffect(() => {
@@ -479,14 +523,43 @@ const DemoReviews = () => {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => loadSessions(false)}
-          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold cursor-pointer"
-        >
-          <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
-          Refresh
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs">
+            <Calendar size={13} className="text-amber-400 shrink-0" />
+            <input
+              type="date"
+              value={reportDate}
+              max={getIstDateStr()}
+              onChange={(e) => setReportDate(e.target.value || getIstDateStr())}
+              className="bg-transparent text-xs font-bold text-slate-100 focus:outline-none cursor-pointer"
+              title="Select date for daily PDF report"
+            />
+          </div>
+
+          <button
+            type="button"
+            disabled={exportingPdf || sessionsForReportDate.length === 0}
+            onClick={handleDownloadDailyPdf}
+            title={
+              sessionsForReportDate.length === 0
+                ? `No demo reviews on ${reportDate}`
+                : `Download anonymous PDF report for ${reportDate}`
+            }
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-extrabold shadow-lg cursor-pointer"
+          >
+            {exportingPdf ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
+            Daily PDF ({sessionsForReportDate.length})
+          </button>
+
+          <button
+            type="button"
+            onClick={() => loadSessions(false)}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold cursor-pointer"
+          >
+            <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+            Refresh
+          </button>
+        </div>
       </div>
 
       {/* Create & Launch Demo Review Form */}

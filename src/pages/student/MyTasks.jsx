@@ -1016,7 +1016,7 @@ const MyTasks = () => {
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>${safeTitle} — SRSMS Task</title>
+    <title>${safeTitle} — SRMS27 Task</title>
     <link rel="stylesheet" href="https://cdn.quilljs.com/1.3.6/quill.snow.css" />
     <style>
       :root {
@@ -1904,23 +1904,14 @@ const MyTasks = () => {
                     </span>
                   </div>
                 ) : task.taskType === 'coding' ? (
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => handleLaunchLocalIde(task._id)}
-                      title="Open in SRMS Code Studio (Local JDK, No Copy-Paste)"
-                      className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2 px-2.5 text-[11px] rounded-xl flex items-center gap-1 shadow-sm transition-colors whitespace-nowrap cursor-pointer shrink-0"
-                    >
-                      <Code2 size={12} /> Local IDE
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleOpenCodingIde(task._id, { enterFullscreen: true })}
-                      className="bg-indigo-600 hover:bg-indigo-700 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white font-bold py-2 px-3 text-xs rounded-xl flex items-center gap-1.5 shadow-sm transition-colors whitespace-nowrap cursor-pointer shrink-0"
-                    >
-                      <ExternalLink size={13} /> {isResubmit ? 'Resubmit' : 'Web IDE'}
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleLaunchLocalIde(task._id)}
+                    title="Open in SRMS Code Studio (Local JDK, No Copy-Paste)"
+                    className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2 px-3 text-xs rounded-xl flex items-center gap-1.5 shadow-sm transition-colors whitespace-nowrap cursor-pointer shrink-0"
+                  >
+                    <Code2 size={13} /> {isResubmit ? 'Resubmit (Local IDE)' : 'Local IDE'}
+                  </button>
                 ) : (
                   <button
                     type="button"

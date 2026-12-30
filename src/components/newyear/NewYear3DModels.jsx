@@ -8,7 +8,7 @@ const createRenderer = (canvas, width, height) => {
     antialias: true,
     powerPreference: 'low-power'
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
   renderer.setSize(width, height, false);
   renderer.setClearColor(0x000000, 0);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -172,9 +172,26 @@ export const NewYear2027Model3D = ({
     let rafId = null;
     const clock = new THREE.Clock();
 
-    const animate = () => {
+    let inViewport = true;
+    let io = null;
+    if (typeof IntersectionObserver !== 'undefined') {
+      io = new IntersectionObserver(
+        (entries) => {
+          inViewport = Boolean(entries[0]?.isIntersecting);
+        },
+        { threshold: 0.05 }
+      );
+      io.observe(canvas);
+    }
+
+    let lastRenderTs = 0;
+    const animate = (ts = 0) => {
       rafId = requestAnimationFrame(animate);
-      if (pausedRef.current || document.hidden) return;
+      if (pausedRef.current || document.hidden || !inViewport) return;
+      // Full 60fps when hovering/spinning, gentle 30fps while idle to save laptop GPU/CPU
+      const active = pointerRef.current.hovered || spinBoostRef.current > 0.005;
+      if (!active && ts && lastRenderTs && ts - lastRenderTs < 32) return;
+      lastRenderTs = ts;
       const t = clock.getElapsedTime();
       const ptr = pointerRef.current;
 
@@ -237,6 +254,7 @@ export const NewYear2027Model3D = ({
 
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
+      if (io) io.disconnect();
       textures.forEach((tx) => tx.dispose());
       disposeScene(scene, renderer);
     };
@@ -428,9 +446,26 @@ export const NewYear2027Letters3D = ({
     let rafId = null;
     const clock = new THREE.Clock();
 
-    const animate = () => {
+    let inViewport = true;
+    let io = null;
+    if (typeof IntersectionObserver !== 'undefined') {
+      io = new IntersectionObserver(
+        (entries) => {
+          inViewport = Boolean(entries[0]?.isIntersecting);
+        },
+        { threshold: 0.05 }
+      );
+      io.observe(canvas);
+    }
+
+    let lastRenderTs = 0;
+    const animate = (ts = 0) => {
       rafId = requestAnimationFrame(animate);
-      if (pausedRef.current || document.hidden) return;
+      if (pausedRef.current || document.hidden || !inViewport) return;
+      // Full 60fps when hovering/spinning, gentle 30fps while idle to save laptop GPU/CPU
+      const active = pointerRef.current.hovered || spinBoostRef.current > 0.005;
+      if (!active && ts && lastRenderTs && ts - lastRenderTs < 32) return;
+      lastRenderTs = ts;
       const t = clock.getElapsedTime();
       const ptr = pointerRef.current;
 
@@ -488,6 +523,7 @@ export const NewYear2027Letters3D = ({
 
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
+      if (io) io.disconnect();
       planeGeo.dispose();
       textures.forEach((tx) => tx.dispose());
       disposeScene(scene, renderer);

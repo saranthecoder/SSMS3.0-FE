@@ -1621,7 +1621,7 @@ const BatchChat = () => {
               <div className="w-7 h-7 rounded-xl bg-indigo-500/10 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 flex items-center justify-center font-bold">
                 <MessageSquare size={16} />
               </div>
-              <span>SRSMS Chat</span>
+              <span>SRMS27 Chat</span>
             </h2>
             <div className="flex items-center gap-1.5">
               {(user.role === 'admin' || user.role === 'mentor') && (
@@ -1927,7 +1927,7 @@ const BatchChat = () => {
                   {user.role === 'student' ? (
                     <div className="space-y-2">
                       <p className="text-[11px] text-slate-400">
-                        In SRSMS, students can private chat and gift coins with accepted friends. Mentors and Admins are always available.
+                        In SRMS27, students can private chat and gift coins with accepted friends. Mentors and Admins are always available.
                       </p>
                       <button
                         onClick={() => navigate('/student/connections')}

@@ -456,12 +456,12 @@ const StudentDashboard = () => {
         <div className="absolute inset-0 z-2 pointer-events-none">
           <Suspense fallback={null}>
             <MagicDust 
-              particleCount={8500}
+              particleCount={2400}
               particleColor="#f59e0b"
               particleSize={0.022}
               holdDuration={2.2}
               sequence={[
-                { type: 'text', text: customPanelName || 'SRSMS', offset: [0, 0, 0] },
+                { type: 'text', text: customPanelName || 'SRMS27', offset: [0, 0, 0] },
                 { type: 'shape', shape: 'torus', offset: [0, 0, 0] },
                 { type: 'text', text: user?.name.toUpperCase() || 'STUDENT', offset: [0, 0, 0] },
                 { type: 'shape', shape: 'sphere', offset: [0, 0, 0] }
@@ -666,7 +666,7 @@ const StudentDashboard = () => {
                 <span className="text-[10px] uppercase font-black tracking-widest px-2 py-0.5 rounded bg-amber-500 text-slate-900 animate-pulse">Top Unlocked Perks</span>
               </h2>
               <p className="text-sm text-slate-600 dark:text-slate-300 font-medium">
-                Congratulations! As the reigning Top #1 student on the SRSMS leaderboard, you have unlocked exclusive legendary privileges:
+                Congratulations! As the reigning Top #1 student on the SRMS27 leaderboard, you have unlocked exclusive legendary privileges:
               </p>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3">
                 <div className="flex items-start gap-3 bg-amber-500/5 dark:bg-amber-500/10 border border-amber-500/10 rounded-2xl p-3.5 hover:bg-amber-500/10 transition-colors">
@@ -860,7 +860,7 @@ const StudentDashboard = () => {
                   Student ID Card <ChevronRight size={12} className="opacity-0 group-hover:opacity-100 transition-opacity translate-x-[-5px] group-hover:translate-x-0" />
                 </p>
                 <h3 className="font-bold text-lg leading-none flex flex-wrap items-center gap-2">
-                  SRSMS Base
+                  SRMS27 Base
                   {(analytics?.activeCluster?.name || checkInAccess?.cluster?.name) && (
                     <ClusterBadge
                       name={analytics?.activeCluster?.name || checkInAccess?.cluster?.name}

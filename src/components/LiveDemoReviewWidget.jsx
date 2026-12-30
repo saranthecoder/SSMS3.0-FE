@@ -280,7 +280,10 @@ const LiveDemoReviewWidget = ({ user, socket, showHistoryLink = false }) => {
   if (!isStudent || sessions.length === 0) return null;
 
   return (
-    <div className="rounded-3xl bg-gradient-to-br from-slate-900 via-indigo-950/90 to-slate-950 border border-amber-400/45 shadow-[0_12px_40px_rgba(245,158,11,0.18)] overflow-hidden text-white">
+    <div
+      data-focus-safe="true"
+      className="rounded-3xl bg-gradient-to-br from-slate-900 via-indigo-950/90 to-slate-950 border border-amber-400/45 shadow-[0_12px_40px_rgba(245,158,11,0.18)] overflow-hidden text-white"
+    >
       {/* Header */}
       <div className="px-5 py-3 bg-amber-500/12 border-b border-amber-400/25 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">

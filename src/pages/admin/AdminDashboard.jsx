@@ -318,12 +318,12 @@ const AdminDashboard = () => {
           <div className="absolute inset-0 z-2 pointer-events-none">
             <Suspense fallback={null}>
               <MagicDust 
-                particleCount={8500}
+                particleCount={2400}
                 particleColor="#f59e0b"
                 particleSize={0.022}
                 holdDuration={2.2}
                 sequence={[
-                  { type: 'text', text: customPanelName || 'SRSMS', offset: [0, 0, 0] },
+                  { type: 'text', text: user?.role === 'mentor' ? 'SRMS27' : (customPanelName || 'SRMS27'), offset: [0, 0, 0] },
                   { type: 'shape', shape: 'torus', offset: [0, 0, 0] },
                   { type: 'text', text: user?.role === 'mentor' ? 'MENTOR' : 'SYSTEMS', offset: [0, 0, 0] },
                   { type: 'shape', shape: 'sphere', offset: [0, 0, 0] }
@@ -339,8 +339,8 @@ const AdminDashboard = () => {
               </span>
               <h2 className="text-2xl font-black text-white mt-2 drop-shadow-md">
                 {user?.role === 'mentor' 
-                  ? "SRSMS - SaRu Student's Management System" 
-                  : (customPanelName ? `${customPanelName} - Admin Console` : "SRSMS - SaRu Student's Management System Admin Console")}
+                  ? "SRMS27 - SaRu's Management System" 
+                  : (customPanelName ? `${customPanelName} - Admin Console` : "SRMS27 - SaRu's Management System Admin Console")}
               </h2>
               <p className="text-xs text-slate-400 mt-1 font-medium max-w-md drop-shadow">
                 {user?.role === 'mentor'

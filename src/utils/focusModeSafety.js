@@ -3,10 +3,12 @@ export const ROUTE_TRANSITION_SUPPRESSION_MS = 4500;
 export const INTERNAL_RELOAD_SUPPRESSION_MS = 3500;
 export const ONLINE_RECOVERY_SUPPRESSION_MS = 6000;
 export const NETWORK_OUTAGE_SUPPRESSION_MS = 12000;
+export const FOCUS_SAFE_PULSE_SUPPRESSION_MS = 3500;
 
 /**
  * Checks whether the current DOM focus/overlay state belongs to an internal app popup,
- * modal, iframe, file input, or internal loading overlay (safe — not an app exit).
+ * modal, IDE drawer, timer, spin wheel, demo review, Monaco widget, iframe, file input,
+ * or internal loading overlay (safe — not an app exit).
  */
 export const isInternalSafeDomState = (doc = typeof document !== 'undefined' ? document : null) => {
   if (!doc) return false;
@@ -18,7 +20,7 @@ export const isInternalSafeDomState = (doc = typeof document !== 'undefined' ? d
       if (typeof active.closest === 'function') {
         if (
           active.closest(
-            '.swal2-container, [role="dialog"], [aria-modal="true"], [data-focus-safe="true"], [data-internal-loading="true"]'
+            '.swal2-container, [role="dialog"], [aria-modal="true"], [data-focus-safe="true"], [data-internal-loading="true"], .monaco-editor, .suggest-widget'
           )
         ) {
           return true;
@@ -26,7 +28,11 @@ export const isInternalSafeDomState = (doc = typeof document !== 'undefined' ? d
       }
     }
     if (typeof doc.querySelector === 'function') {
-      if (doc.querySelector('.swal2-container.swal2-shown, [data-internal-loading="true"]')) {
+      if (
+        doc.querySelector(
+          '.swal2-container.swal2-shown, [data-internal-loading="true"], [data-focus-safe-modal="true"]'
+        )
+      ) {
         return true;
       }
     }
@@ -53,6 +59,7 @@ export const shouldSuppressFocusViolation = ({
   isFocusInsideIframe = false,
   isFocusInsideModalOrLoader = false,
   isDocumentHidden = false,
+  lastFocusSafePulseAt = 0,
   violationType = 'exit',
   now = Date.now()
 } = {}) => {
@@ -75,8 +82,16 @@ export const shouldSuppressFocusViolation = ({
   if (isSwalOpen) {
     return { suppress: true, reason: 'swal_popup' };
   }
-  if (isFocusInsideModalOrLoader) {
+  if (isFocusInsideModalOrLoader && !isDocumentHidden) {
     return { suppress: true, reason: 'modal_or_loader' };
+  }
+  if (
+    !isDocumentHidden &&
+    lastFocusSafePulseAt > 0 &&
+    now - lastFocusSafePulseAt >= 0 &&
+    now - lastFocusSafePulseAt < FOCUS_SAFE_PULSE_SUPPRESSION_MS
+  ) {
+    return { suppress: true, reason: 'focus_safe_widget' };
   }
   if (
     isFocusInsideIframe &&

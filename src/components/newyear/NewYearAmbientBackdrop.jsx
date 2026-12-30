@@ -10,8 +10,8 @@ const FAIRY_COLORS = ['#FFF6D1', '#FFE066', '#FFD700', '#FFB84D', '#FFFFFF', '#F
  * so it frames the entire viewport like a luxury gala ceiling WITHOUT covering header text or buttons.
  */
 const TopFairyLights = () => {
-  const scallops = 10;
-  const bulbsPerScallop = 4;
+  const scallops = 8;
+  const bulbsPerScallop = 3;
   const bulbs = [];
 
   for (let s = 0; s < scallops; s++) {
@@ -39,7 +39,11 @@ const TopFairyLights = () => {
   }).join(' ');
 
   return (
-    <div aria-hidden="true" className="pointer-events-none fixed inset-x-0 top-0 h-6 z-[70] overflow-hidden">
+    <div
+      aria-hidden="true"
+      className="pointer-events-none fixed inset-x-0 top-0 h-6 z-[70] overflow-hidden"
+      style={{ contain: 'layout style paint' }}
+    >
       {/* Whisper-soft warm golden ceiling glow */}
       <div
         className="absolute inset-x-0 top-0 h-5"
@@ -69,11 +73,9 @@ const TopFairyLights = () => {
             width: b.isStar ? '5px' : '3.5px',
             height: b.isStar ? '5px' : '3.5px',
             backgroundColor: b.color,
-            boxShadow: b.isStar
-              ? `0 0 5px #FFFDF0, 0 0 10px ${b.color}, 0 0 16px rgba(255, 215, 0, 0.7)`
-              : `0 0 4px ${b.color}, 0 0 9px rgba(255, 215, 0, 0.55)`,
-            animationDelay: `${((b.idx * 0.17) % 3.2).toFixed(2)}s`,
-            animationDuration: `${(2.0 + (b.idx % 4) * 0.45).toFixed(2)}s`
+            boxShadow: `0 0 ${b.isStar ? '8px' : '5px'} ${b.color}`,
+            animationDelay: `${((b.idx * 0.21) % 3.2).toFixed(2)}s`,
+            animationDuration: `${(2.4 + (b.idx % 3) * 0.6).toFixed(2)}s`
           }}
         />
       ))}
@@ -87,12 +89,12 @@ const TopFairyLights = () => {
  * with softly twinkling pearl bokeh points.
  */
 const EdgeFairyLights = ({ side = 'left' }) => {
-  const count = 22;
+  const count = 14;
   const bulbs = Array.from({ length: count }, (_, i) => {
     const color = FAIRY_COLORS[(i + (side === 'right' ? 3 : 0)) % FAIRY_COLORS.length];
     const topPct = 3 + i * (94 / (count - 1));
     const isStar = i % 4 === 1;
-    const offsetPx = 3 + (i % 3) * 1.5; // gentle organic shimmer along the outer edge
+    const offsetPx = 3 + (i % 3) * 1.5;
     return { i, color, topPct, isStar, offsetPx };
   });
 
@@ -100,6 +102,7 @@ const EdgeFairyLights = ({ side = 'left' }) => {
     <div
       aria-hidden="true"
       className={`pointer-events-none fixed inset-y-0 ${side === 'left' ? 'left-0' : 'right-0'} w-4 z-[70] overflow-hidden`}
+      style={{ contain: 'layout style paint' }}
     >
       {/* Soft vertical edge aura */}
       <div
@@ -133,11 +136,9 @@ const EdgeFairyLights = ({ side = 'left' }) => {
             width: b.isStar ? '4.5px' : '3px',
             height: b.isStar ? '4.5px' : '3px',
             backgroundColor: b.color,
-            boxShadow: b.isStar
-              ? `0 0 5px #FFFDF0, 0 0 11px ${b.color}, 0 0 16px rgba(255, 215, 0, 0.65)`
-              : `0 0 4px ${b.color}, 0 0 8px rgba(255, 215, 0, 0.5)`,
-            animationDelay: `${((b.i * 0.23 + (side === 'right' ? 0.6 : 0)) % 3.4).toFixed(2)}s`,
-            animationDuration: `${(2.2 + (b.i % 4) * 0.5).toFixed(2)}s`
+            boxShadow: `0 0 ${b.isStar ? '7px' : '5px'} ${b.color}`,
+            animationDelay: `${((b.i * 0.27 + (side === 'right' ? 0.6 : 0)) % 3.4).toFixed(2)}s`,
+            animationDuration: `${(2.6 + (b.i % 3) * 0.6).toFixed(2)}s`
           }}
         />
       ))}
@@ -153,15 +154,16 @@ const NewYearAmbientBackdrop = () => {
 
   return (
     <>
-      {/* Background atmosphere layer (behind dashboard cards) */}
+      {/* Background atmosphere layer — pure radial gradients (zero heavy Gaussian blur filters!) */}
       <div
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 z-[1] overflow-hidden"
+        style={{
+          contain: 'strict',
+          background:
+            'radial-gradient(480px circle at 18% 8%, rgba(108, 53, 181, 0.22) 0%, transparent 70%), radial-gradient(440px circle at 88% 88%, rgba(255, 77, 141, 0.14) 0%, transparent 70%), radial-gradient(360px circle at 52% 45%, rgba(255, 215, 0, 0.09) 0%, transparent 70%)'
+        }}
       >
-        <div className="ny-orb-float absolute -top-24 left-[12%] w-[480px] h-[480px] rounded-full bg-[#6C35B5]/24 blur-[130px]" />
-        <div className="ny-orb-float absolute bottom-[6%] right-[8%] w-[440px] h-[440px] rounded-full bg-[#FF4D8D]/14 blur-[135px]" style={{ animationDelay: '-4s' }} />
-        <div className="ny-orb-float absolute top-[38%] left-[48%] w-[360px] h-[360px] rounded-full bg-[#FFD700]/10 blur-[120px]" style={{ animationDelay: '-7s' }} />
-
         <FireworksCanvas
           enabled={Boolean(config.fireworks && !prefersReducedMotion)}
           intensity={config.intensity === 'high' ? 'medium' : 'low'}
@@ -173,7 +175,7 @@ const NewYearAmbientBackdrop = () => {
         <ConfettiEffect
           enabled={Boolean(config.confetti && !prefersReducedMotion)}
           intensity="low"
-          className="opacity-45"
+          className="opacity-40"
         />
       </div>
 

@@ -133,6 +133,7 @@ const ClassTimerPopup = ({ user, socket }) => {
   const completedMapRef = useRef(new Map()); // timerId -> endsAtMs when completed (blocks stale resurrection!)
   const stoppedIdsRef = useRef(new Set());
   const serverOffsetRef = useRef(0);
+  const bestRttRef = useRef(Infinity);
 
   const dragRef = useRef(null);
   const resizeRef = useRef(null);
@@ -204,6 +205,7 @@ const ClassTimerPopup = ({ user, socket }) => {
       const endM = TIMER_MILESTONES.find((m) => m.sec === 0);
       setLastAnnouncement(endM.label);
       if (!mutedRef.current) {
+        try { window.dispatchEvent(new Event('ssms-focus-safe-pulse')); } catch {}
         announceTimerMilestone(endM, {
           voiceEnabled: targetTimer.voiceEnabled !== false,
           soundEnabled: targetTimer.soundEnabled !== false
@@ -272,14 +274,20 @@ const ClassTimerPopup = ({ user, socket }) => {
     const cur = timerRef.current;
     const isSameTimer = Boolean(cur && cur._id === next._id);
 
-    // Avoid jarring re-sync jitter when the same running timer's endsAt hasn't genuinely changed
+    // Prevent micro-jitter when deadline matches within 180ms,
+    // BUT DO re-sync _localDeadlineMs when server-clock offset correction shifts the displayed second!
+    const deadlineDriftMs =
+      isSameTimer &&
+      typeof cur._localDeadlineMs === 'number' &&
+      typeof next._localDeadlineMs === 'number'
+        ? Math.abs(cur._localDeadlineMs - next._localDeadlineMs)
+        : Infinity;
+
     if (
       isSameTimer &&
       cur.status === next.status &&
       next.status === 'running' &&
-      cur._endsAtMs > 0 &&
-      next._endsAtMs > 0 &&
-      Math.abs(cur._endsAtMs - next._endsAtMs) <= 1500
+      deadlineDriftMs <= 180
     ) {
       return;
     }
@@ -302,12 +310,12 @@ const ClassTimerPopup = ({ user, socket }) => {
       setMuted(false);
       setMinimized(false);
 
-      // Announce "SaRu Timer Started" once for freshly launched timers (within 10s of start)
+      // Announce "SaRu Timer Started" once for freshly launched timers (25s grace for socket reconnect/poll)
       const startedAtMs = next.startedAt ? new Date(next.startedAt).getTime() : 0;
       const elapsedSinceStart = startedAtMs > 0 ? Math.max(0, (now + useOffset) - startedAtMs) : 99999;
       if (
         next.status === 'running' &&
-        (isLiveLaunch || elapsedSinceStart <= 10000) &&
+        (isLiveLaunch || elapsedSinceStart <= 25000) &&
         !announcedRef.current.startedIds.has(next._id)
       ) {
         announcedRef.current.startedIds.add(next._id);
@@ -345,7 +353,17 @@ const ClassTimerPopup = ({ user, socket }) => {
       });
       const tEnd = Date.now();
       if (typeof data?.serverNow === 'number') {
-        serverOffsetRef.current = data.serverNow - Math.round((tStart + tEnd) / 2);
+        const rtt = Math.max(0, tEnd - tStart);
+        const sampleOffset = data.serverNow - Math.round((tStart + tEnd) / 2);
+        // NTP-style minimum-RTT filter so slow responses never skew the clock across student panels
+        if (
+          bestRttRef.current === Infinity ||
+          rtt <= bestRttRef.current * 1.35 ||
+          Math.abs(sampleOffset - serverOffsetRef.current) > 2500
+        ) {
+          serverOffsetRef.current = sampleOffset;
+          bestRttRef.current = Math.min(bestRttRef.current, rtt);
+        }
       }
 
       const list = Array.isArray(data?.timers) ? data.timers : [];
@@ -363,7 +381,7 @@ const ClassTimerPopup = ({ user, socket }) => {
     const poll = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
       loadActiveTimer();
-    }, 15000);
+    }, 5000);
     const onVisible = () => {
       if (typeof document !== 'undefined' && !document.hidden) {
         setNowMs(Date.now());
@@ -383,9 +401,8 @@ const ClassTimerPopup = ({ user, socket }) => {
 
     const onUpdated = (payload) => {
       if (!payload?._id) return;
-      if (typeof payload.serverNow === 'number') {
-        serverOffsetRef.current = payload.serverNow - Date.now();
-      }
+      // NEVER trust socket payload.serverNow for clock offset — MongoDB change-stream propagation
+      // across 27 Render nodes adds 0.5–4s latency and permanently desyncs student panels!
       if (payload.status === 'stopped') {
         stoppedIdsRef.current.add(payload._id);
         clearTimeout(stoppedDismissRef.current);
@@ -398,6 +415,10 @@ const ClassTimerPopup = ({ user, socket }) => {
         isLiveLaunch: isNew && payload.status === 'running',
         offsetMs: serverOffsetRef.current
       });
+      // Immediately perform an RTT-measured clock calibration if we haven't locked a clean sample yet
+      if (bestRttRef.current === Infinity) {
+        loadActiveTimer();
+      }
     };
 
     const onStopped = (payload) => {
@@ -484,8 +505,12 @@ const ClassTimerPopup = ({ user, socket }) => {
         return;
       }
 
-      // Align cleanly to next tick boundary (fast inside final 12s, calm 1s otherwise)
-      const nextDelay = remSec <= 12 ? 220 : Math.max(250, (remMs % 1000) || 1000);
+      // Align strictly to the real server integer-second boundary (+20ms safety)
+      // so EVERY student laptop flips 59→58→57 and triggers voice announcements simultaneously!
+      const deadlineMs = typeof cur._localDeadlineMs === 'number' ? cur._localDeadlineMs : now + remMs;
+      const nextBoundaryMs = deadlineMs - Math.max(0, remSec - 1) * 1000;
+      const msToBoundary = Math.max(25, nextBoundaryMs - Date.now() + 20);
+      const nextDelay = remSec <= 12 ? Math.min(msToBoundary, 200) : Math.min(msToBoundary, 1020);
       timeoutId = setTimeout(runStep, nextDelay);
     };
 
@@ -638,6 +663,7 @@ const ClassTimerPopup = ({ user, socket }) => {
     return (
       <div
         ref={cardRef}
+        data-focus-safe="true"
         onPointerDown={onDragStart}
         style={{ left: `${pos.x}px`, top: `${pos.y}px` }}
         className={`fixed z-[10020] select-none touch-none cursor-grab active:cursor-grabbing rounded-full bg-slate-950/95 backdrop-blur-xl border-2 px-3.5 py-2 flex items-center gap-2.5 text-white ${theme.border}`}
@@ -662,6 +688,7 @@ const ClassTimerPopup = ({ user, socket }) => {
   return (
     <div
       ref={cardRef}
+      data-focus-safe="true"
       style={{ left: `${pos.x}px`, top: `${pos.y}px`, width: `${width}px` }}
       className={`fixed z-[10020] select-none rounded-3xl bg-slate-950/92 backdrop-blur-2xl border-2 overflow-hidden text-white transition-shadow ${theme.border} ${
         isFinalTen || isCompleted ? 'animate-pulse' : ''

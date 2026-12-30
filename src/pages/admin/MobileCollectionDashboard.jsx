@@ -2396,7 +2396,7 @@ const MobileCollectionDashboard = () => {
             </span>
             <h2 className="text-3xl font-black tracking-tight">Scan Daily Mobile Collection QR</h2>
             <p className="text-sm text-slate-300">
-              Scan using <strong>Google Lens</strong> / Phone Camera or your SRSMS Student Portal, enter your Roll Number and click <strong>Submit</strong> — then drop your mobile at the front bench for Mentor/Admin confirmation.
+              Scan using <strong>Google Lens</strong> / Phone Camera or your SRMS27 Student Portal, enter your Roll Number and click <strong>Submit</strong> — then drop your mobile at the front bench for Mentor/Admin confirmation.
             </p>
             <div className="relative bg-white rounded-3xl p-6 inline-block shadow-2xl">
               {qrDataUrl ? (

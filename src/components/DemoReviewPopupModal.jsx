@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import axios from 'axios';
 import { Star, ShieldCheck, Send, X, CheckCircle2, Loader2, MessageSquareText, Clock } from 'lucide-react';
 
@@ -20,15 +20,18 @@ const getRemainingMs = (session, nowMs) => {
   return 0;
 };
 
-const withLocalDeadline = (session) => {
+const withLocalDeadline = (session, serverOffsetMs = 0) => {
   const now = Date.now();
-  const baseRemaining =
-    typeof session.remainingMs === 'number'
-      ? Math.max(0, session.remainingMs)
-      : session.expiresAt
-        ? Math.max(0, new Date(session.expiresAt).getTime() - now)
-        : 10 * 60 * 1000;
-  return { ...session, _localDeadlineMs: now + baseRemaining };
+  const expiresAtMs = session.expiresAt ? new Date(session.expiresAt).getTime() : 0;
+  let localDeadlineMs;
+  if (expiresAtMs > 0) {
+    localDeadlineMs = expiresAtMs - serverOffsetMs;
+  } else if (typeof session.remainingMs === 'number') {
+    localDeadlineMs = now + Math.max(0, session.remainingMs);
+  } else {
+    localDeadlineMs = now + 10 * 60 * 1000;
+  }
+  return { ...session, _localDeadlineMs: localDeadlineMs };
 };
 
 const RATING_LABELS = {
@@ -93,27 +96,62 @@ const DemoReviewPopupModal = ({ user, socket }) => {
   const [errorMsg, setErrorMsg] = useState('');
   const [doneMsg, setDoneMsg] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const serverOffsetRef = useRef(0);
+  const bestRttRef = useRef(Infinity);
 
   const isStudent = user?.role === 'student';
 
   const loadActive = useCallback(async () => {
     if (!isStudent) return;
     try {
-      const { data } = await axios.get('/demo-reviews/active', { _skipOutagePopup: true });
+      const tStart = Date.now();
+      const { data } = await axios.get('/demo-reviews/active', {
+        _skipOutagePopup: true,
+        _forceRefresh: true,
+        params: { _ts: tStart }
+      });
+      const tEnd = Date.now();
+      if (typeof data?.serverNow === 'number') {
+        const rtt = Math.max(0, tEnd - tStart);
+        const sampleOffset = data.serverNow - Math.round((tStart + tEnd) / 2);
+        if (
+          bestRttRef.current === Infinity ||
+          rtt <= bestRttRef.current * 1.35 ||
+          Math.abs(sampleOffset - serverOffsetRef.current) > 2500
+        ) {
+          serverOffsetRef.current = sampleOffset;
+          bestRttRef.current = Math.min(bestRttRef.current, rtt);
+        }
+      }
       const list = Array.isArray(data?.sessions) ? data.sessions : [];
       const now = Date.now();
-      setSessions(
-        list
-          .filter((s) => !s.alreadySubmitted)
-          .map(withLocalDeadline)
-          .filter((s) => getRemainingMs(s, now) > 0)
-      );
+      const nextList = list
+        .filter((s) => !s.alreadySubmitted)
+        .map((s) => withLocalDeadline(s, serverOffsetRef.current))
+        .filter((s) => getRemainingMs(s, now) > 0);
+      setSessions(nextList);
     } catch {}
   }, [isStudent]);
 
   useEffect(() => {
-    if (!isStudent) return;
+    if (!isStudent) return undefined;
     loadActive();
+    // Resilient fallback poll so popups appear automatically without reloading even if a socket event drops
+    const poll = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      loadActive();
+    }, 6000);
+    const onVisible = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        setNowMs(Date.now());
+        loadActive();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(poll);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [isStudent, loadActive]);
 
   // 1-second countdown tick while any session is in queue; auto-drop expired ones
@@ -144,7 +182,7 @@ const DemoReviewPopupModal = ({ user, socket }) => {
     const onOpened = (payload) => {
       if (!payload?._id) return;
       if (String(payload.presenterId) === String(user?._id)) return;
-      const item = withLocalDeadline(payload);
+      const item = withLocalDeadline(payload, serverOffsetRef.current);
       setDismissedIds((prev) => {
         const next = new Set(prev);
         next.delete(item._id);
@@ -158,14 +196,19 @@ const DemoReviewPopupModal = ({ user, socket }) => {
       if (!payload?._id) return;
       setSessions((prev) => prev.filter((s) => s._id !== payload._id));
     };
+    const onReconnect = () => {
+      loadActive();
+    };
+    socket.on('connect', onReconnect);
     socket.on('demo-review:opened', onOpened);
     socket.on('demo-review:closed', onClosed);
     return () => {
       window.removeEventListener('ssms-demo-review-submitted', onSubmittedElsewhere);
+      socket.off('connect', onReconnect);
       socket.off('demo-review:opened', onOpened);
       socket.off('demo-review:closed', onClosed);
     };
-  }, [isStudent, socket, user?._id]);
+  }, [isStudent, socket, user?._id, loadActive]);
 
   const visibleSessions = sessions.filter((s) => !dismissedIds.has(s._id));
   const current = visibleSessions.find((s) => s._id === activeId) || visibleSessions[0] || null;
@@ -233,7 +276,13 @@ const DemoReviewPopupModal = ({ user, socket }) => {
   const isUrgent = remainingMs > 0 && remainingMs <= 2 * 60 * 1000;
 
   return (
-    <div className="fixed inset-0 z-[10010] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto">
+    <div
+      data-focus-safe="true"
+      data-focus-safe-modal="true"
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-[10010] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto"
+    >
       <div className="w-full max-w-md my-auto rounded-3xl bg-gradient-to-br from-slate-900 via-indigo-950/90 to-slate-950 border border-amber-400/45 shadow-[0_25px_70px_rgba(0,0,0,0.85)] overflow-hidden text-white">
         {/* Top bar */}
         <div className="px-5 py-3.5 bg-amber-500/12 border-b border-amber-400/25 flex items-center justify-between gap-2">

@@ -17,6 +17,23 @@ const formatLocalISO = (dateStr) => {
   return localTime.toISOString().slice(0, 16);
 };
 
+const TOMORROW_RELEASE_PRESETS = [
+  { label: '5:00 AM', hour: 5, minute: 0 },
+  { label: '6:00 AM', hour: 6, minute: 0 },
+  { label: '9:30 AM', hour: 9, minute: 30 }
+];
+
+const getTomorrowSchedulePair = (hour, minute, xpTimeoutHours = 1) => {
+  const sched = new Date();
+  sched.setDate(sched.getDate() + 1);
+  sched.setHours(hour, minute, 0, 0);
+  const reward = new Date(sched.getTime() + xpTimeoutHours * 60 * 60 * 1000);
+  return {
+    scheduledAt: formatLocalISO(sched),
+    rewardDeadline: formatLocalISO(reward)
+  };
+};
+
 const AdminLeetcode = () => {
   const { socket } = useAuth();
   const { selectedBatchId, selectedBatchName } = useGlobalBatch();
@@ -24,14 +41,17 @@ const AdminLeetcode = () => {
   const [clusters, setClusters] = useState([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
-  const [formData, setFormData] = useState({
-    title: '',
-    problemLink: '',
-    batchId: '',
-    clusterId: '',
-    optionalForClusterB: false,
-    scheduledAt: '',
-    rewardDeadline: ''
+  const [formData, setFormData] = useState(() => {
+    const defaults = getTomorrowSchedulePair(5, 0, 1);
+    return {
+      title: '',
+      problemLink: '',
+      batchId: '',
+      clusterId: '',
+      optionalForClusterB: false,
+      scheduledAt: defaults.scheduledAt,
+      rewardDeadline: defaults.rewardDeadline
+    };
   });
   const [pastProblems, setPastProblems] = useState([]);
   const [searchTerm, setSearchTerm] = useState('');
@@ -84,6 +104,11 @@ const AdminLeetcode = () => {
   }, [socket, formData.batchId, fetchBatchData]);
 
 
+  const applyTomorrowPreset = (hour, minute) => {
+    const pair = getTomorrowSchedulePair(hour, minute, 1);
+    setFormData(prev => ({ ...prev, ...pair }));
+  };
+
   const setQuickRewardPreset = (hours) => {
     const baseTime = formData.scheduledAt ? new Date(formData.scheduledAt) : new Date();
     if (isNaN(baseTime.getTime())) return;
@@ -126,7 +151,7 @@ const AdminLeetcode = () => {
           : 'LeetCode problem allocated successfully. 24-hour streak & submission window active.',
         'success'
       );
-      setFormData({ ...formData, title: '', problemLink: '', optionalForClusterB: false, scheduledAt: '', rewardDeadline: '' });
+      setFormData(prev => ({ ...prev, title: '', problemLink: '', optionalForClusterB: false }));
       fetchBatchData(formData.batchId);
     } catch (error) {
       Swal.fire('Error', error.response?.data?.message || 'Could not allocate problem.', 'error');
@@ -365,7 +390,42 @@ const AdminLeetcode = () => {
                 </div>
               </div>
               <div>
-                <label className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">Schedule Release (Optional)</label>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                  <label className="text-sm font-medium text-slate-700 dark:text-slate-200">Schedule Release (Optional)</label>
+                  <div className="flex flex-wrap items-center gap-1">
+                    {TOMORROW_RELEASE_PRESETS.map(p => {
+                      const expected = getTomorrowSchedulePair(p.hour, p.minute, 1);
+                      const isActive = formData.scheduledAt === expected.scheduledAt;
+                      return (
+                        <button
+                          key={p.label}
+                          type="button"
+                          onClick={() => applyTomorrowPreset(p.hour, p.minute)}
+                          title={`Tomorrow ${p.label} (+1h Coins & XP cutoff)`}
+                          className={`px-2 py-0.5 text-[10px] font-bold rounded-md border cursor-pointer transition-colors ${
+                            isActive
+                              ? 'bg-amber-500 text-slate-950 border-amber-400'
+                              : 'bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800/50 hover:bg-amber-100'
+                          }`}
+                        >
+                          {p.label}
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      onClick={() => setFormData({ ...formData, scheduledAt: '', rewardDeadline: '' })}
+                      title="Release immediately"
+                      className={`px-2 py-0.5 text-[10px] font-bold rounded-md border cursor-pointer ${
+                        !formData.scheduledAt
+                          ? 'bg-emerald-600 text-white border-emerald-500'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-200'
+                      }`}
+                    >
+                      Now
+                    </button>
+                  </div>
+                </div>
                 <input 
                   type="datetime-local" 
                   className="input-field" 
@@ -373,7 +433,7 @@ const AdminLeetcode = () => {
                   onChange={e => setFormData({ ...formData, scheduledAt: e.target.value })} 
                 />
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                  Leave empty to release immediately. If scheduled, students won't see this challenge until the set time.
+                  Quick slots set <b>next day</b> release with an automatic <b>+1h Coins &amp; XP timeout</b>. Click <b>Now</b> to release immediately.
                 </p>
               </div>
               <div>
@@ -382,7 +442,7 @@ const AdminLeetcode = () => {
                     <Coins size={14} className="text-amber-500" /> Coins & XP Deadline (Optional)
                   </label>
                   <div className="flex items-center gap-1">
-                    {[2, 6, 12].map(hrs => (
+                    {[1, 2, 6, 12].map(hrs => (
                       <button
                         key={hrs}
                         type="button"

@@ -2,6 +2,12 @@ const MAX_LABEL_LEN = 50;
 const MAX_SECTION_LEN = 40;
 const MAX_CUSTOM_SECTIONS = 10;
 
+export const isValidSidebarPath = (p) => {
+  if (typeof p !== 'string') return false;
+  const trimmed = p.trim();
+  return trimmed.startsWith('/') || /^#[a-zA-Z0-9_-]+$/.test(trimmed);
+};
+
 export const getSidebarStorageKey = (user) => {
   if (!user) return 'ssms_sidebar_prefs_guest';
   const idPart = user._id || 'anon';
@@ -55,18 +61,18 @@ export const normalizeSidebarPreferences = (raw) => {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
 
   const pinnedPaths = Array.isArray(raw.pinnedPaths)
-    ? Array.from(new Set(raw.pinnedPaths.filter(p => typeof p === 'string' && p.startsWith('/'))))
+    ? Array.from(new Set(raw.pinnedPaths.filter(p => isValidSidebarPath(p))))
     : [];
   const pinnedSet = new Set(pinnedPaths);
 
   const hiddenPaths = Array.isArray(raw.hiddenPaths)
-    ? Array.from(new Set(raw.hiddenPaths.filter(p => typeof p === 'string' && p.startsWith('/') && !pinnedSet.has(p))))
+    ? Array.from(new Set(raw.hiddenPaths.filter(p => isValidSidebarPath(p) && !pinnedSet.has(p))))
     : [];
 
   const customLabels = {};
   if (raw.customLabels && typeof raw.customLabels === 'object' && !Array.isArray(raw.customLabels)) {
     for (const [pathKey, labelVal] of Object.entries(raw.customLabels)) {
-      if (typeof pathKey !== 'string' || !pathKey.startsWith('/') || typeof labelVal !== 'string') continue;
+      if (!isValidSidebarPath(pathKey) || typeof labelVal !== 'string') continue;
       const clean = labelVal.replace(/\s+/g, ' ').trim().slice(0, MAX_LABEL_LEN);
       if (clean) customLabels[pathKey] = clean;
     }
@@ -95,7 +101,7 @@ export const normalizeSidebarPreferences = (raw) => {
   const sectionAssignments = {};
   if (raw.sectionAssignments && typeof raw.sectionAssignments === 'object' && !Array.isArray(raw.sectionAssignments)) {
     for (const [pathKey, secKey] of Object.entries(raw.sectionAssignments)) {
-      if (typeof pathKey !== 'string' || !pathKey.startsWith('/') || typeof secKey !== 'string') continue;
+      if (!isValidSidebarPath(pathKey) || typeof secKey !== 'string') continue;
       const cleanSec = secKey.trim().slice(0, MAX_SECTION_LEN);
       if (cleanSec) sectionAssignments[pathKey] = cleanSec;
     }
@@ -107,7 +113,7 @@ export const normalizeSidebarPreferences = (raw) => {
       if (typeof sec !== 'string' || !Array.isArray(paths)) continue;
       const cleanSec = sec.trim().slice(0, MAX_SECTION_LEN);
       if (!cleanSec) continue;
-      const cleanPaths = Array.from(new Set(paths.filter(p => typeof p === 'string' && p.startsWith('/'))));
+      const cleanPaths = Array.from(new Set(paths.filter(p => isValidSidebarPath(p))));
       if (cleanPaths.length > 0) orderedPathsBySection[cleanSec] = cleanPaths;
     }
   }
