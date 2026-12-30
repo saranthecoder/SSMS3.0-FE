@@ -29,12 +29,14 @@ const IssueWarningModal = ({
   students = [],
   batchId = null,
   preselectedStudentId = '',
-  modalMode = 'warning', // 'warning' | 'fine'
+  modalMode = 'warning', // 'warning' | 'fine' | 'block'
   maxWarningsBeforeBlock = 5,
   coinPenaltyPercent = 50,
   onSuccess
 }) => {
   const isFineMode = modalMode === 'fine';
+  const isBlockMode = modalMode === 'block';
+  const effectiveBlockPct = 90;
   const searchInputRef = useRef(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [clusterFilter, setClusterFilter] = useState('all');
@@ -75,6 +77,7 @@ const IssueWarningModal = ({
     return [...students]
       .sort((a, b) => (a.name || '').localeCompare(b.name || ''))
       .filter(s => {
+        if (isBlockMode && s.isBlocked) return false;
         if (clusterFilter === 'unassigned' && s.clusterId) return false;
         if (clusterFilter !== 'all' && clusterFilter !== 'unassigned' && s.clusterId !== clusterFilter) return false;
         if (!q) return true;
@@ -85,7 +88,7 @@ const IssueWarningModal = ({
           (s.clusterName || '').toLowerCase().includes(q)
         );
       });
-  }, [students, searchQuery, clusterFilter]);
+  }, [students, searchQuery, clusterFilter, isBlockMode]);
 
   const selectedStudents = useMemo(() => {
     const set = new Set(selectedIds);
@@ -133,6 +136,15 @@ const IssueWarningModal = ({
           });
           successCount += 1;
           totalFineDeducted += Number(data?.fine?.coinsDeducted || 0);
+        } else if (isBlockMode) {
+          const { data } = await axios.post('/disciplinary/block-student', {
+            studentId: sId,
+            batchId: batchId && batchId !== 'all' ? batchId : null,
+            reason: reason.trim()
+          });
+          successCount += 1;
+          blockedCount += 1;
+          totalFineDeducted += Number(data?.penalty?.coinsDeducted || 0);
         } else {
           const { data } = await axios.post('/disciplinary/warnings', {
             studentId: sId,
@@ -157,6 +169,13 @@ const IssueWarningModal = ({
           title: `Monetary Fine Applied (${successCount} Student${successCount > 1 ? 's' : ''})`,
           text: `${totalFineDeducted.toLocaleString()} Coins deducted and deposited to SR Bank Treasury (no warning card issued).`,
           confirmButtonColor: '#10b981'
+        });
+      } else if (isBlockMode) {
+        Swal.fire({
+          icon: 'warning',
+          title: `Blocked ${successCount} Student Panel${successCount > 1 ? 's' : ''}`,
+          text: `${totalFineDeducted.toLocaleString()} Coins deducted (-${effectiveBlockPct}% per student, deposited to SR Bank Treasury). Panels stay locked until explanation letters are submitted and approved in Unlock Letters.`,
+          confirmButtonColor: '#dc2626'
         });
       } else {
         Swal.fire({
@@ -190,25 +209,38 @@ const IssueWarningModal = ({
         <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/50 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className={`w-10 h-10 rounded-2xl border flex items-center justify-center ${
-              isFineMode
-                ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30'
-                : 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30'
+              isBlockMode
+                ? 'bg-red-600/15 text-red-600 dark:text-red-400 border-red-500/35'
+                : isFineMode
+                  ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30'
+                  : 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30'
             }`}>
-              {isFineMode ? <Coins size={20} /> : <FileWarning size={20} />}
+              {isBlockMode ? <Ban size={20} /> : isFineMode ? <Coins size={20} /> : <FileWarning size={20} />}
             </div>
             <div>
               <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white flex items-center gap-2 flex-wrap">
-                {isFineMode ? 'Monetary Fine (Money-Only Penalty)' : `Issue Warning Card (-${coinPenaltyPercent}% Coins)`}
+                {isBlockMode
+                  ? `Block Student Panel (-${effectiveBlockPct}% Coins)`
+                  : isFineMode
+                    ? 'Monetary Fine (Money-Only Penalty)'
+                    : `Issue Warning Card (-${coinPenaltyPercent}% Coins)`}
                 {isFineMode && (
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
                     No Warning Card • No Block
                   </span>
                 )}
+                {isBlockMode && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-red-500/15 text-red-600 dark:text-red-300 border border-red-500/30">
+                    Requires Letter Approval
+                  </span>
+                )}
               </h2>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                {isFineMode
-                  ? 'Deducts coins into SR Bank Treasury without adding a warning card or blocking student panels.'
-                  : 'Search by name or roll number, pick one or more students, select category & issue.'}
+                {isBlockMode
+                  ? `Select one or more students to lock their panels immediately and deduct ${effectiveBlockPct}% coins until they submit an approved letter.`
+                  : isFineMode
+                    ? 'Deducts coins into SR Bank Treasury without adding a warning card or blocking student panels.'
+                    : 'Search by name or roll number, pick one or more students, select category & issue.'}
               </p>
             </div>
           </div>
@@ -306,7 +338,7 @@ const IssueWarningModal = ({
                     onClick={() => setClusterFilter('all')}
                     className={`px-2.5 py-1 rounded-xl text-[11px] font-bold transition-colors cursor-pointer ${
                       clusterFilter === 'all'
-                        ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900'
+                        ? 'bg-amber-500 text-slate-950 shadow-sm'
                         : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
                     }`}
                   >
@@ -345,10 +377,12 @@ const IssueWarningModal = ({
                     ? (fineMode === 'percent'
                         ? Math.floor((coins * Math.min(100, numericFine)) / 100)
                         : Math.min(coins, Math.floor(numericFine)))
-                    : Math.floor((coins * coinPenaltyPercent) / 100);
+                    : isBlockMode
+                      ? Math.floor((coins * effectiveBlockPct) / 100)
+                      : Math.floor((coins * coinPenaltyPercent) / 100);
                   const warns = s.activeWarningCount || 0;
                   const nextWarn = warns + 1;
-                  const willBlock = !isFineMode && (nextWarn >= maxWarningsBeforeBlock);
+                  const willBlock = isBlockMode || (!isFineMode && (nextWarn >= maxWarningsBeforeBlock));
 
                   return (
                     <button
@@ -392,7 +426,11 @@ const IssueWarningModal = ({
                       </div>
 
                       <div className="flex flex-col items-end gap-1 shrink-0">
-                        {isFineMode ? (
+                        {isBlockMode ? (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-red-600 text-white inline-flex items-center gap-0.5">
+                            <Ban size={10} /> -{effectiveBlockPct}% &amp; Block
+                          </span>
+                        ) : isFineMode ? (
                           <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-500/15 text-rose-700 dark:text-rose-300">
                             Fine Only (No Card)
                           </span>
@@ -476,6 +514,7 @@ const IssueWarningModal = ({
           )}
 
           {/* STEP 2: Violation Category Pills */}
+          {!isBlockMode && (
           <div className="space-y-2">
             <label className="block text-xs font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">
               2. Violation Category
@@ -497,6 +536,7 @@ const IssueWarningModal = ({
               ))}
             </div>
           </div>
+          )}
 
           {/* STEP 3: Quick Templates & Reason */}
           <div className="space-y-2">
@@ -541,7 +581,12 @@ const IssueWarningModal = ({
         <div className="px-6 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/50 flex flex-wrap items-center justify-between gap-3">
           <div className="text-xs text-slate-500 dark:text-slate-400">
             {selectedIds.length > 0 ? (
-              isFineMode ? (
+              isBlockMode ? (
+                <span>
+                  Will <strong className="text-red-600 dark:text-red-400">block panel &amp; deduct {effectiveBlockPct}% coins</strong> from{' '}
+                  <strong>{selectedIds.length}</strong> selected student{selectedIds.length > 1 ? 's' : ''} (requires letter approval).
+                </span>
+              ) : isFineMode ? (
                 <span>
                   Will fine <strong className="text-rose-600 dark:text-rose-400">{fineMode === 'fixed' ? `${Number(fineValue || 0).toLocaleString()} Coins` : `${fineValue || 0}% coins`}</strong> from{' '}
                   <strong>{selectedIds.length}</strong> student{selectedIds.length > 1 ? 's' : ''} (no warning card).
@@ -570,16 +615,20 @@ const IssueWarningModal = ({
               onClick={handleSubmit}
               disabled={submitting || selectedIds.length === 0 || !reason.trim()}
               className={`px-5 py-2.5 rounded-2xl text-xs font-black disabled:opacity-50 text-white shadow-md transition-all cursor-pointer ${
-                isFineMode
-                  ? 'bg-rose-600 hover:bg-rose-700 shadow-rose-600/25'
-                  : 'bg-amber-500 hover:bg-amber-600 shadow-amber-500/25'
+                isBlockMode
+                  ? 'bg-red-600 hover:bg-red-700 shadow-red-600/25'
+                  : isFineMode
+                    ? 'bg-rose-600 hover:bg-rose-700 shadow-rose-600/25'
+                    : 'bg-amber-500 hover:bg-amber-600 shadow-amber-500/25'
               }`}
             >
               {submitting
                 ? 'Applying...'
-                : isFineMode
-                  ? `Apply Monetary Fine${selectedIds.length > 1 ? ` (${selectedIds.length})` : ''}`
-                  : `Issue Warning Card${selectedIds.length > 1 ? ` (${selectedIds.length})` : ''}`}
+                : isBlockMode
+                  ? `Block Panel${selectedIds.length > 1 ? ` (${selectedIds.length})` : ''} (-${effectiveBlockPct}%)`
+                  : isFineMode
+                    ? `Apply Monetary Fine${selectedIds.length > 1 ? ` (${selectedIds.length})` : ''}`
+                    : `Issue Warning Card${selectedIds.length > 1 ? ` (${selectedIds.length})` : ''}`}
             </button>
           </div>
         </div>

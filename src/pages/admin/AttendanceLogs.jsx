@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import axios from 'axios';
 import { Loader2, Calendar, Search, Filter, Download, User as UserIcon, CheckCircle, AlertTriangle, XCircle, RefreshCw, LogOut, Edit } from 'lucide-react';
 import Swal from 'sweetalert2';
@@ -39,29 +39,67 @@ const AttendanceLogs = () => {
     return dateStr;
   };
 
-  const fetchData = async () => {
+  const metaLoadedBatchRef = useRef('');
+  const hasFullLogsBatchRef = useRef('');
+
+  const fetchData = useCallback(async ({ force = false, onlyLogs = false } = {}) => {
     try {
       setLoading(true);
       const queryBatch = selectedBatchId && selectedBatchId !== 'all' ? selectedBatchId : '';
+      const batchKey = queryBatch || '__all__';
       const activeClusterBatch = queryBatch || batchesList[0]?._id || '';
-      const [logsRes, studentsRes, clustersRes] = await Promise.all([
-        axios.get(`/attendance/summary${queryBatch ? `?batchId=${queryBatch}` : ''}`),
-        axios.get(`/auth/students${queryBatch ? `?batchId=${queryBatch}` : ''}`),
-        activeClusterBatch ? axios.get(`/clusters?batchId=${activeClusterBatch}`).catch(() => ({ data: { clusters: [] } })) : Promise.resolve({ data: { clusters: [] } })
-      ]);
-      setLogs(logsRes.data);
-      setAllStudents(studentsRes.data);
-      setClusters(clustersRes.data?.clusters || []);
+
+      const params = new URLSearchParams();
+      if (queryBatch) params.set('batchId', queryBatch);
+      // Fast path: Day view only loads the single selected date (100x smaller payload!)
+      if (viewMode === 'Day' && selectedDate) {
+        params.set('dateStr', selectedDate);
+      }
+      if (force) params.set('refresh', 'true');
+      const logsUrl = `/attendance/summary${params.toString() ? `?${params.toString()}` : ''}`;
+
+      const needMeta = force || !onlyLogs || metaLoadedBatchRef.current !== batchKey;
+      const reqOpts = force ? { _forceRefresh: true } : undefined;
+
+      if (needMeta) {
+        const [logsRes, studentsRes, clustersRes] = await Promise.all([
+          axios.get(logsUrl, reqOpts),
+          axios.get(`/auth/students${queryBatch ? `?batchId=${queryBatch}` : ''}`, reqOpts),
+          activeClusterBatch
+            ? axios.get(`/clusters?batchId=${activeClusterBatch}`, reqOpts).catch(() => ({ data: { clusters: [] } }))
+            : Promise.resolve({ data: { clusters: [] } })
+        ]);
+        setLogs(Array.isArray(logsRes.data) ? logsRes.data : []);
+        setAllStudents(Array.isArray(studentsRes.data) ? studentsRes.data : []);
+        setClusters(clustersRes.data?.clusters || []);
+        metaLoadedBatchRef.current = batchKey;
+      } else {
+        const logsRes = await axios.get(logsUrl, reqOpts);
+        setLogs(Array.isArray(logsRes.data) ? logsRes.data : []);
+      }
+
+      if (viewMode !== 'Day') {
+        hasFullLogsBatchRef.current = batchKey;
+      } else if (force) {
+        hasFullLogsBatchRef.current = '';
+      }
     } catch (error) {
       console.error('Error fetching attendance summary:', error);
     } finally {
       setLoading(false);
     }
-  };
+  }, [selectedBatchId, batchesList, viewMode, selectedDate]);
 
   useEffect(() => {
-    fetchData();
-  }, [selectedBatchId]);
+    const queryBatch = selectedBatchId && selectedBatchId !== 'all' ? selectedBatchId : '';
+    const batchKey = queryBatch || '__all__';
+    // If we already loaded full history for this batch, switching dates/modes doesn't need another full reload!
+    if (metaLoadedBatchRef.current === batchKey && hasFullLogsBatchRef.current === batchKey) {
+      return;
+    }
+    const onlyLogs = metaLoadedBatchRef.current === batchKey;
+    fetchData({ force: false, onlyLogs });
+  }, [selectedBatchId, viewMode, selectedDate, fetchData]);
 
   const formatDuration = (seconds) => {
     const h = Math.floor(seconds / 3600);
@@ -222,39 +260,45 @@ const AttendanceLogs = () => {
     return Object.values(groupedMap).sort((a, b) => b.period.localeCompare(a.period));
   };
 
-  const aggregatedLogs = getAggregatedData();
+  const aggregatedLogs = useMemo(() => getAggregatedData(), [logs, allStudents, viewMode, selectedDate]);
 
-  const studentClusterMap = new Map(
-    (allStudents || []).map(s => [String(s._id), { clusterId: s.clusterId || null, clusterName: s.clusterName || '', clusterColor: s.clusterColor || 'indigo' }])
+  const studentClusterMap = useMemo(
+    () => new Map(
+      (allStudents || []).map(s => [String(s._id), { clusterId: s.clusterId || null, clusterName: s.clusterName || '', clusterColor: s.clusterColor || 'indigo' }])
+    ),
+    [allStudents]
   );
 
-  const filteredLogs = aggregatedLogs.filter(log => {
-    const searchMatch = (log.name || '').toLowerCase().includes(searchTerm.toLowerCase()) || 
-                        (log.email || '').toLowerCase().includes(searchTerm.toLowerCase());
-    if (!searchMatch) return false;
+  const filteredLogs = useMemo(() => {
+    const q = searchTerm.toLowerCase();
+    return aggregatedLogs.filter(log => {
+      const searchMatch = (log.name || '').toLowerCase().includes(q) ||
+                          (log.email || '').toLowerCase().includes(q);
+      if (!searchMatch) return false;
 
-    const cMeta = studentClusterMap.get(String(log.studentId)) || {};
-    const effClusterId = log.clusterId || cMeta.clusterId || '';
-    if (clusterFilter === 'unassigned') {
-      if (effClusterId) return false;
-    } else if (clusterFilter !== 'all') {
-      if (String(effClusterId) !== clusterFilter) return false;
-    }
-                        
-    if (viewMode === 'Day') {
-      const logDate = log.date || (log.firstCheckIn ? new Date(log.firstCheckIn).toISOString().split('T')[0] : '');
-      const dateMatch = !selectedDate || logDate === selectedDate;
-      
-      let statusMatch = true;
-      if (statusFilter === 'Active') statusMatch = log.isActive === true;
-      if (statusFilter === 'Inactive') statusMatch = !log.isActive && log.status !== 'Waiting' && log.status !== 'Leave';
-      if (statusFilter === 'Leave') statusMatch = log.status === 'Leave';
-      if (statusFilter === 'Waiting') statusMatch = log.status === 'Waiting';
-      
-      return dateMatch && statusMatch;
-    }
-    return true;
-  });
+      const cMeta = studentClusterMap.get(String(log.studentId)) || {};
+      const effClusterId = log.clusterId || cMeta.clusterId || '';
+      if (clusterFilter === 'unassigned') {
+        if (effClusterId) return false;
+      } else if (clusterFilter !== 'all') {
+        if (String(effClusterId) !== clusterFilter) return false;
+      }
+
+      if (viewMode === 'Day') {
+        const logDate = log.date || (log.firstCheckIn ? new Date(log.firstCheckIn).toISOString().split('T')[0] : '');
+        const dateMatch = !selectedDate || logDate === selectedDate;
+
+        let statusMatch = true;
+        if (statusFilter === 'Active') statusMatch = log.isActive === true;
+        if (statusFilter === 'Inactive') statusMatch = !log.isActive && log.status !== 'Waiting' && log.status !== 'Leave';
+        if (statusFilter === 'Leave') statusMatch = log.status === 'Leave';
+        if (statusFilter === 'Waiting') statusMatch = log.status === 'Waiting';
+
+        return dateMatch && statusMatch;
+      }
+      return true;
+    });
+  }, [aggregatedLogs, searchTerm, studentClusterMap, clusterFilter, viewMode, selectedDate, statusFilter]);
 
   const handleExport = async () => {
     const XLSX = await import('xlsx');

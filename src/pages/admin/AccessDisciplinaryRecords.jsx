@@ -395,7 +395,7 @@ const AccessDisciplinaryRecords = () => {
       Swal.fire('No Students', 'No approved students found in the active batch filter.', 'info');
       return;
     }
-    setWarningModalMode(mode === 'fine' ? 'fine' : 'warning');
+    setWarningModalMode(mode === 'fine' ? 'fine' : mode === 'block' ? 'block' : 'warning');
     setWarningPreselectId(preselectedStudentId || '');
     setWarningModalOpen(true);
   };
@@ -624,6 +624,10 @@ const AccessDisciplinaryRecords = () => {
     } finally {
       setAuditBlocking(false);
     }
+  };
+
+  const handleBlockStudentPanel = (presetStudent = null) => {
+    handleIssueWarningModal(presetStudent?._id || '', 'block');
   };
 
   const handleBulkUnblock = async ({ studentIds = null, blockType = null, confirmTitle, confirmText }) => {
@@ -902,6 +906,16 @@ const AccessDisciplinaryRecords = () => {
               >
                 <Snowflake size={14} />
                 <span>Freeze Banks ({frozenBankStudentsCount})</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleBlockStudentPanel(null)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white rounded-xl text-[11px] font-black transition-all shadow-sm shadow-red-600/20 cursor-pointer"
+                title="Manually block a student panel until they submit an explanation letter and you approve it"
+              >
+                <Ban size={14} />
+                <span>Block Panel</span>
               </button>
 
               <button
@@ -2006,6 +2020,16 @@ const AccessDisciplinaryRecords = () => {
                               title="Grant temporary 1-day panel access without Check-In"
                             >
                               <KeyRound size={12} /> Temp 1-Day
+                            </button>
+                          )}
+                          {!s.isBlocked && (
+                            <button
+                              type="button"
+                              onClick={() => handleBlockStudentPanel(s)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-black bg-red-600 hover:bg-red-700 text-white shadow-xs cursor-pointer"
+                              title="Block student panel until they submit an explanation letter and you approve it"
+                            >
+                              <Ban size={12} /> Block Panel
                             </button>
                           )}
                           <button

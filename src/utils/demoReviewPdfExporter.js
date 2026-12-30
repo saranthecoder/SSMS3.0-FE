@@ -56,11 +56,13 @@ export const exportDailyDemoReviewsPdf = async ({
   const allOverall = [];
   const allComm = [];
   const allUnd = [];
+  let totalLiked = 0;
   for (const s of sortedSessions) {
     for (const r of s.reviews || []) {
       if (Number(r.rating) >= 1) allOverall.push(Number(r.rating));
       if (Number(r.communication) >= 1) allComm.push(Number(r.communication));
       if (Number(r.understanding) >= 1) allUnd.push(Number(r.understanding));
+      if (r.likedByPresenter) totalLiked += 1;
     }
   }
 
@@ -90,10 +92,11 @@ export const exportDailyDemoReviewsPdf = async ({
 
   let cursorY = 37;
 
-  // Daily KPI Strip (5 cards)
+  // Daily KPI Strip (6 cards)
   const kpis = [
     { label: 'TOTAL DEMOS', value: String(sortedSessions.length), color: [248, 250, 252], text: [15, 23, 42] },
     { label: 'TOTAL REVIEWS', value: String(allOverall.length), color: [236, 253, 245], text: [4, 120, 87] },
+    { label: 'LIKED REVIEWS', value: String(totalLiked), color: [255, 241, 242], text: [190, 18, 60] },
     { label: 'AVG COMM.', value: allComm.length ? `${avgOf(allComm).toFixed(2)}/5` : '—', color: [240, 249, 255], text: [3, 105, 161] },
     { label: 'AVG UNDERST.', value: allUnd.length ? `${avgOf(allUnd).toFixed(2)}/5` : '—', color: [245, 243, 255], text: [109, 40, 217] },
     { label: 'AVG OVERALL', value: allOverall.length ? `${avgOf(allOverall).toFixed(2)}/5` : '—', color: [255, 251, 235], text: [180, 83, 9] }
@@ -125,34 +128,39 @@ export const exportDailyDemoReviewsPdf = async ({
   autoTable(doc, {
     startY: cursorY,
     margin: { left: margin, right: margin },
-    head: [['#', 'Student Name', 'Roll No', 'Topic', 'Time', 'Status', 'Reviews', 'Comm /5', 'Underst. /5', 'Overall /5']],
-    body: sortedSessions.map((s, idx) => [
-      idx + 1,
-      sanitizePdfText(s.presenterName || 'Student'),
-      sanitizePdfText(s.presenterRollNumber || '—'),
-      sanitizePdfText(s.topic || 'Demo'),
-      s.createdAt
-        ? new Date(s.createdAt).toLocaleTimeString('en-IN', {
-            timeZone: 'Asia/Kolkata',
-            hour: '2-digit',
-            minute: '2-digit'
-          })
-        : '—',
-      s.status === 'open' ? 'LIVE' : 'CLOSED',
-      s.totalReviews || 0,
-      Number(s.avgCommunication) > 0 ? Number(s.avgCommunication).toFixed(2) : '—',
-      Number(s.avgUnderstanding) > 0 ? Number(s.avgUnderstanding).toFixed(2) : '—',
-      Number(s.totalReviews) > 0 ? Number(s.avgRating).toFixed(2) : '—'
-    ]),
-    styles: { fontSize: 7.8, cellPadding: 2.3, valign: 'middle' },
-    headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 7.2 },
+    head: [['#', 'Student Name', 'Roll No', 'Topic', 'Time', 'Status', 'Reviews', 'Liked', 'Comm /5', 'Underst. /5', 'Overall /5']],
+    body: sortedSessions.map((s, idx) => {
+      const likedCount = (Array.isArray(s.reviews) ? s.reviews : []).filter((r) => r.likedByPresenter).length;
+      return [
+        idx + 1,
+        sanitizePdfText(s.presenterName || 'Student'),
+        sanitizePdfText(s.presenterRollNumber || '—'),
+        sanitizePdfText(s.topic || 'Demo'),
+        s.createdAt
+          ? new Date(s.createdAt).toLocaleTimeString('en-IN', {
+              timeZone: 'Asia/Kolkata',
+              hour: '2-digit',
+              minute: '2-digit'
+            })
+          : '—',
+        s.status === 'open' ? 'LIVE' : 'CLOSED',
+        s.totalReviews || 0,
+        likedCount,
+        Number(s.avgCommunication) > 0 ? Number(s.avgCommunication).toFixed(2) : '—',
+        Number(s.avgUnderstanding) > 0 ? Number(s.avgUnderstanding).toFixed(2) : '—',
+        Number(s.totalReviews) > 0 ? Number(s.avgRating).toFixed(2) : '—'
+      ];
+    }),
+    styles: { fontSize: 7.5, cellPadding: 2.1, valign: 'middle' },
+    headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 7.0 },
     alternateRowStyles: { fillColor: [248, 250, 252] },
     columnStyles: {
-      0: { halign: 'center', cellWidth: 7 },
-      6: { halign: 'center', cellWidth: 13 },
-      7: { halign: 'center', cellWidth: 14 },
-      8: { halign: 'center', cellWidth: 16 },
-      9: { halign: 'center', cellWidth: 15, fontStyle: 'bold' }
+      0: { halign: 'center', cellWidth: 6.5 },
+      6: { halign: 'center', cellWidth: 12 },
+      7: { halign: 'center', cellWidth: 11, textColor: [190, 18, 60], fontStyle: 'bold' },
+      8: { halign: 'center', cellWidth: 13 },
+      9: { halign: 'center', cellWidth: 15 },
+      10: { halign: 'center', cellWidth: 14, fontStyle: 'bold' }
     }
   });
 
@@ -171,6 +179,7 @@ export const exportDailyDemoReviewsPdf = async ({
 
   sortedSessions.forEach((s, idx) => {
     const reviews = Array.isArray(s.reviews) ? s.reviews : [];
+    const sessionLikedCount = reviews.filter((r) => r.likedByPresenter).length;
     const commDist = s.communicationDistribution || buildDist(reviews, 'communication');
     const undDist = s.understandingDistribution || buildDist(reviews, 'understanding');
     const overallDist = s.distribution || buildDist(reviews, 'rating');
@@ -198,7 +207,7 @@ export const exportDailyDemoReviewsPdf = async ({
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
     doc.text(
-      `Topic: ${sanitizePdfText(s.topic)}  •  ${sanitizePdfText(s.batchName || '')}  •  ${s.totalReviews || 0} anonymous review${s.totalReviews === 1 ? '' : 's'}`,
+      `Topic: ${sanitizePdfText(s.topic)}  •  ${sanitizePdfText(s.batchName || '')}  •  ${s.totalReviews || 0} anonymous review${s.totalReviews === 1 ? '' : 's'}  •  ${sessionLikedCount} liked`,
       margin + 3,
       cursorY + 9.8
     );
@@ -239,12 +248,13 @@ export const exportDailyDemoReviewsPdf = async ({
       autoTable(doc, {
         startY: cursorY,
         margin: { left: margin, right: margin },
-        head: [['#', 'Comm.', 'Underst.', 'Overall', 'Anonymous Suggestion / Feedback']],
+        head: [['#', 'Comm.', 'Underst.', 'Overall', 'Liked', 'Anonymous Suggestion / Feedback']],
         body: reviews.map((r, rIdx) => [
           rIdx + 1,
           Number(r.communication) >= 1 ? `${r.communication}/5` : '—',
           Number(r.understanding) >= 1 ? `${r.understanding}/5` : '—',
           Number(r.rating) >= 1 ? `${r.rating}/5` : '—',
+          r.likedByPresenter ? 'Liked' : '—',
           sanitizePdfText(r.suggestion) || 'Ratings only (no suggestion written).'
         ]),
         styles: { fontSize: 7.4, cellPadding: 2, overflow: 'linebreak' },
@@ -252,10 +262,17 @@ export const exportDailyDemoReviewsPdf = async ({
         alternateRowStyles: { fillColor: [248, 250, 252] },
         columnStyles: {
           0: { halign: 'center', cellWidth: 8 },
-          1: { halign: 'center', cellWidth: 15 },
-          2: { halign: 'center', cellWidth: 16 },
-          3: { halign: 'center', cellWidth: 15, fontStyle: 'bold' },
-          4: { cellWidth: 'auto' }
+          1: { halign: 'center', cellWidth: 14 },
+          2: { halign: 'center', cellWidth: 15 },
+          3: { halign: 'center', cellWidth: 14, fontStyle: 'bold' },
+          4: { halign: 'center', cellWidth: 14 },
+          5: { cellWidth: 'auto' }
+        },
+        didParseCell: (data) => {
+          if (data.section === 'body' && data.column.index === 4 && data.cell.raw === 'Liked') {
+            data.cell.styles.textColor = [190, 18, 60];
+            data.cell.styles.fontStyle = 'bold';
+          }
         }
       });
       cursorY = doc.lastAutoTable.finalY + 7;

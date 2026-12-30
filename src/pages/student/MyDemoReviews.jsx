@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
-import { Star, ShieldCheck, MessageSquareText, RefreshCw, Loader2, Award, Heart } from 'lucide-react';
+import { Star, ShieldCheck, MessageSquareText, RefreshCw, Loader2, Award, Heart, Flag } from 'lucide-react';
+import Swal from 'sweetalert2';
 import { useAuth } from '../../context/AuthContext';
 import LiveDemoReviewWidget from '../../components/LiveDemoReviewWidget';
 
@@ -67,6 +68,7 @@ const MyDemoReviews = () => {
   const [sessions, setSessions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [likingKey, setLikingKey] = useState('');
+  const [reportingKey, setReportingKey] = useState('');
   const [likeToast, setLikeToast] = useState('');
 
   const loadReceived = useCallback(async (silent = false) => {
@@ -152,6 +154,89 @@ const MyDemoReviews = () => {
       loadReceived(true);
     } finally {
       setLikingKey('');
+    }
+  };
+
+  const handleReportReview = async (sessionId, reviewId) => {
+    const key = `${sessionId}:${reviewId}`;
+    if (reportingKey) return;
+
+    const { value: formValues } = await Swal.fire({
+      title: 'Report This Review',
+      html: `
+        <div class="text-left space-y-2.5 text-xs">
+          <p class="text-slate-300">Only your <b>Mentor / Admin</b> will see who submitted this review so they can take appropriate action. Your privacy remains protected.</p>
+          <div>
+            <label class="block font-bold mb-1 text-slate-200">Reason</label>
+            <select id="swal-report-preset" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs">
+              <option value="Inappropriate or offensive language">Inappropriate or offensive language</option>
+              <option value="Personal attack / harassment">Personal attack / harassment</option>
+              <option value="Disrespectful or teasing comment">Disrespectful or teasing comment</option>
+              <option value="Spam / irrelevant comment">Spam / irrelevant comment</option>
+              <option value="Other">Other (write below)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block font-bold mb-1 text-slate-200">Extra details (optional)</label>
+            <textarea id="swal-report-note" rows="2" maxlength="200" placeholder="Add a short note for your mentor..." class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs resize-none"></textarea>
+          </div>
+        </div>
+      `,
+      showCancelButton: true,
+      confirmButtonColor: '#e11d48',
+      confirmButtonText: 'Submit Report',
+      cancelButtonText: 'Cancel',
+      background: '#0f172a',
+      color: '#f8fafc',
+      preConfirm: () => {
+        const preset = document.getElementById('swal-report-preset')?.value || 'Inappropriate or offensive language';
+        const note = String(document.getElementById('swal-report-note')?.value || '').trim();
+        if (preset === 'Other' && !note) {
+          Swal.showValidationMessage('Please enter a short note describing the issue.');
+          return false;
+        }
+        return preset === 'Other' ? note : (note ? `${preset} — ${note}` : preset);
+      }
+    });
+
+    if (!formValues) return;
+
+    setReportingKey(key);
+    try {
+      const { data } = await axios.post(`/demo-reviews/${sessionId}/reviews/${reviewId}/report`, {
+        reason: formValues
+      });
+      setSessions((prev) =>
+        prev.map((s) =>
+          s._id !== sessionId
+            ? s
+            : {
+                ...s,
+                reviews: (s.reviews || []).map((r) =>
+                  r._id !== reviewId
+                    ? r
+                    : {
+                        ...r,
+                        reportedByPresenter: true,
+                        reportedAt: data?.reportedAt || new Date().toISOString(),
+                        reportReason: data?.reportReason || formValues
+                      }
+                )
+              }
+        )
+      );
+      setLikeToast('Review reported to your Mentor/Admin for review.');
+      setTimeout(() => setLikeToast(''), 4000);
+    } catch (err) {
+      Swal.fire({
+        icon: 'error',
+        title: 'Report Failed',
+        text: err?.response?.data?.message || 'Unable to report this review right now.',
+        background: '#0f172a',
+        color: '#f8fafc'
+      });
+    } finally {
+      setReportingKey('');
     }
   };
 
@@ -382,6 +467,28 @@ const MyDemoReviews = () => {
                                     : r.likedByPresenter
                                       ? 'Liked'
                                       : 'Like'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={!r._id || r.reportedByPresenter || reportingKey === `${s._id}:${r._id}`}
+                                  onClick={() => handleReportReview(s._id, r._id)}
+                                  title={
+                                    r.reportedByPresenter
+                                      ? `Reported to Mentor/Admin${r.reportReason ? `: ${r.reportReason}` : ''}`
+                                      : 'Report inappropriate or abusive review to Mentor/Admin'
+                                  }
+                                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[10px] font-black transition-all ${
+                                    r.reportedByPresenter
+                                      ? 'bg-amber-500/20 border-amber-400/55 text-amber-300 cursor-default'
+                                      : 'bg-slate-900 border-slate-700 text-slate-400 hover:border-amber-400/50 hover:text-amber-300 cursor-pointer disabled:opacity-60'
+                                  }`}
+                                >
+                                  <Flag size={10} className={r.reportedByPresenter ? 'fill-amber-400 text-amber-400' : ''} />
+                                  {reportingKey === `${s._id}:${r._id}`
+                                    ? '…'
+                                    : r.reportedByPresenter
+                                      ? 'Reported'
+                                      : 'Report'}
                                 </button>
                               </div>
                             </div>

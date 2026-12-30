@@ -16,7 +16,10 @@ import {
   Users,
   Clock,
   Download,
-  Calendar
+  Calendar,
+  Heart,
+  Flag,
+  AlertTriangle
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { exportDailyDemoReviewsPdf } from '../../utils/demoReviewPdfExporter';
@@ -369,6 +372,26 @@ const DemoReviews = () => {
               <Users size={13} className="text-sky-400" />
               {s.totalReviews} review{s.totalReviews === 1 ? '' : 's'}
             </div>
+            {(() => {
+              const likedCount = (Array.isArray(s.reviews) ? s.reviews : []).filter((r) => r.likedByPresenter).length;
+              const reportedCount = (Array.isArray(s.reviews) ? s.reviews : []).filter((r) => r.reportedByPresenter).length;
+              return (
+                <>
+                  {likedCount > 0 && (
+                    <div className="px-3 py-1.5 rounded-xl bg-rose-500/15 border border-rose-400/35 text-xs font-black text-rose-300 inline-flex items-center gap-1.5">
+                      <Heart size={13} className="fill-rose-400 text-rose-400" />
+                      {likedCount} liked
+                    </div>
+                  )}
+                  {reportedCount > 0 && (
+                    <div className="px-3 py-1.5 rounded-xl bg-amber-500/20 border border-amber-400/50 text-xs font-black text-amber-300 inline-flex items-center gap-1.5">
+                      <Flag size={12} className="fill-amber-400 text-amber-400" />
+                      {reportedCount} reported
+                    </div>
+                  )}
+                </>
+              );
+            })()}
             {isOpen && (
               <button
                 type="button"
@@ -461,7 +484,14 @@ const DemoReviews = () => {
               ) : (
                 <div className="space-y-2 max-h-[395px] overflow-y-auto pr-1.5">
                   {s.reviews.map((r, idx) => (
-                    <div key={r._id || idx} className="rounded-xl bg-slate-900 border border-slate-800 px-3.5 py-2.5 space-y-1.5">
+                    <div
+                      key={r._id || idx}
+                      className={`rounded-xl px-3.5 py-2.5 space-y-1.5 border ${
+                        r.reportedByPresenter
+                          ? 'bg-rose-950/25 border-rose-500/55'
+                          : 'bg-slate-900 border-slate-800'
+                      }`}
+                    >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-extrabold">
                           {r.communication >= 1 && (
@@ -478,12 +508,65 @@ const DemoReviews = () => {
                             Overall: {r.rating}/5 <StarRow rating={r.rating} size={11} />
                           </span>
                         </div>
-                        <span className="text-[10px] font-bold text-slate-500">Anonymous Reviewer</span>
+                        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                          {r.likedByPresenter && (
+                            <span
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-400/45 text-rose-300 text-[10px] font-black"
+                              title="Liked by the presenter student"
+                            >
+                              <Heart size={10} className="fill-rose-400 text-rose-400" />
+                              Liked by Student
+                            </span>
+                          )}
+                          {r.reportedByPresenter ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/55 text-amber-300 text-[10px] font-black">
+                              <Flag size={10} className="fill-amber-400 text-amber-400" />
+                              Reported by Student
+                            </span>
+                          ) : (
+                            <span className="text-[10px] font-bold text-slate-500">Anonymous Reviewer</span>
+                          )}
+                        </div>
                       </div>
                       {r.suggestion ? (
                         <p className="text-xs text-slate-200 leading-relaxed">{r.suggestion}</p>
                       ) : (
                         <p className="text-[11px] italic text-slate-500">Ratings only (no suggestion written).</p>
+                      )}
+                      {r.reportedByPresenter && (
+                        <div className="mt-1.5 rounded-lg bg-rose-950/60 border border-rose-500/40 px-3 py-2 text-[11px] space-y-1">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-rose-200 font-bold">
+                            <span className="inline-flex items-center gap-1.5">
+                              <AlertTriangle size={12} className="text-amber-300 shrink-0" />
+                              {r.reportedReviewer ? (
+                                <span>
+                                  Reviewer:{' '}
+                                  <strong className="text-white">{r.reportedReviewer.name}</strong>
+                                  {r.reportedReviewer.rollNumber ? (
+                                    <span className="ml-1 font-mono text-amber-300">({r.reportedReviewer.rollNumber})</span>
+                                  ) : null}
+                                  {r.reportedReviewer.email ? (
+                                    <span className="ml-1.5 font-normal text-slate-300">• {r.reportedReviewer.email}</span>
+                                  ) : null}
+                                </span>
+                              ) : (
+                                <span className="text-amber-200">
+                                  Reviewer identity unavailable (submitted before tracking was enabled)
+                                </span>
+                              )}
+                            </span>
+                            {r.reportedAt && (
+                              <span className="text-[10px] font-normal text-rose-200/70">
+                                {new Date(r.reportedAt).toLocaleString('en-IN', { timeStyle: 'short', dateStyle: 'short' })}
+                              </span>
+                            )}
+                          </div>
+                          {r.reportReason && (
+                            <p className="text-[10px] text-rose-100/85">
+                              Reason: <span className="font-semibold">{r.reportReason}</span>
+                            </p>
+                          )}
+                        </div>
                       )}
                     </div>
                   ))}
