@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
-import { Star, ShieldCheck, MessageSquareText, RefreshCw, Loader2, Award } from 'lucide-react';
+import { Star, ShieldCheck, MessageSquareText, RefreshCw, Loader2, Award, Heart } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import LiveDemoReviewWidget from '../../components/LiveDemoReviewWidget';
 
@@ -60,16 +60,32 @@ const MyDemoReviews = () => {
     totalReviews: 0,
     overallAvgRating: 0,
     avgCommunication: 0,
-    avgUnderstanding: 0
+    avgUnderstanding: 0,
+    totalLikesGiven: 0,
+    likesEarned: 0
   });
   const [sessions, setSessions] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [likingKey, setLikingKey] = useState('');
+  const [likeToast, setLikeToast] = useState('');
 
   const loadReceived = useCallback(async (silent = false) => {
     try {
       if (!silent) setLoading(true);
-      const { data } = await axios.get('/demo-reviews/my-received');
-      setSummary(data?.summary || { totalDemos: 0, totalReviews: 0, overallAvgRating: 0 });
+      const { data } = await axios.get('/demo-reviews/my-received', {
+        _forceRefresh: true,
+        params: { _ts: Date.now() }
+      });
+      setSummary({
+        totalDemos: 0,
+        totalReviews: 0,
+        overallAvgRating: 0,
+        avgCommunication: 0,
+        avgUnderstanding: 0,
+        totalLikesGiven: 0,
+        likesEarned: Number(data?.likesEarned ?? data?.summary?.likesEarned ?? 0),
+        ...(data?.summary || {})
+      });
       setSessions(Array.isArray(data?.sessions) ? data.sessions : []);
     } catch {
       if (!silent) setSessions([]);
@@ -85,13 +101,59 @@ const MyDemoReviews = () => {
   useEffect(() => {
     if (!socket) return undefined;
     const onReceived = () => loadReceived(true);
+    const onLikeReceived = (payload) => {
+      if (typeof payload?.totalLikes === 'number') {
+        setSummary((prev) => ({ ...prev, likesEarned: Math.max(0, payload.totalLikes) }));
+      } else {
+        loadReceived(true);
+      }
+      if (payload?.liked) {
+        setLikeToast('A presenter liked your anonymous review! ❤️');
+        setTimeout(() => setLikeToast(''), 4000);
+      }
+    };
     socket.on('demo-review:received', onReceived);
     socket.on('demo-review:closed', onReceived);
+    socket.on('demo-review:like-received', onLikeReceived);
     return () => {
       socket.off('demo-review:received', onReceived);
       socket.off('demo-review:closed', onReceived);
+      socket.off('demo-review:like-received', onLikeReceived);
     };
   }, [socket, loadReceived]);
+
+  const handleToggleLike = async (sessionId, reviewId) => {
+    const key = `${sessionId}:${reviewId}`;
+    if (likingKey) return;
+    setLikingKey(key);
+    try {
+      const { data } = await axios.post(`/demo-reviews/${sessionId}/reviews/${reviewId}/toggle-like`);
+      const nextLiked = Boolean(data?.likedByPresenter);
+      setSessions((prev) =>
+        prev.map((s) =>
+          s._id !== sessionId
+            ? s
+            : {
+                ...s,
+                reviews: (s.reviews || []).map((r) =>
+                  r._id !== reviewId
+                    ? r
+                    : { ...r, likedByPresenter: nextLiked, likedAt: data?.likedAt || null }
+                )
+              }
+        )
+      );
+      if (nextLiked && data?.credited === false) {
+        setLikeToast('Liked! (Note: older reviews submitted before likes launched cannot credit past reviewers.)');
+        setTimeout(() => setLikeToast(''), 4500);
+      }
+    } catch {
+      // Reload clean state on conflict or transient error
+      loadReceived(true);
+    } finally {
+      setLikingKey('');
+    }
+  };
 
   return (
     <div className="max-w-5xl mx-auto p-4 md:p-6 space-y-6 text-slate-100">
@@ -118,11 +180,19 @@ const MyDemoReviews = () => {
         </button>
       </div>
 
+      {/* Live Toast when presenter likes one of your reviews or info notice */}
+      {likeToast && (
+        <div className="rounded-xl bg-rose-500/15 border border-rose-400/40 px-4 py-2.5 text-xs font-bold text-rose-200 flex items-center gap-2">
+          <Heart size={14} className="fill-rose-400 text-rose-400 shrink-0" />
+          <span>{likeToast}</span>
+        </div>
+      )}
+
       {/* Live 10-Min Demo Review Component (check & rate active demos) */}
       <LiveDemoReviewWidget user={user} socket={socket} />
 
       {/* KPI Summary Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3.5">
         <div className="rounded-2xl bg-slate-900 border border-amber-500/30 p-4">
           <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Overall Avg</p>
           <div className="flex items-center gap-2 mt-1.5">
@@ -161,6 +231,18 @@ const MyDemoReviews = () => {
           </div>
           <p className="text-[10px] text-slate-400 mt-1 flex items-center gap-1">
             <Award size={11} className="text-indigo-400" /> {summary.totalDemos} demo{summary.totalDemos === 1 ? '' : 's'}
+          </p>
+        </div>
+        <div className="rounded-2xl bg-gradient-to-br from-rose-950/60 to-slate-900 border border-rose-500/35 p-4 col-span-2 md:col-span-1">
+          <p className="text-[10px] font-bold uppercase tracking-wider text-rose-300/90">Review Likes Earned</p>
+          <div className="flex items-center gap-2 mt-1.5">
+            <Heart size={20} className="fill-rose-400 text-rose-400" />
+            <span className="text-2xl sm:text-3xl font-black text-rose-300 tabular-nums">
+              {Number(summary.likesEarned || 0).toLocaleString()}
+            </span>
+          </div>
+          <p className="text-[10px] text-slate-400 mt-1">
+            Likes from presenters for your reviews
           </p>
         </div>
       </div>
@@ -278,7 +360,30 @@ const MyDemoReviews = () => {
                                   Overall: {r.rating}/5 <StarRow rating={r.rating} size={11} />
                                 </span>
                               </div>
-                              <span className="text-[10px] font-bold text-emerald-400/80">Anonymous Classmate</span>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <span className="text-[10px] font-bold text-emerald-400/80">Anonymous Classmate</span>
+                                <button
+                                  type="button"
+                                  disabled={!r._id || likingKey === `${s._id}:${r._id}`}
+                                  onClick={() => handleToggleLike(s._id, r._id)}
+                                  title={r.likedByPresenter ? 'Liked! Click to unlike' : 'Like this helpful review (reviewer gets +1 like anonymously)'}
+                                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[10px] font-black transition-all cursor-pointer disabled:opacity-60 ${
+                                    r.likedByPresenter
+                                      ? 'bg-rose-500/20 border-rose-400/55 text-rose-300 hover:bg-rose-500/30'
+                                      : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-rose-400/50 hover:text-rose-300'
+                                  }`}
+                                >
+                                  <Heart
+                                    size={11}
+                                    className={r.likedByPresenter ? 'fill-rose-400 text-rose-400' : ''}
+                                  />
+                                  {likingKey === `${s._id}:${r._id}`
+                                    ? '…'
+                                    : r.likedByPresenter
+                                      ? 'Liked'
+                                      : 'Like'}
+                                </button>
+                              </div>
                             </div>
                             {r.suggestion ? (
                               <p className="text-xs text-slate-200 leading-relaxed">{r.suggestion}</p>
