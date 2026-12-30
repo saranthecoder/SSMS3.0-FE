@@ -21,7 +21,82 @@ import {
 } from '../utils/focusModeSafety';
 
 const EXIT_GRACE_SECONDS = 5;
+const BLUR_GRACE_SECONDS = 10;
 const RECURRING_PENALTY_SECONDS = 10;
+const MAX_STRIKES_PER_INCIDENT = 3;
+
+const getTodayISTKey = () => {
+  try {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+};
+
+const getShortUserAgent = () => {
+  try {
+    const ua = navigator.userAgent || '';
+    const os = /Windows/i.test(ua)
+      ? 'Windows'
+      : /Mac OS X|Macintosh/i.test(ua)
+        ? 'macOS'
+        : /CrOS/i.test(ua)
+          ? 'ChromeOS'
+          : /Android/i.test(ua)
+            ? 'Android'
+            : /Linux/i.test(ua)
+              ? 'Linux'
+              : 'OS';
+    const browser = /Edg\//i.test(ua)
+      ? 'Edge'
+      : /OPR\/|Opera/i.test(ua)
+        ? 'Opera'
+        : /Chrome\//i.test(ua)
+          ? 'Chrome'
+          : /Firefox\//i.test(ua)
+            ? 'Firefox'
+            : /Safari\//i.test(ua)
+              ? 'Safari'
+              : 'Browser';
+    return `${os} • ${browser}`;
+  } catch {
+    return '';
+  }
+};
+
+let focusAudioCtx = null;
+const playFocusWarningChime = (urgent = false) => {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    if (!focusAudioCtx) focusAudioCtx = new Ctx();
+    if (focusAudioCtx.state === 'suspended') {
+      focusAudioCtx.resume().catch(() => {});
+    }
+    const tone = (freq, start, dur, vol = 0.16) => {
+      const osc = focusAudioCtx.createOscillator();
+      const gain = focusAudioCtx.createGain();
+      osc.type = urgent ? 'triangle' : 'sine';
+      const t0 = focusAudioCtx.currentTime + start;
+      osc.frequency.setValueAtTime(freq, t0);
+      gain.gain.setValueAtTime(0.0001, t0);
+      gain.gain.linearRampToValueAtTime(vol, t0 + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      osc.connect(gain);
+      gain.connect(focusAudioCtx.destination);
+      osc.start(t0);
+      osc.stop(t0 + dur + 0.02);
+    };
+    if (urgent) {
+      tone(880, 0, 0.12, 0.18);
+      tone(660, 0.14, 0.14, 0.18);
+      tone(880, 0.30, 0.22, 0.2);
+    } else {
+      tone(740, 0, 0.14, 0.14);
+      tone(520, 0.16, 0.22, 0.15);
+    }
+  } catch {}
+};
 
 const VIOLATION_TITLES = {
   exit: 'Full-Screen Exited — Return Within 5s',
@@ -102,9 +177,13 @@ const FocusModeGuard = () => {
   const [awaitingEntry, setAwaitingEntry] = useState(false);
   const [graceWarningActive, setGraceWarningActive] = useState(false);
   const [graceSecondsLeft, setGraceSecondsLeft] = useState(EXIT_GRACE_SECONDS);
+  const [activeGraceDuration, setActiveGraceDuration] = useState(EXIT_GRACE_SECONDS);
   const [violationActive, setViolationActive] = useState(false);
   const [violationReasonKey, setViolationReasonKey] = useState('exit');
   const [secondsToNextStrike, setSecondsToNextStrike] = useState(RECURRING_PENALTY_SECONDS);
+  const [incidentStrikes, setIncidentStrikes] = useState(0);
+  const [incidentCapReached, setIncidentCapReached] = useState(false);
+  const [blurWarningToast, setBlurWarningToast] = useState(null);
   const [lastPenalty, setLastPenalty] = useState(null);
   const [deductionPopup, setDeductionPopup] = useState(null);
   const [applyingPenalty, setApplyingPenalty] = useState(false);
@@ -112,6 +191,10 @@ const FocusModeGuard = () => {
   const penaltyMachineArmedRef = useRef(false);
   const graceWarningActiveRef = useRef(false);
   const violationActiveRef = useRef(false);
+  const incidentStrikesRef = useRef(0);
+  const incidentStartedAtRef = useRef(0);
+  const incidentEvidenceRef = useRef(null);
+  const blurToastTimerRef = useRef(null);
   const location = useLocation();
   const penaltyInFlightRef = useRef(false);
   const isUnloadingRef = useRef(false);
@@ -227,7 +310,26 @@ const FocusModeGuard = () => {
     }
   }, []);
 
-  const triggerServerPenalty = useCallback(async (violationType = 'exit') => {
+  const buildEvidencePayload = useCallback((violationType, strikeNum = 0, triggerSourceOverride = '') => {
+    const base = incidentEvidenceRef.current || {};
+    const doc = typeof document !== 'undefined' ? document : null;
+    const isHidden = typeof base.isHidden === 'boolean' ? base.isHidden : Boolean(doc?.hidden);
+    const isFullscreen = typeof base.isFullscreen === 'boolean' ? base.isFullscreen : Boolean(doc?.fullscreenElement);
+    const hasFocus = typeof base.hasFocus === 'boolean' ? base.hasFocus : Boolean(doc?.hasFocus?.());
+    const startedMs = incidentStartedAtRef.current || Date.now();
+    return {
+      isHidden,
+      isFullscreen,
+      hasFocus,
+      routePath: base.routePath || (typeof window !== 'undefined' ? window.location.pathname : ''),
+      triggerSource: triggerSourceOverride || base.triggerSource || violationType,
+      durationOutsideMs: Math.max(0, Date.now() - startedMs),
+      strikeInIncident: strikeNum,
+      userAgentShort: getShortUserAgent()
+    };
+  }, []);
+
+  const triggerServerPenalty = useCallback(async (violationType = 'exit', strikeNum = 1) => {
     const targetBatchId = batchIdRef.current;
     if (isUnloadingRef.current || !targetBatchId || !userRef.current || userRef.current.role !== 'student') return null;
     if (checkViolationSuppressed(violationType).suppress) return null;
@@ -235,9 +337,10 @@ const FocusModeGuard = () => {
     try {
       penaltyInFlightRef.current = true;
       setApplyingPenalty(true);
+      const evidence = buildEvidencePayload(violationType, strikeNum);
       const { data } = await axios.post(
         `/batches/${targetBatchId}/focus-mode/penalty`,
-        { violationType },
+        { violationType, evidence },
         { _skipOutagePopup: true, timeout: 10000 }
       );
       if (data?.applied) {
@@ -267,11 +370,15 @@ const FocusModeGuard = () => {
       penaltyInFlightRef.current = false;
       setApplyingPenalty(false);
     }
-  }, [checkViolationSuppressed, showDeductionPopup]);
+  }, [buildEvidencePayload, checkViolationSuppressed, showDeductionPopup]);
 
   const startRecurring10sPenalties = useCallback(() => {
     if (intervalIdRef.current) clearInterval(intervalIdRef.current);
     if (countdownIdRef.current) clearInterval(countdownIdRef.current);
+    if (incidentStrikesRef.current >= MAX_STRIKES_PER_INCIDENT) {
+      setIncidentCapReached(true);
+      return;
+    }
     setSecondsToNextStrike(RECURRING_PENALTY_SECONDS);
 
     countdownIdRef.current = setInterval(() => {
@@ -283,32 +390,97 @@ const FocusModeGuard = () => {
       if (checkViolationSuppressed('interval_10s').suppress) {
         return;
       }
+      if (incidentStrikesRef.current >= MAX_STRIKES_PER_INCIDENT) {
+        clearPenaltyTimers();
+        setIncidentCapReached(true);
+        return;
+      }
       const stillOutsideFocus =
         Boolean(document.hidden) ||
         (!document.hasFocus() && !isFocusInsideIframe()) ||
         !document.fullscreenElement;
 
       if (violationActiveRef.current && (stillOutsideFocus || !document.fullscreenElement)) {
+        const nextStrike = incidentStrikesRef.current + 1;
+        incidentStrikesRef.current = nextStrike;
+        setIncidentStrikes(nextStrike);
         setSecondsToNextStrike(RECURRING_PENALTY_SECONDS);
-        triggerServerPenalty('interval_10s');
+        playFocusWarningChime(true);
+        triggerServerPenalty('interval_10s', nextStrike);
+
+        // 3-strike cap: halt silent auto-drains & alert Mentor
+        if (nextStrike >= MAX_STRIKES_PER_INCIDENT) {
+          if (intervalIdRef.current) {
+            clearInterval(intervalIdRef.current);
+            intervalIdRef.current = null;
+          }
+          if (countdownIdRef.current) {
+            clearInterval(countdownIdRef.current);
+            countdownIdRef.current = null;
+          }
+          setIncidentCapReached(true);
+          sendPresenceHeartbeat('violated', { violationType: 'interval_10s', notifyStaff: true });
+        }
       } else if (!violationActiveRef.current) {
         clearPenaltyTimers();
       }
     }, RECURRING_PENALTY_SECONDS * 1000);
-  }, [checkViolationSuppressed, clearPenaltyTimers, triggerServerPenalty]);
+  }, [checkViolationSuppressed, clearPenaltyTimers, sendPresenceHeartbeat, triggerServerPenalty]);
 
   const handleViolationDetected = useCallback(
-    (violationType = 'exit') => {
+    (violationType = 'exit', triggerSource = '') => {
       if (isUnloadingRef.current || !penaltyMachineArmedRef.current) return;
       if (!batchIdRef.current || userRef.current?.role !== 'student') return;
       if (graceWarningActiveRef.current || violationActiveRef.current) return;
       if (checkViolationSuppressed(violationType).suppress) return;
 
-      // Step 1: Start 5-second accidental exit/switch recovery grace countdown (NO immediate deduction)
+      const doc = typeof document !== 'undefined' ? document : null;
+      const isHiddenNow = Boolean(doc?.hidden);
+      const isFullscreenNow = Boolean(doc?.fullscreenElement);
+      const hasFocusNow = Boolean(doc?.hasFocus?.());
+      const isBlurOnly = !isHiddenNow && isFullscreenNow && (violationType === 'app_switch' || violationType === 'window_blur');
+
+      // Warn-first protection: 1st blur-only event per day (still Fullscreen & Visible) = FREE warning + chime (0 coins)
+      if (isBlurOnly && userRef.current?._id) {
+        const warnKey = `ssms_focus_blur_warn_v1_${userRef.current._id}_${getTodayISTKey()}`;
+        let alreadyWarned = false;
+        try {
+          alreadyWarned = localStorage.getItem(warnKey) === '1';
+        } catch {}
+        if (!alreadyWarned) {
+          try {
+            localStorage.setItem(warnKey, '1');
+          } catch {}
+          playFocusWarningChime(false);
+          setBlurWarningToast({
+            message: 'Focus left window briefly (possible OS popup/notification). Free Warning 1/1 today — 0 coins deducted. Next blur starts a 10s grace warning.',
+            at: Date.now()
+          });
+          if (blurToastTimerRef.current) clearTimeout(blurToastTimerRef.current);
+          blurToastTimerRef.current = setTimeout(() => setBlurWarningToast(null), 7000);
+          return;
+        }
+      }
+
+      // Snapshot diagnostic evidence at exact trigger instant for Mentor verification
+      incidentStartedAtRef.current = Date.now();
+      incidentEvidenceRef.current = {
+        isHidden: isHiddenNow,
+        isFullscreen: isFullscreenNow,
+        hasFocus: hasFocusNow,
+        routePath: typeof window !== 'undefined' ? window.location.pathname : '',
+        triggerSource: triggerSource || violationType
+      };
+
+      const graceSecs = isBlurOnly ? BLUR_GRACE_SECONDS : EXIT_GRACE_SECONDS;
+
+      // Step 1: Start recovery grace countdown (5s strict for tab/exit, 10s for blur-only) + audio alert
+      playFocusWarningChime(false);
       graceWarningActiveRef.current = true;
       setAwaitingEntry(false);
       setGraceWarningActive(true);
-      setGraceSecondsLeft(EXIT_GRACE_SECONDS);
+      setActiveGraceDuration(graceSecs);
+      setGraceSecondsLeft(graceSecs);
       setViolationReasonKey(violationType);
 
       if (graceTickRef.current) clearInterval(graceTickRef.current);
@@ -331,7 +503,7 @@ const FocusModeGuard = () => {
           return;
         }
 
-        // Check if student successfully returned to full-screen + focused inside this window during the 5s grace
+        // Check if student successfully returned to full-screen + focused inside this window during grace
         const backInsideFocus = Boolean(
           typeof document !== 'undefined' &&
           document.fullscreenElement &&
@@ -347,16 +519,20 @@ const FocusModeGuard = () => {
           return;
         }
 
-        // Step 2: 5s expired outside Focus Mode -> deduct -10% penalty now, then deduct -10% every 10s
+        // Step 2: Grace expired outside Focus Mode -> Strike 1/3 (-10% penalty), then up to 2 more strikes (every 10s)
+        incidentStrikesRef.current = 1;
+        setIncidentStrikes(1);
+        setIncidentCapReached(false);
         violationActiveRef.current = true;
         setViolationActive(true);
+        playFocusWarningChime(true);
         sendPresenceHeartbeat('violated', { violationType, notifyStaff: true });
-        await triggerServerPenalty(violationType);
+        await triggerServerPenalty(violationType, 1);
 
         if (violationActiveRef.current && !isUnloadingRef.current) {
           startRecurring10sPenalties();
         }
-      }, EXIT_GRACE_SECONDS * 1000);
+      }, graceSecs * 1000);
     },
     [checkViolationSuppressed, sendPresenceHeartbeat, startRecurring10sPenalties, triggerServerPenalty]
   );
@@ -365,10 +541,16 @@ const FocusModeGuard = () => {
     penaltyMachineArmedRef.current = true;
     graceWarningActiveRef.current = false;
     violationActiveRef.current = false;
+    incidentStrikesRef.current = 0;
+    incidentStartedAtRef.current = 0;
+    incidentEvidenceRef.current = null;
     setPenaltyMachineArmed(true);
     setAwaitingEntry(false);
     setGraceWarningActive(false);
     setGraceSecondsLeft(EXIT_GRACE_SECONDS);
+    setActiveGraceDuration(EXIT_GRACE_SECONDS);
+    setIncidentStrikes(0);
+    setIncidentCapReached(false);
     setViolationActive(false);
     clearPenaltyTimers();
     sendPresenceHeartbeat('in_focus', { notifyStaff: true });
@@ -486,14 +668,14 @@ const FocusModeGuard = () => {
 
       if (!penaltyMachineArmedRef.current) return;
       if (checkViolationSuppressed('exit').suppress) return;
-      triggerViolationRef.current('exit');
+      triggerViolationRef.current('exit', 'fullscreen');
     };
 
     const onVisibilityChange = () => {
       if (cancelled || isUnloadingRef.current || !penaltyMachineArmedRef.current) return;
       if (document.hidden) {
         if (checkViolationSuppressed('tab_switch').suppress) return;
-        triggerViolationRef.current('tab_switch');
+        triggerViolationRef.current('tab_switch', 'visibility');
       } else if (
         graceWarningActiveRef.current &&
         document.fullscreenElement &&
@@ -515,7 +697,7 @@ const FocusModeGuard = () => {
         if (checkViolationSuppressed('app_switch').suppress) return;
         const lostFocus = Boolean(document.hidden || !document.hasFocus() || !document.fullscreenElement);
         if (lostFocus) {
-          triggerViolationRef.current(document.hidden ? 'tab_switch' : 'app_switch');
+          triggerViolationRef.current(document.hidden ? 'tab_switch' : 'app_switch', 'blur');
         }
       }, 220);
     };
@@ -590,7 +772,7 @@ const FocusModeGuard = () => {
         : (!document.hasFocus() ? 'app_switch' : (!document.fullscreenElement ? 'exit' : ''));
       if (!nextViolation) return;
       if (checkViolationSuppressed(nextViolation).suppress) return;
-      triggerViolationRef.current(nextViolation);
+      triggerViolationRef.current(nextViolation, 'watchdog');
     }, 800);
 
     heartbeatIntervalRef.current = setInterval(() => {
@@ -664,6 +846,7 @@ const FocusModeGuard = () => {
     return () => {
       if (popupTimerRef.current) clearTimeout(popupTimerRef.current);
       if (refundTimerRef.current) clearTimeout(refundTimerRef.current);
+      if (blurToastTimerRef.current) clearTimeout(blurToastTimerRef.current);
     };
   }, []);
 
@@ -699,12 +882,42 @@ const FocusModeGuard = () => {
     isStudentFocusActive &&
     (violationActive || graceWarningActive || awaitingEntry || !isFullscreen || !penaltyMachineArmed);
 
-  if (!isStudentFocusActive && !deductionPopup && !refundPopup) {
+  if (!isStudentFocusActive && !deductionPopup && !refundPopup && !blurWarningToast) {
     return null;
   }
 
   return (
     <>
+      {/* Free Daily Blur-Only Warning Toast (0 coins deducted) */}
+      {blurWarningToast && (
+        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[10002] w-[calc(100%-2rem)] max-w-md pointer-events-auto animate-in fade-in slide-in-from-top-3 duration-200">
+          <div className="rounded-2xl bg-gradient-to-r from-amber-950 via-yellow-950 to-slate-950 border-2 border-amber-400/80 shadow-2xl p-4 text-white backdrop-blur-md">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-xl bg-amber-500/25 border border-amber-400/50 flex items-center justify-center shrink-0">
+                  <AlertTriangle size={20} className="text-amber-300" />
+                </div>
+                <div>
+                  <p className="text-xs font-black uppercase tracking-wider text-amber-300">
+                    Focus Lost — Free Warning (0 Coins)
+                  </p>
+                  <p className="text-[11px] text-amber-100/95 leading-snug mt-0.5">
+                    {blurWarningToast.message}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBlurWarningToast(null)}
+                className="p-1 rounded-lg text-amber-200/70 hover:text-white cursor-pointer"
+                title="Dismiss warning"
+              >
+                <X size={16} />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {/* Live Floating Coin-Refund Confirmation Popup when Mentor/Admin resends Focus penalty coins */}
       {refundPopup && (
         <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[10001] w-[calc(100%-2rem)] max-w-md pointer-events-auto animate-in fade-in slide-in-from-top-3 duration-200">
@@ -814,14 +1027,16 @@ const FocusModeGuard = () => {
                 {violationActive
                   ? (PENALTY_ACTIVE_TITLES[violationReasonKey] || PENALTY_ACTIVE_TITLES.exit)
                   : graceWarningActive
-                    ? (VIOLATION_TITLES[violationReasonKey] || VIOLATION_TITLES.exit)
+                    ? `${(VIOLATION_TITLES[violationReasonKey] || VIOLATION_TITLES.exit).replace('Within 5s', `Within ${activeGraceDuration}s`)}`
                     : 'Focus Mode Active — Enter Focus to Start'}
               </h2>
               <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
                 {violationActive
-                  ? 'You stayed outside Focus Mode past the 5s grace window. Click below to resume full-screen immediately and stop recurring 10% penalties.'
+                  ? (incidentCapReached
+                      ? `Auto-deductions paused at ${MAX_STRIKES_PER_INCIDENT}/${MAX_STRIKES_PER_INCIDENT} strikes for this incident and your mentor was notified. Click below to resume full-screen.`
+                      : `You stayed outside Focus Mode past the ${activeGraceDuration}s grace window. Click below to resume full-screen immediately and stop recurring 10% penalties (capped at ${MAX_STRIKES_PER_INCIDENT} strikes/incident).`)
                   : graceWarningActive
-                    ? 'Left full-screen or switched window by mistake? Re-enter Focus Full-Screen within 5 seconds to cancel the penalty (0 coins lost).'
+                    ? `Left full-screen or switched window by mistake? Re-enter Focus Full-Screen within ${activeGraceDuration} seconds to cancel the penalty (0 coins lost).`
                     : 'Your mentor placed you in Focus Mode. Click below to enter full-screen and arm the Focus Lock. Page reloads will not charge penalties.'}
               </p>
             </div>
@@ -865,12 +1080,21 @@ const FocusModeGuard = () => {
                 </span>
               </div>
             ) : violationActive ? (
-              <div className="flex items-center justify-center gap-2 text-xs font-mono font-bold text-rose-300 bg-rose-500/15 border border-rose-500/35 rounded-xl py-2.5 px-3">
-                <Clock size={14} className="animate-pulse" />
-                <span>
-                  Next automatic -10% coin deduction in {secondsToNextStrike}s{applyingPenalty ? ' (applying...)' : ''}
-                </span>
-              </div>
+              incidentCapReached ? (
+                <div className="flex items-center justify-center gap-2 text-xs font-mono font-bold text-amber-200 bg-amber-500/15 border border-amber-400/45 rounded-xl py-2.5 px-3">
+                  <ShieldAlert size={14} />
+                  <span>
+                    Strike cap reached ({MAX_STRIKES_PER_INCIDENT}/{MAX_STRIKES_PER_INCIDENT}) — auto-deductions paused &amp; Mentor notified
+                  </span>
+                </div>
+              ) : (
+                <div className="flex items-center justify-center gap-2 text-xs font-mono font-bold text-rose-300 bg-rose-500/15 border border-rose-500/35 rounded-xl py-2.5 px-3">
+                  <Clock size={14} className="animate-pulse" />
+                  <span>
+                    Strike {Math.max(1, incidentStrikes)}/{MAX_STRIKES_PER_INCIDENT} • Next -10% deduction in {secondsToNextStrike}s{applyingPenalty ? ' (applying...)' : ''}
+                  </span>
+                </div>
+              )
             ) : (
               <div className="p-3 rounded-2xl bg-indigo-500/10 border border-indigo-500/30 text-left text-xs text-indigo-100 space-y-1">
                 <p className="font-bold text-indigo-300">Focus Mode Rules:</p>
