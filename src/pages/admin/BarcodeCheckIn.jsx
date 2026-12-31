@@ -1436,7 +1436,7 @@ const BarcodeCheckIn = () => {
     if (status === 'LOCKED_ACTIVE') return 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300';
     if (status === 'WFH_EXEMPT') return 'border-sky-500/40 bg-sky-500/10 text-sky-300';
     if (status === 'PENDING_LOCK' || status === 'QR_FALLBACK_REQUIRED') return 'border-amber-500/40 bg-amber-500/10 text-amber-300';
-    if (status === 'UNLOCKED_PAUSED' || status === 'NOT_FOUND' || status === 'WRONG_BATCH' || status === 'NOT_ENROLLED' || status === 'ERROR') {
+    if (status === 'UNLOCKED_PAUSED' || status === 'NOT_FOUND' || status === 'WRONG_BATCH' || status === 'NOT_ENROLLED' || status === 'PANEL_BLOCKED' || status === 'ERROR') {
       return 'border-rose-500/40 bg-rose-500/10 text-rose-300';
     }
     return 'border-slate-700 bg-slate-800/60 text-slate-200';
@@ -1692,7 +1692,7 @@ const BarcodeCheckIn = () => {
               <div className="flex items-center gap-2.5 text-sm font-bold">
                 {lastResult.status === 'LOCKED_ACTIVE' && <CheckCircle2 className="w-5 h-5 shrink-0" />}
                 {lastResult.status === 'PENDING_LOCK' && <Clock className="w-5 h-5 shrink-0 animate-pulse" />}
-                {['NOT_FOUND', 'WRONG_BATCH', 'NOT_ENROLLED', 'ERROR', 'UNLOCKED_PAUSED'].includes(lastResult.status) && (
+                {['NOT_FOUND', 'WRONG_BATCH', 'NOT_ENROLLED', 'PANEL_BLOCKED', 'ERROR', 'UNLOCKED_PAUSED'].includes(lastResult.status) && (
                   <AlertTriangle className="w-5 h-5 shrink-0" />
                 )}
                 <span>{lastResult.message}</span>
